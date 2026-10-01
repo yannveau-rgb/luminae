@@ -848,11 +848,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <>
                     <div className="rounded-xl bg-mist-50 p-2 border border-mist-200">
                       <span className="block text-[10px] text-ink-400 font-medium">1ère visite</span>
-                      <span className="font-semibold text-ink-800">{new Date(visitor.first_seen_at).toLocaleDateString('fr-FR')}</span>
+                      <span className="font-semibold text-ink-800">
+                        {visitor.first_seen_at && !isNaN(new Date(visitor.first_seen_at).getTime())
+                          ? new Date(visitor.first_seen_at).toLocaleDateString('fr-FR')
+                          : 'Récemment'}
+                      </span>
                     </div>
                     <div className="rounded-xl bg-mist-50 p-2 border border-mist-200">
                       <span className="block text-[10px] text-ink-400 font-medium">Dernier passage</span>
-                      <span className="font-semibold text-ink-800">{timeAgo(visitor.last_seen_at)}</span>
+                      <span className="font-semibold text-ink-800">
+                        {visitor.last_seen_at ? timeAgo(visitor.last_seen_at) : 'En cours'}
+                      </span>
                     </div>
                   </>
                 )}
@@ -1028,6 +1034,10 @@ function MessageRow({
   feedback?: string;
   onMakeArticle?: (m: Message) => void;
 }) {
+  const [translatedText, setTranslatedText] = useState<string | null>(null);
+  const [detectedLang, setDetectedLang] = useState<string>('Auto');
+  const [translating, setTranslating] = useState(false);
+
   if (m.sender === 'system') {
     const isNav = m.content.startsWith('🧭') || m.content.includes('Page consultée');
     const urlMatch = m.content.match(/https?:\/\/[^\s·«"]+/) || m.content.match(/\/[a-zA-Z0-9_\-./?&=#%]+/);
@@ -1081,10 +1091,6 @@ function MessageRow({
   const isAgent = m.sender === 'agent' && !m.internal_note;
   const isNote = m.internal_note;
   const isBot = m.sender === 'bot';
-
-  const [translatedText, setTranslatedText] = useState<string | null>(null);
-  const [detectedLang, setDetectedLang] = useState<string>('Auto');
-  const [translating, setTranslating] = useState(false);
 
   async function handleTranslate() {
     if (translatedText) {
