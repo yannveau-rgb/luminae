@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { chatCompletion, embedText } from '@/lib/mistral';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { safeFetch } from '@/lib/ssrf';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,13 +28,15 @@ export async function POST(request: Request) {
   }
 
   try {
-    // 1. Récupérer le contenu de la page web
-    const res = await fetch(targetUrl, {
+    // 1. Récupérer le contenu de la page web avec protection anti-SSRF stricte
+    const res = await safeFetch(targetUrl, {
+      allowHttp: true,
+      timeoutMs: 12000,
+      maxSizeBytes: 3 * 1024 * 1024,
       headers: {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36 LuminaeCrawler/1.0',
         Accept: 'text/html,application/xhtml+xml,text/plain'
-      },
-      signal: AbortSignal.timeout(12000)
+      }
     });
 
     if (!res.ok) {

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
+import { safeFetch } from '@/lib/ssrf';
 import crypto from 'crypto';
 
 export const dynamic = 'force-dynamic';
@@ -36,22 +37,18 @@ export async function POST(request: Request) {
     : '';
 
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 6000);
-
-    const response = await fetch(url, {
+    const response = await safeFetch(url, {
       method: 'POST',
+      allowHttp: true,
+      timeoutMs: 6000,
       headers: {
         'Content-Type': 'application/json',
         'User-Agent': 'Luminae-Webhook-Bot/2.0',
         'X-Luminae-Signature': signature,
         'X-Luminae-Event': 'test.ping'
       },
-      body: payloadString,
-      signal: controller.signal
+      body: payloadString
     });
-
-    clearTimeout(timeout);
 
     return NextResponse.json({
       success: response.ok,
