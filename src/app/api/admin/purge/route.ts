@@ -17,14 +17,14 @@ export const maxDuration = 300;
  * seul un admin peut déclencher la purge — on ne veut pas d'un endpoint
  * destructeur ouvert par défaut.
  */
+import { constantTimeCompare } from '@/lib/timing-safe';
+
 async function autorise(req: Request): Promise<'admin' | 'cron' | null> {
   const secret = process.env.CRON_SECRET;
   if (secret) {
     const entete = req.headers.get('authorization') ?? '';
-    // Comparaison de longueur constante : évite de distinguer un secret
-    // presque juste d'un secret faux par le temps de réponse.
     const fourni = entete.startsWith('Bearer ') ? entete.slice(7) : '';
-    if (fourni.length === secret.length && timingSafeEqual(fourni, secret)) return 'cron';
+    if (constantTimeCompare(fourni, secret)) return 'cron';
   }
   try {
     await requireAgent('admin');
@@ -32,14 +32,6 @@ async function autorise(req: Request): Promise<'admin' | 'cron' | null> {
   } catch {
     return null;
   }
-}
-
-function timingSafeEqual(a: string, b: string): boolean {
-  let diff = a.length ^ b.length;
-  for (let i = 0; i < Math.max(a.length, b.length); i++) {
-    diff |= (a.charCodeAt(i) || 0) ^ (b.charCodeAt(i) || 0);
-  }
-  return diff === 0;
 }
 
 /**
@@ -52,7 +44,7 @@ export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
   const entete = req.headers.get('authorization') ?? '';
   const fourni = entete.startsWith('Bearer ') ? entete.slice(7) : '';
-  if (!secret || !timingSafeEqual(fourni, secret)) {
+  if (!secret || !constantTimeCompare(fourni, secret)) {
     return NextResponse.json({ error: 'Non autorisé.' }, { status: 401 });
   }
   const rapport = await purgeExpired();
