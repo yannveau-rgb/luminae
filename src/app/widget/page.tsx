@@ -131,6 +131,12 @@ export default function WidgetPage() {
     widget_display?: string;
   } | null>(null);
 
+  // Assistance en direct / Co-navigation (DOM Co-browsing RGPD)
+  const [cobrowseModalOpen, setCobrowseModalOpen] = useState(false);
+  const [cobrowseAgentName, setCobrowseAgentName] = useState<string>('Votre conseiller');
+  const [isCobrowsing, setIsCobrowsing] = useState(false);
+  const [cobrowseBusy, setCobrowseBusy] = useState(false);
+
   const tokenRef = useRef<string>(getVisitorToken());
   const accessTokenRef = useRef<string | null>(null);
   const soundMutedRef = useRef(false);
@@ -231,7 +237,7 @@ export default function WidgetPage() {
     };
   }, []);
 
-  // Écoute des changements de page sur le site hôte (intégration HubSpot style)
+  // Écoute des messages provenant du site hôte (navigation, co-browsing)
   useEffect(() => {
     const onHostMessage = (e: MessageEvent) => {
       if (!e.data) return;
@@ -254,11 +260,48 @@ export default function WidgetPage() {
             }).catch(() => {});
           }
         }
+      } else if (e.data.type === 'luminae:cobrowse_viewport_sync') {
+        // Envoi du viewport assaini vers l'agent
+        if (conversationId && isCobrowsing) {
+          fetch('/api/widget/cobrowse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: tokenRef.current,
+              conversationId,
+              action: 'sync',
+              viewport: {
+                url: e.data.url,
+                title: e.data.title,
+                scrollX: e.data.scrollX,
+                scrollY: e.data.scrollY,
+                viewportWidth: e.data.viewportWidth,
+                viewportHeight: e.data.viewportHeight,
+                docWidth: e.data.docWidth,
+                docHeight: e.data.docHeight
+              }
+            })
+          }).catch(() => {});
+        }
+      } else if (e.data.type === 'luminae:cobrowse_stop_from_host') {
+        // Le visiteur a cliqué sur "Arrêter l'assistance" depuis la bannière hôte
+        setIsCobrowsing(false);
+        if (conversationId) {
+          fetch('/api/widget/cobrowse', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: tokenRef.current,
+              conversationId,
+              action: 'stop'
+            })
+          }).catch(() => {});
+        }
       }
     };
     window.addEventListener('message', onHostMessage);
     return () => window.removeEventListener('message', onHostMessage);
-  }, [conversationId, conversationStarted]);
+  }, [conversationId, conversationStarted, isCobrowsing]);
 
   // Temps réel conversationnel avec écoute privée et token
   useEffect(() => {
@@ -305,6 +348,27 @@ export default function WidgetPage() {
         .on('broadcast', { event: 'conversation:update' }, ({ payload }: { payload: any }) => {
           const p = payload as { status?: Status };
           if (p.status) setStatus(p.status);
+        })
+        .on('broadcast', { event: 'cobrowse:request' }, ({ payload }: { payload: any }) => {
+          setCobrowseAgentName(payload?.agent_name || 'Votre conseiller');
+          setCobrowseModalOpen(true);
+        })
+        .on('broadcast', { event: 'cobrowse:cursor' }, ({ payload }: { payload: any }) => {
+          try {
+            window.parent.postMessage({ type: 'luminae:cobrowse_cursor', ...payload }, '*');
+          } catch {}
+        })
+        .on('broadcast', { event: 'cobrowse:click' }, ({ payload }: { payload: any }) => {
+          try {
+            window.parent.postMessage({ type: 'luminae:cobrowse_click', ...payload }, '*');
+          } catch {}
+        })
+        .on('broadcast', { event: 'cobrowse:stop' }, () => {
+          setIsCobrowsing(false);
+          setCobrowseModalOpen(false);
+          try {
+            window.parent.postMessage({ type: 'luminae:cobrowse_stop' }, '*');
+          } catch {}
         })
         .subscribe();
     })();
@@ -1079,6 +1143,129 @@ export default function WidgetPage() {
               </div>
             )}
           </div>
+        </div>
+      )}
+
+      {/* ── Modale de Consentement Co-navigation RGPD ───────────────────────── */}
+      {cobrowseModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cobrowse-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 shadow-panel text-left">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lagoon-100 text-lg">
+                🖥️
+              </span>
+              <div>
+                <h3 id="cobrowse-title" className="font-display text-sm font-bold text-ink">
+                  Assistance en direct & Co-navigation
+                </h3>
+                <p className="text-[11px] text-ink-400">Consentement préalable · Respect du RGPD</p>
+              </div>
+            </div>
+
+            <div className="mt-3.5 space-y-3 text-xs text-ink-600">
+              <p className="leading-relaxed">
+                <span className="font-semibold text-ink">{cobrowseAgentName}</span> vous propose une session d’assistance en direct pour vous guider directement sur la page.
+              </p>
+              <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-3 text-[11.5px] space-y-1.5 text-lagoon-700">
+                <div className="flex items-center gap-1.5 font-semibold text-ink-900">
+                  <span>🛡️</span>
+                  <span>Garanties de confidentialité :</span>
+                </div>
+                <p>• Vos mots de passe et données bancaires sont automatiquement masqués.</p>
+                <p>• Le conseiller peut pointer et suggérer des actions sans accéder à vos fichiers privés.</p>
+                <p>• Vous pouvez interrompre la session à tout instant en un clic.</p>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  disabled={cobrowseBusy}
+                  onClick={async () => {
+                    setCobrowseBusy(true);
+                    try {
+                      await fetch('/api/widget/cobrowse', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          token: tokenRef.current,
+                          conversationId,
+                          action: 'reject'
+                        })
+                      });
+                    } catch {}
+                    setCobrowseBusy(false);
+                    setCobrowseModalOpen(false);
+                  }}
+                  className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-600 transition hover:bg-mist disabled:opacity-50"
+                >
+                  Refuser
+                </button>
+                <button
+                  type="button"
+                  disabled={cobrowseBusy}
+                  onClick={async () => {
+                    setCobrowseBusy(true);
+                    try {
+                      await fetch('/api/widget/cobrowse', {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({
+                          token: tokenRef.current,
+                          conversationId,
+                          action: 'accept'
+                        })
+                      });
+                      setIsCobrowsing(true);
+                      try {
+                        window.parent.postMessage({ type: 'luminae:cobrowse_start' }, '*');
+                      } catch {}
+                    } catch {}
+                    setCobrowseBusy(false);
+                    setCobrowseModalOpen(false);
+                  }}
+                  className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                >
+                  {cobrowseBusy ? 'Connexion…' : 'Autoriser l’assistance'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Bandeau flottant si Co-browsing actif ────────────────────────── */}
+      {isCobrowsing && (
+        <div className="fixed bottom-14 left-3 right-3 z-40 flex items-center justify-between rounded-xl bg-ink p-2.5 px-3 text-xs text-white shadow-lg animate-slide-up">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-medium">Assistance en direct active</span>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              setIsCobrowsing(false);
+              try {
+                window.parent.postMessage({ type: 'luminae:cobrowse_stop' }, '*');
+                await fetch('/api/widget/cobrowse', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    token: tokenRef.current,
+                    conversationId,
+                    action: 'stop'
+                  })
+                });
+              } catch {}
+            }}
+            className="rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
+          >
+            Arrêter
+          </button>
         </div>
       )}
     </main>

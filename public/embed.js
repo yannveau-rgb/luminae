@@ -45,6 +45,17 @@
     '#luminae-bubble:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(0,0,0,.2)}' +
     '#luminae-bubble-close{background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px;padding:0 2px;line-height:1}' +
     '#luminae-bubble-close:hover{color:#0f172a}' +
+    '#luminae-laser{position:fixed;width:24px;height:24px;pointer-events:none;z-index:2147483002;' +
+    'transform:translate(-50%,-50%);transition:top .08s ease-out,left .08s ease-out;display:none}' +
+    '#luminae-laser-dot{width:16px;height:16px;background:#ef4444;border-radius:50%;box-shadow:0 0 0 4px rgba(239,68,68,.3),0 0 16px rgba(239,68,68,.8);margin:4px auto}' +
+    '#luminae-laser-label{position:absolute;top:22px;left:50%;transform:translateX(-50%);background:#0f172a;color:#fff;font-size:10px;' +
+    'padding:2px 6px;border-radius:6px;white-space:nowrap;font-family:system-ui,-apple-system,sans-serif;pointer-events:none;box-shadow:0 2px 6px rgba(0,0,0,.3)}' +
+    '#luminae-cobrowse-bar{position:fixed;top:0;left:0;right:0;background:#0f172a;color:#fff;z-index:2147483001;' +
+    'display:none;align-items:center;justify-content:space-between;padding:8px 16px;font-family:system-ui,-apple-system,sans-serif;' +
+    'font-size:12.5px;box-shadow:0 4px 20px rgba(0,0,0,.25);border-bottom:2px solid ' + accent + '}' +
+    '#luminae-cobrowse-bar button{background:#ef4444;color:#fff;border:none;border-radius:8px;padding:5px 12px;font-weight:600;' +
+    'cursor:pointer;font-size:11.5px;transition:background .15s ease}' +
+    '#luminae-cobrowse-bar button:hover{background:#dc2626}' +
     '@media (max-width:480px){#luminae-frame{bottom:0;right:0;width:100vw;height:100dvh;max-width:100vw;max-height:100dvh;border-radius:0}}';
   document.head.appendChild(style);
 
@@ -173,10 +184,124 @@
     if (isOpen) sendNavigation(window.location.href, document.title);
   });
 
+  // ── Assistance en direct / Co-navigation (DOM Co-browsing RGPD) ────────
+  var laser = document.createElement('div');
+  laser.id = 'luminae-laser';
+  laser.innerHTML = '<div id="luminae-laser-dot"></div><div id="luminae-laser-label">Conseiller</div>';
+
+  var cobrowseBar = document.createElement('div');
+  cobrowseBar.id = 'luminae-cobrowse-bar';
+  cobrowseBar.innerHTML =
+    '<span>🤝 <strong>Assistance en direct active</strong> avec votre conseiller Luminae (co-navigation)</span>' +
+    '<button type="button" id="luminae-cobrowse-stop">Arrêter l’assistance</button>';
+
+  var isCobrowsing = false;
+  var scrollDebounceTimer = null;
+
+  function stopCobrowse() {
+    if (!isCobrowsing) return;
+    isCobrowsing = false;
+    laser.style.display = 'none';
+    cobrowseBar.style.display = 'none';
+    try {
+      frame.contentWindow.postMessage({ type: 'luminae:cobrowse_stop_from_host' }, base);
+    } catch (e) {}
+  }
+
+  cobrowseBar.querySelector('#luminae-cobrowse-stop').addEventListener('click', stopCobrowse);
+
+  function sendViewportSync() {
+    if (!isCobrowsing) return;
+    try {
+      frame.contentWindow.postMessage(
+        {
+          type: 'luminae:cobrowse_viewport_sync',
+          scrollX: window.scrollX || window.pageXOffset || 0,
+          scrollY: window.scrollY || window.pageYOffset || 0,
+          viewportWidth: window.innerWidth,
+          viewportHeight: window.innerHeight,
+          docWidth: document.documentElement.scrollWidth,
+          docHeight: document.documentElement.scrollHeight,
+          url: window.location.href,
+          title: document.title
+        },
+        base
+      );
+    } catch (e) {}
+  }
+
+  window.addEventListener('scroll', function () {
+    if (!isCobrowsing) return;
+    if (scrollDebounceTimer) clearTimeout(scrollDebounceTimer);
+    scrollDebounceTimer = setTimeout(sendViewportSync, 60);
+  }, { passive: true });
+
+  window.addEventListener('resize', function () {
+    if (isCobrowsing) sendViewportSync();
+  }, { passive: true });
+
+  window.addEventListener('message', function (e) {
+    if (!e.data || typeof e.data !== 'object') return;
+    if (e.origin !== base) return;
+
+    if (e.data.type === 'luminae:cobrowse_start') {
+      isCobrowsing = true;
+      cobrowseBar.style.display = 'flex';
+      sendViewportSync();
+    } else if (e.data.type === 'luminae:cobrowse_stop') {
+      isCobrowsing = false;
+      laser.style.display = 'none';
+      cobrowseBar.style.display = 'none';
+    } else if (e.data.type === 'luminae:cobrowse_cursor') {
+      if (!isCobrowsing) return;
+      var cx = (e.data.x / 100) * window.innerWidth;
+      var cy = (e.data.y / 100) * window.innerHeight;
+      laser.style.left = cx + 'px';
+      laser.style.top = cy + 'px';
+      laser.style.display = 'block';
+      if (e.data.agent_name) {
+        var label = laser.querySelector('#luminae-laser-label');
+        if (label) label.textContent = e.data.agent_name;
+      }
+    } else if (e.data.type === 'luminae:cobrowse_click') {
+      if (!isCobrowsing) return;
+      var clickX = (e.data.x / 100) * window.innerWidth;
+      var clickY = (e.data.y / 100) * window.innerHeight;
+      laser.style.left = clickX + 'px';
+      laser.style.top = clickY + 'px';
+      laser.style.display = 'block';
+
+      // Effet visuel d'onde de clic pour guider le regard du visiteur
+      var pulse = document.createElement('div');
+      pulse.style.position = 'fixed';
+      pulse.style.left = clickX + 'px';
+      pulse.style.top = clickY + 'px';
+      pulse.style.width = '36px';
+      pulse.style.height = '36px';
+      pulse.style.borderRadius = '50%';
+      pulse.style.border = '2px solid #ef4444';
+      pulse.style.background = 'rgba(239,68,68,0.2)';
+      pulse.style.transform = 'translate(-50%, -50%) scale(0.5)';
+      pulse.style.transition = 'transform 0.4s ease-out, opacity 0.4s ease-out';
+      pulse.style.zIndex = '2147483003';
+      pulse.style.pointerEvents = 'none';
+      document.body.appendChild(pulse);
+      requestAnimationFrame(function () {
+        pulse.style.transform = 'translate(-50%, -50%) scale(1.6)';
+        pulse.style.opacity = '0';
+      });
+      setTimeout(function () {
+        if (pulse.parentNode) pulse.parentNode.removeChild(pulse);
+      }, 450);
+    }
+  });
+
   function mount() {
     document.body.appendChild(frame);
     document.body.appendChild(bubble);
     document.body.appendChild(launcher);
+    document.body.appendChild(laser);
+    document.body.appendChild(cobrowseBar);
   }
   if (document.body) mount();
   else document.addEventListener('DOMContentLoaded', mount);

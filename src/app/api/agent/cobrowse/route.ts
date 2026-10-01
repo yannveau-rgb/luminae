@@ -1,0 +1,91 @@
+import { NextResponse } from 'next/server';
+import { AuthError, requireAgent } from '@/lib/auth';
+import { broadcast } from '@/lib/broadcast';
+import { isUuid } from '@/lib/utils';
+import { sanitizeNormalizedCoords } from '@/lib/cobrowse';
+
+/**
+ * Route sécurisée pour les interactions de co-navigation / assistance en direct.
+ * Accessible uniquement aux conseillers authentifiés (requireAgent).
+ *
+ * Actions supportées :
+ *  - 'request' : Demande d'assistance envoyée au visiteur (affiche la modale d'autorisation RGPD)
+ *  - 'cursor'  : Déplacement du pointeur laser conseiller (x, y en %)
+ *  - 'click'   : Mise en surbrillance d'une zone ou clic d'aide interactif
+ *  - 'stop'    : Fin immédiate de la session d'assistance
+ */
+export async function POST(req: Request) {
+  try {
+    const agent = await requireAgent();
+    const body = await req.json().catch(() => ({}));
+    const {
+      conversationId,
+      action,
+      x,
+      y,
+      targetTag,
+      targetText
+    } = body as {
+      conversationId?: string;
+      action?: 'request' | 'cursor' | 'click' | 'stop';
+      x?: number;
+      y?: number;
+      targetTag?: string;
+      targetText?: string;
+    };
+
+    if (!isUuid(conversationId)) {
+      return NextResponse.json({ error: 'ID de conversation invalide.' }, { status: 400 });
+    }
+
+    if (!action || !['request', 'cursor', 'click', 'stop'].includes(action)) {
+      return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });
+    }
+
+    if (action === 'request') {
+      await broadcast(`conv:${conversationId}`, 'cobrowse:request', {
+        agent_id: agent.id,
+        agent_name: agent.full_name || 'Votre conseiller Luminae'
+      });
+      return NextResponse.json({ ok: true, status: 'requested' });
+    }
+
+    if (action === 'cursor') {
+      const coords = sanitizeNormalizedCoords(x ?? 50, y ?? 50);
+      await broadcast(`conv:${conversationId}`, 'cobrowse:cursor', {
+        agent_name: agent.full_name || 'Conseiller',
+        x: coords.x,
+        y: coords.y
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'click') {
+      const coords = sanitizeNormalizedCoords(x ?? 50, y ?? 50);
+      await broadcast(`conv:${conversationId}`, 'cobrowse:click', {
+        agent_name: agent.full_name || 'Conseiller',
+        x: coords.x,
+        y: coords.y,
+        targetTag: typeof targetTag === 'string' ? targetTag.slice(0, 30) : undefined,
+        targetText: typeof targetText === 'string' ? targetText.slice(0, 100) : undefined
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'stop') {
+      await broadcast(`conv:${conversationId}`, 'cobrowse:stop', {
+        by: 'agent',
+        agent_name: agent.full_name || 'Conseiller'
+      });
+      return NextResponse.json({ ok: true, status: 'stopped' });
+    }
+
+    return NextResponse.json({ error: 'Action invalide.' }, { status: 400 });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    console.error('[agent/cobrowse]', err);
+    return NextResponse.json({ error: 'Erreur lors de la session de co-navigation.' }, { status: 500 });
+  }
+}

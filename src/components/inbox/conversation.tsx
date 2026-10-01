@@ -33,6 +33,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [error, setError] = useState<string | null>(null);
   const [showDrawer, setShowDrawer] = useState(true);
 
+  // Co-navigation en direct (DOM Co-browsing RGPD)
+  const [cobrowseStatus, setCobrowseStatus] = useState<'idle' | 'requested' | 'active' | 'rejected'>('idle');
+  const [cobrowseViewport, setCobrowseViewport] = useState<{
+    url: string;
+    title: string;
+    scrollX: number;
+    scrollY: number;
+    viewportWidth: number;
+    viewportHeight: number;
+    docWidth: number;
+    docHeight: number;
+  } | null>(null);
+  const [cobrowseLaser, setCobrowseLaser] = useState<{ x: number; y: number } | null>(null);
+  const [cobrowseBusy, setCobrowseBusy] = useState(false);
+
   // Copilot IA
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [copilotBusy, setCopilotBusy] = useState(false);
@@ -131,6 +146,22 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         })
         .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { from?: string; on?: boolean } }) => {
           if (payload?.from === 'visitor') setVisitorTyping(!!payload.on);
+        })
+        .on('broadcast', { event: 'cobrowse:accepted' }, () => {
+          setCobrowseStatus('active');
+        })
+        .on('broadcast', { event: 'cobrowse:rejected' }, () => {
+          setCobrowseStatus('rejected');
+        })
+        .on('broadcast', { event: 'cobrowse:stop' }, () => {
+          setCobrowseStatus('idle');
+          setCobrowseViewport(null);
+          setCobrowseLaser(null);
+        })
+        .on('broadcast', { event: 'cobrowse:viewport' }, ({ payload }: { payload: any }) => {
+          if (payload) {
+            setCobrowseViewport(payload);
+          }
         })
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') setRealtimeDown(false);
@@ -562,6 +593,57 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
             <button
               type="button"
+              disabled={cobrowseBusy}
+              onClick={async () => {
+                if (cobrowseStatus === 'active') {
+                  // Arrêter la session
+                  setCobrowseBusy(true);
+                  try {
+                    await fetch('/api/agent/cobrowse', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ conversationId, action: 'stop' })
+                    });
+                    setCobrowseStatus('idle');
+                    setCobrowseViewport(null);
+                  } catch {}
+                  setCobrowseBusy(false);
+                } else if (cobrowseStatus === 'idle' || cobrowseStatus === 'rejected') {
+                  // Demander la session
+                  setCobrowseBusy(true);
+                  try {
+                    await fetch('/api/agent/cobrowse', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ conversationId, action: 'request' })
+                    });
+                    setCobrowseStatus('requested');
+                  } catch {}
+                  setCobrowseBusy(false);
+                }
+              }}
+              className={cn(
+                'flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-sm transition disabled:opacity-50',
+                cobrowseStatus === 'active'
+                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  : cobrowseStatus === 'requested'
+                  ? 'border-sun-500 bg-sun-50 text-sun-700 animate-pulse'
+                  : 'border-lagoon-300 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100 hover:border-lagoon-400'
+              )}
+              title="Lancer une assistance en direct avec co-navigation (RGPD compliant)"
+            >
+              <span>🖥️</span>
+              <span>
+                {cobrowseStatus === 'active'
+                  ? 'Co-navigation en direct'
+                  : cobrowseStatus === 'requested'
+                  ? 'En attente accord…'
+                  : 'Assistance en direct'}
+              </span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowDrawer(!showDrawer)}
               className={cn(
                 'flex h-8 w-8 items-center justify-center rounded-xl border transition',
@@ -579,6 +661,47 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </button>
           </div>
         </header>
+
+        {/* Bannière Co-navigation active */}
+        {cobrowseStatus === 'active' && (
+          <div className="border-b border-emerald-300 bg-emerald-50/90 px-5 py-2.5 flex items-center justify-between text-xs text-emerald-950">
+            <div className="flex items-center gap-2">
+              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="font-bold">Session d&apos;assistance interactive active</span>
+              {cobrowseViewport?.url && (
+                <span className="text-[11px] font-mono text-emerald-700 truncate max-w-sm">
+                  ({cobrowseViewport.url})
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setShowDrawer(true)}
+                className="font-medium text-emerald-800 underline hover:text-emerald-950"
+              >
+                Voir l&apos;écran visiteur
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await fetch('/api/agent/cobrowse', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({ conversationId, action: 'stop' })
+                    });
+                    setCobrowseStatus('idle');
+                    setCobrowseViewport(null);
+                  } catch {}
+                }}
+                className="rounded-lg bg-coral-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
+              >
+                Terminer
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Résumé automatique de prise en charge */}
         {conv.summary && (
@@ -819,6 +942,103 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </div>
               )}
             </div>
+
+            {/* Carte Co-navigation / Écran Visiteur en Direct */}
+            {cobrowseStatus === 'active' && (
+              <div className="rounded-2xl border-2 border-emerald-400 bg-white p-4 shadow-panel space-y-3 animate-fade-in">
+                <div className="flex items-center justify-between">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
+                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                    <span>Écran visiteur en direct</span>
+                  </div>
+                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                    RGPD actif
+                  </span>
+                </div>
+
+                <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5 text-xs space-y-2">
+                  <div className="flex items-center justify-between text-[11px] text-ink-500">
+                    <span>Position défilement</span>
+                    <span className="font-mono font-medium text-ink-800">
+                      Y: {cobrowseViewport?.scrollY ?? 0}px / {cobrowseViewport?.docHeight ?? 0}px
+                    </span>
+                  </div>
+
+                  {/* Canevas interactif de pointage laser */}
+                  <div
+                    onClick={async (e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const x = ((e.clientX - rect.left) / rect.width) * 100;
+                      const y = ((e.clientY - rect.top) / rect.height) * 100;
+                      setCobrowseLaser({ x, y });
+                      try {
+                        await fetch('/api/agent/cobrowse', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            conversationId,
+                            action: 'click',
+                            x,
+                            y
+                          })
+                        });
+                      } catch {}
+                    }}
+                    onMouseMove={async (e) => {
+                      const rect = e.currentTarget.getBoundingClientRect();
+                      const x = ((e.clientX - rect.left) / rect.width) * 100;
+                      const y = ((e.clientY - rect.top) / rect.height) * 100;
+                      setCobrowseLaser({ x, y });
+                      // Envoi régulé du pointeur laser
+                      try {
+                        await fetch('/api/agent/cobrowse', {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            conversationId,
+                            action: 'cursor',
+                            x,
+                            y
+                          })
+                        });
+                      } catch {}
+                    }}
+                    className="relative h-44 w-full cursor-crosshair overflow-hidden rounded-lg border border-mist-300 bg-white shadow-inner flex flex-col items-center justify-center text-center p-3"
+                    title="Cliquez ou survolez pour guider la souris et pointer un élément chez le visiteur"
+                  >
+                    {/* Simulation visuelle de la page */}
+                    <div className="absolute inset-0 bg-gradient-to-b from-mist-50/50 to-mist-100/30 pointer-events-none flex flex-col p-2 space-y-2 opacity-60">
+                      <div className="h-3 w-1/3 bg-mist-300 rounded" />
+                      <div className="h-2 w-full bg-mist-200 rounded" />
+                      <div className="h-2 w-4/5 bg-mist-200 rounded" />
+                      <div className="h-8 w-full bg-mist-200/80 rounded mt-2 border border-dashed border-mist-300" />
+                    </div>
+
+                    <div className="relative z-10 pointer-events-none space-y-1">
+                      <span className="text-xl">🎯</span>
+                      <p className="text-[11px] font-semibold text-ink-700">Zone de pointage direct</p>
+                      <p className="text-[10px] text-ink-400">
+                        Survolez ou cliquez ici pour projeter votre curseur laser sur l’écran du client
+                      </p>
+                    </div>
+
+                    {cobrowseLaser && (
+                      <div
+                        style={{
+                          left: `${cobrowseLaser.x}%`,
+                          top: `${cobrowseLaser.y}%`
+                        }}
+                        className="absolute h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-coral-500 shadow-glow pointer-events-none transition-transform"
+                      />
+                    )}
+                  </div>
+
+                  <p className="text-[10.5px] text-ink-400 leading-tight">
+                    🔒 Les saisies de formulaires, numéros de cartes et mots de passe sont masqués et protégés.
+                  </p>
+                </div>
+              </div>
+            )}
 
             {/* Carte 2 : Navigation & Contexte en direct */}
             <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel space-y-3">
