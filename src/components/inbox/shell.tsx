@@ -399,83 +399,90 @@ export function InboxShell({
         </div>
 
         {/* Liste des boutons d'application et paramètres */}
-        <nav className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-3">
+        <nav className="flex-1 overflow-y-auto overflow-x-hidden p-2 space-y-1">
           {/* Bouton principal : Conversations / Inbox */}
-          <div className="space-y-1">
-            <p className={cn('px-2 text-[9.5px] font-bold uppercase tracking-wider text-mist-400/60', !isExpanded && 'md:hidden')}>
-              Messagerie
-            </p>
-            <button
-              onClick={() => switchNav('inbox')}
-              title={!isExpanded ? 'Conversations en direct' : undefined}
-              className={cn(
-                'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
-                !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2',
-                currentView === 'inbox'
-                  ? 'bg-gradient-to-r from-lagoon-500/25 via-aurora-500/15 to-transparent text-white border-l-2 border-lagoon-400 shadow-sm font-semibold'
-                  : 'text-mist-400 hover:bg-white/5 hover:text-white'
-              )}
-            >
-              <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
-                <span className={cn('transition', currentView === 'inbox' ? 'text-lagoon-400' : 'text-mist-400 group-hover:text-white')}>
-                  <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
-                  </svg>
-                </span>
-                <span className={cn('truncate', !isExpanded && 'md:hidden')}>Conversations</span>
-              </div>
+          <button
+            onClick={() => switchNav('inbox')}
+            title={!isExpanded ? 'Conversations en direct' : undefined}
+            className={cn(
+              'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
+              !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2.5',
+              currentView === 'inbox'
+                ? 'bg-gradient-to-r from-lagoon-500/25 via-aurora-500/15 to-transparent text-white border-l-2 border-lagoon-400 shadow-sm font-semibold'
+                : 'text-mist-400 hover:bg-white/5 hover:text-white'
+            )}
+          >
+            <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
+              <span className={cn('transition', currentView === 'inbox' ? 'text-lagoon-400' : 'text-mist-400 group-hover:text-white')}>
+                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z" />
+                </svg>
+              </span>
+              <span className={cn('truncate', !isExpanded && 'md:hidden')}>Conversations</span>
+            </div>
 
-              {counts.waiting > 0 ? (
-                <span className="rounded-full bg-sun-500 px-1.5 py-0.2 text-[9.5px] font-bold text-white animate-pulse">
-                  {counts.waiting}
-                </span>
-              ) : counts.unreadTotal > 0 ? (
-                <span className="rounded-full bg-coral-500 px-1.5 py-0.2 text-[9.5px] font-bold text-white">
-                  {counts.unreadTotal}
-                </span>
-              ) : null}
-            </button>
+            {counts.waiting > 0 ? (
+              <span className="rounded-full bg-sun-500 px-1.5 py-0.2 text-[9.5px] font-bold text-white animate-pulse">
+                {counts.waiting}
+              </span>
+            ) : counts.unreadTotal > 0 ? (
+              <span className="rounded-full bg-coral-500 px-1.5 py-0.2 text-[9.5px] font-bold text-white">
+                {counts.unreadTotal}
+              </span>
+            ) : null}
+          </button>
+
+          {/* Bouton Statistiques */}
+          <button
+            onClick={() => switchNav('stats')}
+            title={!isExpanded ? 'Statistiques & Intentions' : undefined}
+            className={cn(
+              'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
+              !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2.5',
+              currentView === 'stats'
+                ? 'bg-gradient-to-r from-aurora-500/20 via-lagoon-500/15 to-transparent text-white border-l-2 border-aurora-400 shadow-sm font-semibold'
+                : 'text-mist-400 hover:bg-white/5 hover:text-white'
+            )}
+          >
+            <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
+              <span className={cn('transition', currentView === 'stats' ? 'text-aurora-400' : 'text-mist-400 group-hover:text-white')}>
+                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                </svg>
+              </span>
+              <span className={cn('truncate', !isExpanded && 'md:hidden')}>Statistiques</span>
+            </div>
+          </button>
+
+          <div className="pt-2 pb-1">
+            <div className="h-px bg-white/10 mx-2" />
           </div>
 
-          {/* Menus catégorisés du Cockpit Paramétrages */}
-          {TAB_CATEGORIES.map((cat) => (
-            <div key={cat.title} className="space-y-1 pt-1">
-              <p className={cn('px-2 text-[9.5px] font-bold uppercase tracking-wider text-mist-400/60', !isExpanded && 'md:hidden')}>
-                {cat.title}
-              </p>
-              <div className="space-y-0.5">
-                {cat.items.map((t) => {
-                  const active = currentView === t.key;
-                  return (
-                    <button
-                      key={t.key}
-                      onClick={() => switchNav(t.key)}
-                      title={!isExpanded ? t.label : undefined}
-                      className={cn(
-                        'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
-                        !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2',
-                        active
-                          ? 'bg-gradient-to-r from-aurora-500/20 via-lagoon-500/15 to-transparent text-white border-l-2 border-aurora-400 shadow-sm font-semibold'
-                          : 'text-mist-400 hover:bg-white/5 hover:text-white'
-                      )}
-                    >
-                      <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
-                        <span className={cn('transition', active ? 'text-aurora-400' : 'text-mist-400 group-hover:text-white')}>
-                          {t.icon}
-                        </span>
-                        <span className={cn('truncate', !isExpanded && 'md:hidden')}>{t.label}</span>
-                      </div>
-                      {t.badge && (
-                        <span className={cn('rounded bg-aurora-500/20 px-1.5 py-0.2 text-[9.5px] font-bold text-aurora-300', !isExpanded && 'md:hidden')}>
-                          {t.badge}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
+          {/* Bouton Paramètres & Configuration */}
+          <button
+            onClick={() => switchNav(currentView !== 'inbox' && currentView !== 'stats' ? currentView : 'bot')}
+            title={!isExpanded ? 'Paramètres & Configuration' : undefined}
+            className={cn(
+              'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
+              !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2.5',
+              currentView !== 'inbox' && currentView !== 'stats'
+                ? 'bg-gradient-to-r from-aurora-500/20 via-lagoon-500/15 to-transparent text-white border-l-2 border-aurora-400 shadow-sm font-semibold'
+                : 'text-mist-400 hover:bg-white/5 hover:text-white'
+            )}
+          >
+            <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
+              <span className={cn('transition', currentView !== 'inbox' && currentView !== 'stats' ? 'text-aurora-400' : 'text-mist-400 group-hover:text-white')}>
+                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                </svg>
+              </span>
+              <span className={cn('truncate', !isExpanded && 'md:hidden')}>Paramètres</span>
             </div>
-          ))}
+            {currentView !== 'inbox' && currentView !== 'stats' && (
+              <span className={cn('h-1.5 w-1.5 rounded-full bg-aurora-400', !isExpanded && 'md:hidden')} />
+            )}
+          </button>
         </nav>
 
         {/* Footer Agent & Déconnexion */}
