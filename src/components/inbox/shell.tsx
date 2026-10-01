@@ -74,6 +74,7 @@ export function InboxShell({
   const [railCollapsed, setRailCollapsed] = useState<boolean>(true);
   const [railHovered, setRailHovered] = useState<boolean>(false);
   const isExpanded = !railCollapsed || railHovered;
+  const [settingsMenuExpanded, setSettingsMenuExpanded] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   const [tab, setTab] = useState<'open' | 'resolved'>('open');
@@ -460,7 +461,15 @@ export function InboxShell({
 
           {/* Bouton Paramètres & Configuration */}
           <button
-            onClick={() => switchNav(currentView !== 'inbox' && currentView !== 'stats' ? currentView : 'bot')}
+            onClick={() => {
+              if (!isExpanded) {
+                setRailCollapsed(false);
+              }
+              setSettingsMenuExpanded((e) => !e);
+              if (currentView === 'inbox' || currentView === 'stats') {
+                switchNav('bot');
+              }
+            }}
             title={!isExpanded ? 'Paramètres & Configuration' : undefined}
             className={cn(
               'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
@@ -479,10 +488,80 @@ export function InboxShell({
               </span>
               <span className={cn('truncate', !isExpanded && 'md:hidden')}>Paramètres</span>
             </div>
-            {currentView !== 'inbox' && currentView !== 'stats' && (
-              <span className={cn('h-1.5 w-1.5 rounded-full bg-aurora-400', !isExpanded && 'md:hidden')} />
+            {isExpanded && (
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                className={cn('transition transform text-mist-400', (settingsMenuExpanded || (currentView !== 'inbox' && currentView !== 'stats')) ? 'rotate-90' : '')}
+              >
+                <path d="M9 18l6-6-6-6" />
+              </svg>
             )}
           </button>
+
+          {/* Sous-catégories déployables des paramètres quand le rail est étendu */}
+          {isExpanded && (settingsMenuExpanded || (currentView !== 'inbox' && currentView !== 'stats')) && (
+            <div className="ml-4 pl-2 border-l border-white/10 space-y-0.5 pt-1 animate-slide-up">
+              <button
+                onClick={() => switchNav('bot')}
+                className={cn(
+                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
+                  currentView === 'bot' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
+                )}
+              >
+                Bot Lumi & IA
+              </button>
+              <button
+                onClick={() => switchNav('workflows')}
+                className={cn(
+                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
+                  currentView === 'workflows' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
+                )}
+              >
+                Workflows
+              </button>
+              <button
+                onClick={() => switchNav('kb')}
+                className={cn(
+                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
+                  currentView === 'kb' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
+                )}
+              >
+                Connaissances
+              </button>
+              <button
+                onClick={() => switchNav('install')}
+                className={cn(
+                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
+                  currentView === 'install' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
+                )}
+              >
+                Installation Widget
+              </button>
+              <button
+                onClick={() => switchNav('team')}
+                className={cn(
+                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
+                  currentView === 'team' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
+                )}
+              >
+                Équipe & Rôles
+              </button>
+              <button
+                onClick={() => switchNav('security')}
+                className={cn(
+                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
+                  currentView === 'security' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
+                )}
+              >
+                Sécurité & RGPD
+              </button>
+            </div>
+          )}
         </nav>
 
         {/* Footer Agent & Déconnexion */}
