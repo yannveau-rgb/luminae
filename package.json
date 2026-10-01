@@ -8,7 +8,7 @@
     "build": "next build",
     "start": "next start",
     "typecheck": "tsc --noEmit",
-    "test": "node --experimental-strip-types --no-warnings src/lib/sanitize.test.ts && node --experimental-strip-types --no-warnings src/lib/file-signature.test.ts && node --experimental-strip-types --no-warnings src/lib/workflow-schema.test.ts && node --experimental-strip-types --no-warnings src/lib/ssrf.test.ts && node --experimental-strip-types --no-warnings src/lib/api-auth-guard.test.ts && node --experimental-strip-types --no-warnings src/lib/safe-url.test.ts && node --experimental-strip-types --no-warnings src/lib/rate-limit.test.ts && node --experimental-strip-types --no-warnings src/lib/timing-safe.test.ts",
+    "test": "node --experimental-strip-types --no-warnings src/lib/sanitize.test.ts && node --experimental-strip-types --no-warnings src/lib/file-signature.test.ts && node --experimental-strip-types --no-warnings src/lib/workflow-schema.test.ts && node --experimental-strip-types --no-warnings src/lib/ssrf.test.ts && node --experimental-strip-types --no-warnings src/lib/api-auth-guard.test.ts && node --experimental-strip-types --no-warnings src/lib/safe-url.test.ts && node --experimental-strip-types --no-warnings src/lib/rate-limit.test.ts && node --experimental-strip-types --no-warnings src/lib/timing-safe.test.ts && node --experimental-strip-types --no-warnings src/lib/sql-ilike.test.ts",
     "lint": "node scripts/check-tailwind.mjs",
     "db:push": "supabase db push",
     "db:status": "supabase status"
