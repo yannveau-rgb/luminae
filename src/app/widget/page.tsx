@@ -145,6 +145,7 @@ export default function WidgetPage() {
   const endRef = useRef<HTMLDivElement>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSent = useRef(0);
+  const channelRef = useRef<any>(null);
 
   useEffect(() => {
     soundMutedRef.current = soundMuted;
@@ -262,8 +263,31 @@ export default function WidgetPage() {
           }
         }
       } else if (e.data.type === 'luminae:cobrowse_viewport_sync') {
-        // Envoi du viewport assaini vers l'agent
+        // Envoi du viewport assaini vers l'agent en temps réel
         if (conversationId && isCobrowsing) {
+          const vp = {
+            url: e.data.url,
+            title: e.data.title,
+            scrollX: e.data.scrollX,
+            scrollY: e.data.scrollY,
+            viewportWidth: e.data.viewportWidth,
+            viewportHeight: e.data.viewportHeight,
+            docWidth: e.data.docWidth,
+            docHeight: e.data.docHeight
+          };
+
+          // 1. Envoi direct ultra-fluide via le WebSocket Supabase Realtime actif
+          if (channelRef.current) {
+            try {
+              channelRef.current.send({
+                type: 'broadcast',
+                event: 'cobrowse:viewport',
+                payload: vp
+              });
+            } catch {}
+          }
+
+          // 2. Fallback / mise à jour côté backend
           fetch('/api/widget/cobrowse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -271,16 +295,7 @@ export default function WidgetPage() {
               token: tokenRef.current,
               conversationId,
               action: 'sync',
-              viewport: {
-                url: e.data.url,
-                title: e.data.title,
-                scrollX: e.data.scrollX,
-                scrollY: e.data.scrollY,
-                viewportWidth: e.data.viewportWidth,
-                viewportHeight: e.data.viewportHeight,
-                docWidth: e.data.docWidth,
-                docHeight: e.data.docHeight
-              }
+              viewport: vp
             })
           }).catch(() => {});
         }
@@ -320,7 +335,9 @@ export default function WidgetPage() {
       }
       if (disposed) return;
       channel = supabase
-        .channel(`conv:${conversationId}`)
+        .channel(`conv:${conversationId}`);
+      channelRef.current = channel;
+      channel
         .on('broadcast', { event: 'message:new' }, ({ payload }: { payload: any }) => {
           const msg = payload as UiMessage;
           setMessages((prev) => {
@@ -376,6 +393,7 @@ export default function WidgetPage() {
 
     return () => {
       disposed = true;
+      channelRef.current = null;
       if (channel) supabase.removeChannel(channel);
     };
   }, [conversationId, scrollBottom]);

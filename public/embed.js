@@ -233,7 +233,7 @@
   window.addEventListener('scroll', function () {
     if (!isCobrowsing) return;
     if (scrollDebounceTimer) clearTimeout(scrollDebounceTimer);
-    scrollDebounceTimer = setTimeout(sendViewportSync, 60);
+    scrollDebounceTimer = setTimeout(sendViewportSync, 30);
   }, { passive: true });
 
   window.addEventListener('resize', function () {
@@ -242,7 +242,9 @@
 
   window.addEventListener('message', function (e) {
     if (!e.data || typeof e.data !== 'object') return;
-    if (e.origin !== base) return;
+    // Vérification de provenance : accepter soit la fenêtre iframe source, soit l'origine correspondante
+    var isFromWidget = (frame && e.source === frame.contentWindow) || (e.origin && base && (e.origin === base || base.indexOf(e.origin) === 0));
+    if (!isFromWidget) return;
 
     if (e.data.type === 'luminae:cobrowse_start') {
       isCobrowsing = true;

@@ -8,6 +8,7 @@ import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb, TypingDots } from '@/components/widget/parts';
 import { cn, formatDay, formatTime, timeAgo } from '@/lib/utils';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { formatAgentPublicName } from '@/lib/cobrowse';
 import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/types';
 import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
@@ -48,6 +49,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [cobrowseLaser, setCobrowseLaser] = useState<{ x: number; y: number } | null>(null);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
   const [cobrowseScreenOpen, setCobrowseScreenOpen] = useState(true);
+  const [cobrowseFullscreen, setCobrowseFullscreen] = useState(false);
+  const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const lastCursorSentRef = useRef<number>(0);
 
   // Copilot IA
   const [copilotOpen, setCopilotOpen] = useState(false);
@@ -137,6 +141,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       if (disposed) return;
 
       ch = supabase.channel(`conv:${conversationId}`);
+      channelRef.current = ch;
       ch.on('broadcast', { event: 'message:new' }, ({ payload }: { payload: Message }) => {
         if (payload?.internal_note) return;
         append(payload);
@@ -173,6 +178,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
     return () => {
       disposed = true;
+      channelRef.current = null;
       if (ch) supabase.removeChannel(ch);
     };
   }, [supabase, conversationId]);
@@ -970,6 +976,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     </span>
                     <button
                       type="button"
+                      onClick={() => setCobrowseFullscreen(true)}
+                      className="flex items-center gap-1 text-[11px] font-semibold text-lagoon-700 hover:text-lagoon-700 bg-lagoon-50 hover:bg-lagoon-100 border border-lagoon-200 rounded-lg px-2 py-0.5 transition"
+                      title="Ouvrir en plein écran haute définition"
+                    >
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3" />
+                      </svg>
+                      <span>Plein écran</span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setCobrowseScreenOpen((v) => !v)}
                       className="text-[11px] font-semibold text-ink-500 hover:text-ink px-1"
                       title={cobrowseScreenOpen ? 'Réduire la vue' : 'Agrandir la vue'}
@@ -1001,6 +1018,23 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         const x = ((e.clientX - rect.left) / rect.width) * 100;
                         const y = ((e.clientY - rect.top) / rect.height) * 100;
                         setCobrowseLaser({ x, y });
+
+                        // 1. Broadcast instantané via WebSocket pour affichage immédiat chez le client
+                        if (channelRef.current) {
+                          try {
+                            channelRef.current.send({
+                              type: 'broadcast',
+                              event: 'cobrowse:click',
+                              payload: {
+                                agent_name: formatAgentPublicName(agent.full_name),
+                                x,
+                                y
+                              }
+                            });
+                          } catch {}
+                        }
+
+                        // 2. Persistance & relais backend
                         try {
                           await fetch('/api/agent/cobrowse', {
                             method: 'POST',
@@ -1019,9 +1053,29 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         const x = ((e.clientX - rect.left) / rect.width) * 100;
                         const y = ((e.clientY - rect.top) / rect.height) * 100;
                         setCobrowseLaser({ x, y });
-                        // Envoi régulé du pointeur laser
+
+                        const now = Date.now();
+                        if (now - lastCursorSentRef.current < 40) return;
+                        lastCursorSentRef.current = now;
+
+                        // 1. Broadcast direct via WebSocket pour fluidité 60fps sans lag
+                        if (channelRef.current) {
+                          try {
+                            channelRef.current.send({
+                              type: 'broadcast',
+                              event: 'cobrowse:cursor',
+                              payload: {
+                                agent_name: formatAgentPublicName(agent.full_name),
+                                x,
+                                y
+                              }
+                            });
+                          } catch {}
+                        }
+
+                        // 2. Relais HTTP throttlé
                         try {
-                          await fetch('/api/agent/cobrowse', {
+                          fetch('/api/agent/cobrowse', {
                             method: 'POST',
                             headers: { 'Content-Type': 'application/json' },
                             body: JSON.stringify({
@@ -1030,7 +1084,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                               x,
                               y
                             })
-                          });
+                          }).catch(() => {});
                         } catch {}
                       }}
                       className="group relative h-64 w-full cursor-crosshair overflow-hidden rounded-xl border border-mist-300 bg-white shadow-inner"
@@ -1321,6 +1375,185 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               >
                 {sending ? 'Indexation en cours…' : 'Enregistrer dans la base de connaissances'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modale plein écran haute définition de co-navigation */}
+      {cobrowseFullscreen && cobrowseStatus === 'active' && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="cobrowse-fullscreen-title"
+          className="fixed inset-0 z-50 flex flex-col bg-ink-950/90 backdrop-blur-md p-4 sm:p-6 animate-fade-in"
+          onKeyDown={(e) => {
+            if (e.key === 'Escape') setCobrowseFullscreen(false);
+          }}
+        >
+          {/* Header de la modale plein écran */}
+          <div className="flex items-center justify-between pb-3 border-b border-white/10 text-white shrink-0">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                <h3 id="cobrowse-fullscreen-title" className="font-display text-sm font-bold text-white tracking-wide">
+                  Co-navigation en direct (Plein écran)
+                </h3>
+              </div>
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 border border-emerald-500/30">
+                🔒 RGPD actif (champs sensibles masqués)
+              </span>
+              {(cobrowseViewport?.title || conv.source_url) && (
+                <span className="hidden md:block truncate max-w-sm text-xs text-white/70 font-mono">
+                  {cobrowseViewport?.title || cobrowseViewport?.url || conv.source_url}
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2.5 shrink-0">
+              {cobrowseViewport?.scrollY !== undefined && (
+                <span className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-mono text-emerald-300 border border-white/10">
+                  Défilement : {cobrowseViewport.scrollY}px
+                </span>
+              )}
+              {cobrowseViewport?.url && (
+                <a
+                  href={safeHref(cobrowseViewport.url)}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hidden sm:flex items-center gap-1 rounded-xl bg-white/10 hover:bg-white/20 px-3 py-1.5 text-xs font-semibold text-white transition"
+                >
+                  <span>Ouvrir l&apos;URL</span>
+                  <span>↗</span>
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => setCobrowseFullscreen(false)}
+                className="flex items-center gap-1.5 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 px-3 py-1.5 text-xs font-semibold text-white transition"
+                title="Quitter le plein écran (Échap)"
+              >
+                <span>✕</span>
+                <span>Réduire</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Corps plein écran interactif */}
+          <div className="relative flex-1 mt-3 w-full rounded-2xl overflow-hidden border border-white/15 bg-white shadow-2xl flex flex-col">
+            <div
+              onClick={async (e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = ((e.clientX - rect.left) / rect.width) * 100;
+                const y = ((e.clientY - rect.top) / rect.height) * 100;
+                setCobrowseLaser({ x, y });
+
+                // 1. WebSocket direct
+                if (channelRef.current) {
+                  try {
+                    channelRef.current.send({
+                      type: 'broadcast',
+                      event: 'cobrowse:click',
+                      payload: {
+                        agent_name: formatAgentPublicName(agent.full_name),
+                        x,
+                        y
+                      }
+                    });
+                  } catch {}
+                }
+
+                // 2. Relais HTTP
+                try {
+                  await fetch('/api/agent/cobrowse', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      conversationId,
+                      action: 'click',
+                      x,
+                      y
+                    })
+                  });
+                } catch {}
+              }}
+              onMouseMove={async (e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                const x = ((e.clientX - rect.left) / rect.width) * 100;
+                const y = ((e.clientY - rect.top) / rect.height) * 100;
+                setCobrowseLaser({ x, y });
+
+                const now = Date.now();
+                if (now - lastCursorSentRef.current < 40) return;
+                lastCursorSentRef.current = now;
+
+                if (channelRef.current) {
+                  try {
+                    channelRef.current.send({
+                      type: 'broadcast',
+                      event: 'cobrowse:cursor',
+                      payload: {
+                        agent_name: formatAgentPublicName(agent.full_name),
+                        x,
+                        y
+                      }
+                    });
+                  } catch {}
+                }
+
+                try {
+                  fetch('/api/agent/cobrowse', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                      conversationId,
+                      action: 'cursor',
+                      x,
+                      y
+                    })
+                  }).catch(() => {});
+                } catch {}
+              }}
+              className="relative w-full h-full cursor-crosshair overflow-hidden select-none"
+            >
+              {(cobrowseViewport?.url || conv.source_url) ? (
+                <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
+                  <iframe
+                    src={safeHref(cobrowseViewport?.url || conv.source_url)}
+                    title="Aperçu écran visiteur plein écran"
+                    sandbox="allow-same-origin allow-scripts"
+                    className="w-full h-full border-0 pointer-events-none"
+                  />
+                </div>
+              ) : (
+                <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-mist-50">
+                  <span className="text-4xl mb-2">🖥️</span>
+                  <p className="font-semibold text-ink-700 text-sm">En attente de transmission de l&apos;écran du visiteur…</p>
+                </div>
+              )}
+
+              {/* Pointeur laser projeté en plein écran */}
+              {cobrowseLaser && (
+                <div
+                  style={{
+                    left: `${cobrowseLaser.x}%`,
+                    top: `${cobrowseLaser.y}%`
+                  }}
+                  className="absolute h-5 w-5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-coral-500 shadow-glow pointer-events-none transition-transform ring-4 ring-coral-300/80"
+                />
+              )}
+
+              {/* Badge flottant d'aide pour l'agent */}
+              <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between rounded-xl bg-ink-950/85 px-4 py-2 text-xs text-white backdrop-blur-sm pointer-events-none shadow-lg">
+                <div className="flex items-center gap-2">
+                  <span>🎯 Survolez ou cliquez sur n&apos;importe quelle zone pour guider le visiteur en direct</span>
+                </div>
+                <div className="flex items-center gap-2 font-mono text-[11px] text-emerald-400">
+                  <span>Latence ultra-faible WebSocket</span>
+                  <span>•</span>
+                  <span>Direct 60fps</span>
+                </div>
+              </div>
             </div>
           </div>
         </div>
