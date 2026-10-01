@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { broadcast } from '@/lib/broadcast';
 import { isUuid } from '@/lib/utils';
+import { formatAgentPublicName } from '@/lib/cobrowse';
 
 /**
  * POST /api/agent/typing
@@ -18,7 +19,7 @@ export async function POST(req: Request) {
     await broadcast(`conv:${conversationId}`, 'typing', {
       from: 'agent',
       on: !!on,
-      agent_name: agent.full_name
+      agent_name: formatAgentPublicName(agent.full_name)
     });
     return NextResponse.json({ ok: true });
   } catch (err) {

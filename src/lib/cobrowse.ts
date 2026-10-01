@@ -86,3 +86,19 @@ export function sanitizeNormalizedCoords(x: number, y: number): { x: number; y: 
   const safeY = typeof y === 'number' && !Number.isNaN(y) ? Math.max(0, Math.min(100, y)) : 50;
   return { x: Number(safeX.toFixed(2)), y: Number(safeY.toFixed(2)) };
 }
+
+/**
+ * Formate le nom d'un conseiller pour le public / visiteur afin de protéger son anonymat.
+ * Règle : JAMAIS de nom de famille complet communiqué au visiteur.
+ * Affiche uniquement le prénom (ex. "Yann V." ou "Yann" si un seul mot).
+ */
+export function formatAgentPublicName(fullName?: string | null): string {
+  if (!fullName || typeof fullName !== 'string') return 'Votre conseiller';
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Votre conseiller';
+  if (parts.length === 1) return parts[0];
+  const firstName = parts[0];
+  const lastInitial = parts[1][0]?.toUpperCase();
+  return lastInitial ? `${firstName} ${lastInitial}.` : firstName;
+}
+

@@ -3,6 +3,7 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { sanitizeHtml } from '@/lib/sanitize';
+import { formatAgentPublicName } from '@/lib/cobrowse';
 import { signAttachments } from '@/lib/storage';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment } from '@/lib/types';
@@ -111,7 +112,8 @@ export async function POST(req: Request) {
       .single();
     if (upErr || !fresh) throw new Error(upErr?.message ?? 'Mise à jour impossible.');
 
-    const enriched = { ...msg, agent_name: agent.full_name, attachments: signedFiles };
+    const publicAgentName = formatAgentPublicName(agent.full_name);
+    const enriched = { ...msg, agent_name: publicAgentName, attachments: signedFiles };
     await broadcast(`conv:${conv.id}`, internalNote ? 'note:new' : 'message:new', enriched);
     await broadcast(`conv:${conv.id}`, 'conversation:update', {
       id: fresh.id,

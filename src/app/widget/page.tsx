@@ -21,6 +21,7 @@ import {
 } from '@/components/widget/parts';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
 import { playVisitorMessageSound } from '@/lib/browser-notify';
+import { formatAgentPublicName } from '@/lib/cobrowse';
 
 interface UiAttachment {
   id: string;
@@ -793,7 +794,7 @@ export default function WidgetPage() {
             }
 
             return (
-              <MessageRow key={m.id} bot={m.sender === 'bot'} accent={accent} name={m.agent_name || 'Conseiller'}>
+              <MessageRow key={m.id} bot={m.sender === 'bot'} accent={accent} name={formatAgentPublicName(m.agent_name)}>
                 {m.content_html ? (
                   <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
                 ) : (

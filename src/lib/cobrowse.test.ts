@@ -36,4 +36,13 @@ assert.deepEqual(sanitizeNormalizedCoords(12.3456, 98.7654), { x: 12.35, y: 98.7
 assert.deepEqual(sanitizeNormalizedCoords(NaN, undefined), { x: 50, y: 50 });
 console.log('✓ Normalisation des coordonnées de pointage validée');
 
+// 4. Anonymisation du nom de famille des conseillers
+import { formatAgentPublicName } from './cobrowse.ts';
+assert.equal(formatAgentPublicName('Yann Veau'), 'Yann V.');
+assert.equal(formatAgentPublicName('Marie-Claire Dupont'), 'Marie-Claire D.');
+assert.equal(formatAgentPublicName('Yann'), 'Yann');
+assert.equal(formatAgentPublicName(''), 'Votre conseiller');
+assert.equal(formatAgentPublicName(null), 'Votre conseiller');
+console.log('✓ Anonymisation du nom de famille validée (prénom + initiale uniquement)');
+
 console.log('Tous les tests de co-navigation RGPD passent avec succès.');

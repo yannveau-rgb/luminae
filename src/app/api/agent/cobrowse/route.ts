@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { broadcast } from '@/lib/broadcast';
 import { isUuid } from '@/lib/utils';
-import { sanitizeNormalizedCoords } from '@/lib/cobrowse';
+import { sanitizeNormalizedCoords, formatAgentPublicName } from '@/lib/cobrowse';
 
 /**
  * Route sécurisée pour les interactions de co-navigation / assistance en direct.
@@ -42,10 +42,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });
     }
 
+    const publicAgentName = formatAgentPublicName(agent.full_name);
+
     if (action === 'request') {
       await broadcast(`conv:${conversationId}`, 'cobrowse:request', {
         agent_id: agent.id,
-        agent_name: agent.full_name || 'Votre conseiller Luminae'
+        agent_name: publicAgentName
       });
       return NextResponse.json({ ok: true, status: 'requested' });
     }
@@ -53,7 +55,7 @@ export async function POST(req: Request) {
     if (action === 'cursor') {
       const coords = sanitizeNormalizedCoords(x ?? 50, y ?? 50);
       await broadcast(`conv:${conversationId}`, 'cobrowse:cursor', {
-        agent_name: agent.full_name || 'Conseiller',
+        agent_name: publicAgentName,
         x: coords.x,
         y: coords.y
       });
@@ -63,7 +65,7 @@ export async function POST(req: Request) {
     if (action === 'click') {
       const coords = sanitizeNormalizedCoords(x ?? 50, y ?? 50);
       await broadcast(`conv:${conversationId}`, 'cobrowse:click', {
-        agent_name: agent.full_name || 'Conseiller',
+        agent_name: publicAgentName,
         x: coords.x,
         y: coords.y,
         targetTag: typeof targetTag === 'string' ? targetTag.slice(0, 30) : undefined,
@@ -75,7 +77,7 @@ export async function POST(req: Request) {
     if (action === 'stop') {
       await broadcast(`conv:${conversationId}`, 'cobrowse:stop', {
         by: 'agent',
-        agent_name: agent.full_name || 'Conseiller'
+        agent_name: publicAgentName
       });
       return NextResponse.json({ ok: true, status: 'stopped' });
     }
