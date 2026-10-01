@@ -4,9 +4,9 @@ import '@fontsource-variable/space-grotesk';
 import './globals.css';
 
 export const metadata: Metadata = {
-  title: 'Luminae — Support Client IA Souverain & Messagerie Pro',
+  title: 'Luminae — Support client IA, chatbot et Copilot',
   description:
-    'Plateforme de conversation client : assistant IA sans hallucination, boîte de réception collaborative et escalade humaine en direct. Hébergement sécurisé en France / UE.'
+    'Plateforme de support client augmentée par l’IA : chatbot basé sur vos connaissances réelles, boîte de réception collaborative, Copilot pour conseillers et protection stricte des données.'
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
