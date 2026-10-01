@@ -1,4 +1,4 @@
-import { supabaseAdmin } from './supabase/admin';
+import { supabaseAdmin } from './supabase/admin.ts';
 
 /**
  * Limitation de débit des routes publiques du widget.
@@ -42,11 +42,20 @@ export const WIDGET_RULES = {
   navigation: { action: 'nav', limit: 60, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
+/** Actions critiques et coûteuses (IA Mistral, effacement irréversible) : fail-closed en cas de panne de base. */
+const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req']);
+
 /**
- * Adresse de l'appelant, telle que vue derrière le proxy Vercel.
- * `x-forwarded-for` peut contenir une liste : la première entrée est le client.
+ * Adresse de l'appelant.
+ * Priorité absolue aux headers injectés de manière fiable par l'infrastructure :
+ * 1. `x-vercel-forwarded-for` (défini par Vercel, non falsifiable par le client)
+ * 2. Première IP de `x-forwarded-for`
+ * 3. `x-real-ip`
  */
 export function clientIp(req: Request): string {
+  const vercelIp = req.headers.get('x-vercel-forwarded-for')?.trim();
+  if (vercelIp) return vercelIp;
+
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {
     const first = forwarded.split(',')[0]?.trim();
@@ -57,6 +66,7 @@ export function clientIp(req: Request): string {
 
 /** Consomme un jeton du seau. Retourne false si le quota est dépassé. */
 export async function allow(rule: RateRule, key: string): Promise<boolean> {
+  const isCritical = FAIL_CLOSED_ACTIONS.has(rule.action);
   try {
     const { data, error } = await supabaseAdmin().rpc('rate_limit_hit', {
       p_bucket: `${rule.action}:${key}`,
@@ -65,12 +75,13 @@ export async function allow(rule: RateRule, key: string): Promise<boolean> {
     });
     if (error) {
       console.error('[rate-limit] rate_limit_hit', error.message);
-      return true; // fail-open
+      // Sur les actions critiques (consommation Mistral, suppressions), on refuse en cas d'erreur de base (fail-closed)
+      return isCritical ? false : true;
     }
     return data !== false;
   } catch (err) {
     console.error('[rate-limit] indisponible', err);
-    return true; // fail-open
+    return isCritical ? false : true;
   }
 }
 
