@@ -24,6 +24,9 @@ import { AbsencesPanel } from '@/components/admin/absences';
 import { TeamPanel } from '@/components/admin/team';
 import { SecurityPanel } from '@/components/admin/security';
 import { WebhooksPanel } from '@/components/admin/webhooks';
+import { InstallGuidePanel } from '@/components/admin/install-guide';
+import { SystemHealthPanel } from '@/components/admin/system-health';
+import { OnboardingChecklist } from '@/components/admin/onboarding-checklist';
 import {
   getNotificationPermission,
   notificationSupported,
@@ -1033,7 +1036,9 @@ export function InboxShell({
               </button>
             </div>
 
-            <div className={cn('mx-auto px-4 py-6 md:px-6 md:py-8', currentView === 'stats' ? 'max-w-5xl' : 'max-w-3xl')}>
+            <div className={cn('mx-auto px-4 py-6 md:px-6 md:py-8', (currentView === 'stats' || currentView === 'health') ? 'max-w-5xl' : 'max-w-3xl')}>
+              <OnboardingChecklist onNavigateTab={(targetTab) => switchNav(targetTab)} />
+
               {currentView === 'stats' && <StatsPanel />}
               {currentView === 'workflows' && <WorkflowsPanel />}
               {currentView === 'bot' && <BotSettingsForm />}
@@ -1041,12 +1046,14 @@ export function InboxShell({
               {currentView === 'canned' && <CannedPanel agent={agent} variant="inline" />}
               {currentView === 'prechat' && <PrechatPanel />}
               {currentView === 'triggers' && <TriggersPanel />}
+              {currentView === 'install' && <InstallGuidePanel />}
               {(currentView === 'integrations' || currentView === 'telephony') && <IntegrationsPanel />}
               {currentView === 'routing' && <RoutingPanel />}
               {currentView === 'hours' && <BusinessHoursForm />}
               {currentView === 'absences' && <AbsencesPanel />}
               {currentView === 'team' && <TeamPanel selfId={agent.id} />}
               {currentView === 'security' && <SecurityPanel />}
+              {currentView === 'health' && <SystemHealthPanel />}
               {currentView === 'webhooks' && <WebhooksPanel />}
             </div>
           </main>

@@ -79,6 +79,122 @@ export function WorkflowsPanel() {
     saveWorkflowsList(updated);
   }
 
+  function duplicateWorkflow(wf: WorkflowRule) {
+    const clone: WorkflowRule = {
+      ...wf,
+      id: `wf_${Date.now()}`,
+      name: `${wf.name} (Copie)`,
+      execution_count: 0,
+      last_executed_at: null
+    };
+    const updated = [clone, ...workflows];
+    saveWorkflowsList(updated);
+    setNotice({ kind: 'ok', text: `✨ Workflow « ${clone.name} » dupliqué.` });
+  }
+
+  function exportAllWorkflows() {
+    const pkg = {
+      format: 'luminae-workflows',
+      version: 1,
+      metadata: {
+        exportedAt: new Date().toISOString(),
+        sourceApp: 'luminae',
+        totalWorkflows: workflows.length + visualWorkflows.length
+      },
+      workflows: [
+        ...visualWorkflows.map((v) => ({ type: 'visual' as const, data: v })),
+        ...workflows.map((w) => ({ type: 'rule' as const, data: w }))
+      ]
+    };
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(pkg, null, 2));
+    const dlAnchor = document.createElement('a');
+    dlAnchor.setAttribute('href', dataStr);
+    dlAnchor.setAttribute('download', `luminae_workflows_catalogue_${new Date().toISOString().slice(0, 10)}.json`);
+    dlAnchor.click();
+  }
+
+  function exportSingleRule(wf: WorkflowRule) {
+    const pkg = {
+      format: 'luminae-workflows',
+      version: 1,
+      metadata: {
+        exportedAt: new Date().toISOString(),
+        sourceApp: 'luminae'
+      },
+      type: 'rule',
+      workflow: wf
+    };
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(pkg, null, 2));
+    const dlAnchor = document.createElement('a');
+    dlAnchor.setAttribute('href', dataStr);
+    dlAnchor.setAttribute('download', `${wf.name.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'workflow'}.json`);
+    dlAnchor.click();
+  }
+
+  function handleImportCatalogue(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const raw = event.target?.result as string;
+        const parsed = JSON.parse(raw);
+
+        // Format Multi-workflow Luminae
+        if (parsed.format === 'luminae-workflows' && Array.isArray(parsed.workflows)) {
+          const newRules: WorkflowRule[] = [];
+          const newVisual: VisualWorkflow[] = [];
+
+          for (const item of parsed.workflows) {
+            if (item.type === 'visual' && item.data) {
+              newVisual.push({ ...item.data, id: `vwf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}` });
+            } else if (item.data) {
+              newRules.push({ ...item.data, id: `wf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}` });
+            }
+          }
+
+          const mergedRules = [...newRules, ...workflows];
+          const mergedVisual = [...newVisual, ...visualWorkflows];
+          saveWorkflowsList(mergedRules, mergedVisual);
+          setNotice({
+            kind: 'ok',
+            text: `🎉 Catalogue importé : +${newRules.length} règles et +${newVisual.length} scénarios visuels.`
+          });
+          return;
+        }
+
+        // Format Single-workflow Luminae
+        if (parsed.format === 'luminae-workflows' && parsed.workflow) {
+          if (parsed.type === 'visual' || Array.isArray(parsed.workflow.nodes)) {
+            const vwf = { ...parsed.workflow, id: `vwf_${Date.now()}` };
+            const mergedVisual = [vwf, ...visualWorkflows];
+            saveWorkflowsList(workflows, mergedVisual);
+            setActiveVisualWf(vwf);
+          } else {
+            const rule = { ...parsed.workflow, id: `wf_${Date.now()}` };
+            saveWorkflowsList([rule, ...workflows]);
+            setNotice({ kind: 'ok', text: `✨ Scénario « ${rule.name} » importé avec succès.` });
+          }
+          return;
+        }
+
+        // Format hérité brut
+        if (Array.isArray(parsed.nodes)) {
+          const vwf = { ...parsed, id: `vwf_${Date.now()}` };
+          saveWorkflowsList(workflows, [vwf, ...visualWorkflows]);
+          setActiveVisualWf(vwf);
+          return;
+        }
+
+        alert('Format de fichier de workflows non reconnu.');
+      } catch (err: any) {
+        alert('Erreur lors de la lecture du JSON : ' + (err.message || ''));
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  }
+
   function saveEdited(e: React.FormEvent) {
     e.preventDefault();
     if (!editingWf) return;
@@ -479,8 +595,27 @@ export function WorkflowsPanel() {
 
           <button
             type="button"
+            onClick={exportAllWorkflows}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist active:scale-95"
+            title="Télécharger l'ensemble des workflows en un seul fichier JSON"
+          >
+            <span>💾 Exporter Tout</span>
+          </button>
+
+          <label className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist active:scale-95 cursor-pointer">
+            <span>📥 Importer JSON</span>
+            <input
+              type="file"
+              accept=".json"
+              onChange={handleImportCatalogue}
+              className="hidden"
+            />
+          </label>
+
+          <button
+            type="button"
             onClick={createNew}
-            className="inline-flex items-center gap-1 rounded-xl bg-white border border-mist-300 px-3 py-1.5 text-xs font-semibold text-ink hover:bg-mist transition active:scale-95"
+            className="inline-flex items-center gap-1 rounded-xl bg-ink-900 border border-ink-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-ink-800 transition active:scale-95"
           >
             + Nouveau
           </button>
@@ -608,6 +743,24 @@ export function WorkflowsPanel() {
                     className="rounded-lg border border-mist-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink-600 hover:bg-mist transition"
                   >
                     Éditer
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => duplicateWorkflow(wf)}
+                    className="rounded-lg border border-mist-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink-600 hover:bg-mist transition"
+                    title="Dupliquer le workflow"
+                  >
+                    📑 Dupliquer
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => exportSingleRule(wf)}
+                    className="rounded-lg border border-mist-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink-600 hover:bg-mist transition"
+                    title="Télécharger en fichier JSON"
+                  >
+                    💾 Export
                   </button>
 
                   <button

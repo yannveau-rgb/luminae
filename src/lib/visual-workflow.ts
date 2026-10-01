@@ -360,5 +360,131 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
       { id: 'e3', source: 'node_ask_ecom', sourceHandle: 'opt_return', target: 'node_return_msg' },
       { id: 'e4', source: 'node_ask_ecom', sourceHandle: 'opt_human', target: 'node_human_action' }
     ]
+  },
+  {
+    id: 'vwf_csat_feedback',
+    name: '⭐ Enquête de Satisfaction Client (CSAT & Avis)',
+    description: 'Sollicite l’avis du client en fin d’échange, remercie les satisfaits et escalade immédiatement les clients mécontents.',
+    enabled: true,
+    execution_count: 310,
+    last_executed_at: new Date(Date.now() - 5400000).toISOString(),
+    nodes: [
+      {
+        id: 'node_trig_csat',
+        type: 'trigger',
+        title: '⚡ Déclencheur Fin d’échange',
+        position: { x: 400, y: 40 },
+        data: {
+          triggerType: 'intent_detected',
+          triggerValue: 'general_inquiry',
+          keywords: ['merci', 'parfait', 'au revoir', 'terminé', 'bonne journée']
+        }
+      },
+      {
+        id: 'node_ask_csat',
+        type: 'buttons',
+        title: '⭐ Note de satisfaction',
+        position: { x: 400, y: 160 },
+        data: {
+          question: 'Votre avis compte beaucoup pour nous ! Comment évaluez-vous notre réponse ?',
+          options: [
+            { id: 'opt_good', label: '⭐ Excellent service', targetNodeId: 'node_csat_happy' },
+            { id: 'opt_avg', label: '😐 Moyen', targetNodeId: 'node_csat_recontact' },
+            { id: 'opt_bad', label: '😡 Insatisfait', targetNodeId: 'node_csat_escalate' }
+          ]
+        }
+      },
+      {
+        id: 'node_csat_happy',
+        type: 'message',
+        title: '🎉 Remerciement',
+        position: { x: 120, y: 340 },
+        data: {
+          message: 'Merci infiniment pour votre retour positif ! Toute l’équipe vous souhaite une excellente journée.'
+        }
+      },
+      {
+        id: 'node_csat_recontact',
+        type: 'message',
+        title: '📝 Demande d’amélioration',
+        position: { x: 400, y: 340 },
+        data: {
+          message: 'Merci pour votre franchise. Que pourrions-nous améliorer pour rendre notre service parfait ?'
+        }
+      },
+      {
+        id: 'node_csat_escalate',
+        type: 'action',
+        title: '🚨 Tag Client Mécontent & Escalade',
+        position: { x: 680, y: 340 },
+        data: {
+          actionType: 'add_tag',
+          actionPayload: 'Alerte Client Mécontent'
+        }
+      }
+    ],
+    edges: [
+      { id: 'e1', source: 'node_trig_csat', target: 'node_ask_csat' },
+      { id: 'e2', source: 'node_ask_csat', sourceHandle: 'opt_good', target: 'node_csat_happy' },
+      { id: 'e3', source: 'node_ask_csat', sourceHandle: 'opt_avg', target: 'node_csat_recontact' },
+      { id: 'e4', source: 'node_ask_csat', sourceHandle: 'opt_bad', target: 'node_csat_escalate' }
+    ]
+  },
+  {
+    id: 'vwf_inactive_followup',
+    name: '⏰ Relance d’inactivité & Clôture douce',
+    description: 'Demande au visiteur s’il est toujours en ligne avant de clôturer automatiquement la session.',
+    enabled: true,
+    execution_count: 175,
+    last_executed_at: new Date(Date.now() - 10800000).toISOString(),
+    nodes: [
+      {
+        id: 'node_trig_inact',
+        type: 'trigger',
+        title: '⚡ Inactivité détectée',
+        position: { x: 400, y: 40 },
+        data: {
+          triggerType: 'message_received',
+          keywords: ['relance_inactivite']
+        }
+      },
+      {
+        id: 'node_ask_inact',
+        type: 'buttons',
+        title: '👋 Toujours avec nous ?',
+        position: { x: 400, y: 160 },
+        data: {
+          question: 'Êtes-vous toujours là ? Avez-vous besoin d’un complément d’information ?',
+          options: [
+            { id: 'opt_still_here', label: '✅ Oui, j’ai une question', targetNodeId: 'node_welcome_back' },
+            { id: 'opt_all_good', label: '👋 Non, c’est bon merci !', targetNodeId: 'node_close_session' }
+          ]
+        }
+      },
+      {
+        id: 'node_welcome_back',
+        type: 'message',
+        title: '💬 Poursuite de l’échange',
+        position: { x: 220, y: 340 },
+        data: {
+          message: 'Je vous écoute ! Posez votre question, je suis à votre entière disposition.'
+        }
+      },
+      {
+        id: 'node_close_session',
+        type: 'action',
+        title: '🔒 Clôture de la conversation',
+        position: { x: 580, y: 340 },
+        data: {
+          actionType: 'resolve_conversation',
+          actionPayload: 'Clôturé après inactivité'
+        }
+      }
+    ],
+    edges: [
+      { id: 'e1', source: 'node_trig_inact', target: 'node_ask_inact' },
+      { id: 'e2', source: 'node_ask_inact', sourceHandle: 'opt_still_here', target: 'node_welcome_back' },
+      { id: 'e3', source: 'node_ask_inact', sourceHandle: 'opt_all_good', target: 'node_close_session' }
+    ]
   }
 ];

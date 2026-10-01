@@ -97,15 +97,19 @@ export function BotSettingsForm() {
   }
 
   return (
-    <form onSubmit={submit} className="animate-fade-in">
+    <div className="animate-fade-in space-y-5">
       <SectionHeader
         title="Bot & widget"
-        description="Identité, messages et comportement du bot. Les changements s’appliquent immédiatement au widget."
+        description="Identité, messages et comportement du bot. Observez le rendu en direct sur la prévisualisation."
       />
-      <div className="space-y-5">
-        {/* 🎨 Identité Visuelle du Bot */}
-        <Card>
-          <div className="flex items-center justify-between mb-4">
+
+      <div className="grid gap-6 lg:grid-cols-12 items-start">
+        {/* Colonne gauche : Formulaire de configuration */}
+        <form onSubmit={submit} className="lg:col-span-7 space-y-5">
+          <div className="space-y-5">
+            {/* 🎨 Identité Visuelle du Bot */}
+            <Card>
+              <div className="flex items-center justify-between mb-4">
             <h2 className="text-sm font-bold text-ink">Identité Visuelle & Accueil</h2>
             <div className="flex items-center gap-2 rounded-xl bg-mist-50 px-3 py-1.5 border border-mist-200">
               <BotOrb size={22} accent={s.accent_color} glow />
@@ -325,5 +329,81 @@ export function BotSettingsForm() {
         <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
       </div>
     </form>
+
+    {/* Colonne droite : Live Preview interactive du Widget */}
+    <div className="lg:col-span-5 sticky top-16 hidden lg:block space-y-2">
+      <div className="flex items-center justify-between px-1">
+        <span className="text-xs font-bold text-ink-600 flex items-center gap-1.5">
+          <span>👁️</span>
+          <span>Aperçu en direct (Live Preview)</span>
+        </span>
+        <span className="text-[10px] text-ink-400 bg-mist-200 px-2 py-0.5 rounded-full font-medium">
+          Miroir Widget Public
+        </span>
+      </div>
+
+      <div className="w-full max-w-[360px] mx-auto rounded-3xl border border-mist-300 bg-white shadow-2xl overflow-hidden flex flex-col h-[520px]">
+        {/* En-tête Widget */}
+        <div
+          className="p-4 text-white flex items-center justify-between transition-colors duration-300"
+          style={{ backgroundColor: s.accent_color || '#0B7A6E' }}
+        >
+          <div className="flex items-center gap-2.5">
+            <BotOrb size={26} glow />
+            <div>
+              <p className="font-display text-xs font-bold tracking-tight">{s.bot_name || 'Assistant'}</p>
+              <p className="text-[10px] opacity-80 flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span>En ligne · Réponse &lt; 3s</span>
+              </p>
+            </div>
+          </div>
+          <span className="text-xs opacity-70">✕</span>
+        </div>
+
+        {/* Corps démo */}
+        <div className="flex-1 p-3.5 space-y-3 bg-mist-50 overflow-y-auto text-xs">
+          <div className="flex gap-2 items-start animate-fade-in">
+            <BotOrb size={20} glow={false} accent={s.accent_color} />
+            <div className="max-w-[85%] rounded-2xl rounded-tl-sm bg-white p-3 shadow-sm border border-mist-200 text-ink-800 leading-relaxed">
+              {s.welcome_message || 'Bonjour 👋 Comment puis-je vous aider ?'}
+            </div>
+          </div>
+
+          {s.suggestions && s.suggestions.filter(Boolean).length > 0 && (
+            <div className="flex flex-col gap-1.5 pt-1 pl-7">
+              {s.suggestions.filter(Boolean).slice(0, 4).map((sug, i) => (
+                <div
+                  key={i}
+                  className="rounded-xl border border-mist-300 bg-white px-2.5 py-1.5 text-[11px] font-medium text-ink-700 shadow-sm text-left truncate hover:border-lagoon-400 transition"
+                >
+                  💡 {sug}
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Saisie démo */}
+        <div className="p-2.5 border-t border-mist-200 bg-white">
+          <div className="flex items-center justify-between rounded-xl border border-mist-300 px-3 py-2 bg-mist-50/50 text-[11px] text-ink-400">
+            <span>Écrivez votre message…</span>
+            <span
+              className="h-6 w-6 rounded-lg text-white flex items-center justify-center text-xs"
+              style={{ backgroundColor: s.accent_color || '#0B7A6E' }}
+            >
+              ➔
+            </span>
+          </div>
+          {s.privacy_url && (
+            <p className="text-[9.5px] text-center text-ink-400 mt-1.5">
+              🔒 Vos données sont protégées · <span className="underline">Confidentialité</span>
+            </p>
+          )}
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
   );
 }

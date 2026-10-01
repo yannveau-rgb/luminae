@@ -340,12 +340,31 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
     }, 150);
   }
 
-  // ── EXPORT / IMPORT JSON ──────────────────────────────────────────────────
+  // ── EXPORT / IMPORT JSON VERSIONNÉ (STANDARD LUMINAE) ─────────────────────
   function exportWorkflowJson() {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(workflow, null, 2));
+    const pkg = {
+      format: 'luminae-workflows',
+      version: 1,
+      metadata: {
+        exportedAt: new Date().toISOString(),
+        sourceApp: 'luminae',
+        author: 'Luminae Studio'
+      },
+      type: 'visual',
+      workflow: {
+        ...workflow,
+        id: workflow.id,
+        name: workflow.name,
+        description: workflow.description,
+        enabled: workflow.enabled,
+        nodes: workflow.nodes,
+        edges: workflow.edges
+      }
+    };
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(pkg, null, 2));
     const dlAnchor = document.createElement('a');
     dlAnchor.setAttribute('href', dataStr);
-    dlAnchor.setAttribute('download', `${workflow.name.toLowerCase().replace(/[^a-z0-9]/g, '_')}.json`);
+    dlAnchor.setAttribute('download', `${workflow.name.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'workflow'}.json`);
     dlAnchor.click();
   }
 
@@ -355,17 +374,36 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
-        const parsed = JSON.parse(event.target?.result as string);
+        const raw = event.target?.result as string;
+        const parsed = JSON.parse(raw);
+
+        // Si empaqueté au format versionné luminae-workflows
+        if (parsed.format === 'luminae-workflows' && parsed.workflow) {
+          const importedWf = parsed.workflow;
+          if (Array.isArray(importedWf.nodes)) {
+            setWorkflow(importedWf);
+            setSaveFeedback('✨ Workflow importé avec succès !');
+            setTimeout(() => setSaveFeedback(null), 2500);
+            return;
+          }
+        }
+
+        // Si import brut hérité
         if (parsed.nodes && Array.isArray(parsed.nodes)) {
           setWorkflow(parsed);
           setSaveFeedback('✨ Import réussi !');
           setTimeout(() => setSaveFeedback(null), 2500);
+          return;
         }
-      } catch {
-        alert('Fichier JSON invalide.');
+
+        alert('Format de workflow non reconnu. Vérifiez le fichier JSON.');
+      } catch (err: any) {
+        alert('Fichier JSON invalide : ' + (err.message || ''));
       }
     };
     reader.readAsText(file);
+    // Réinitialiser la valeur de l'input pour permettre le re-upload du même fichier
+    e.target.value = '';
   }
 
   // ── PAN & ZOOM ────────────────────────────────────────────────────────────
@@ -1470,6 +1508,102 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   <h4 className="text-xs font-bold text-white">Action Métier</h4>
                   <p className="text-[10px] text-white/50">Taguer, assigner, note interne.</p>
                 </div>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── MODALE DIAGNOSTICS & CHECKLIST DE PUBLICATION ───────────────────── */}
+      {diagnosticsOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900 p-5 shadow-2xl space-y-4 text-xs">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+              <div className="flex items-center gap-2">
+                <span className="text-base">{diagnostics.length === 0 ? '✅' : '⚠️'}</span>
+                <div>
+                  <h3 className="font-display text-xs font-bold text-white">Vérification du Workflow</h3>
+                  <p className="text-[10px] text-white/50">Checklist de cohérence avant publication</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDiagnosticsOpen(false)}
+                className="rounded p-1 text-white/40 hover:text-white"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <div className="rounded-xl border border-white/10 bg-slate-800/60 p-3 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-white/80">Déclencheur d’entrée</span>
+                  <span className={workflow.nodes.some((n) => n.type === 'trigger') ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                    {workflow.nodes.some((n) => n.type === 'trigger') ? '✓ Configuré' : '✗ Manquant'}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-white/80">Continuité des branches</span>
+                  <span className={diagnostics.length === 0 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
+                    {diagnostics.length === 0 ? '✓ 100% Relié' : `⚠️ ${diagnostics.length} point(s) d’attention`}
+                  </span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-white/80">Contenu des messages</span>
+                  <span className={workflow.nodes.filter(n => n.type === 'message').every(n => !!n.data.message?.trim()) ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
+                    {workflow.nodes.filter(n => n.type === 'message').every(n => !!n.data.message?.trim()) ? '✓ Validé' : '✗ Message vide'}
+                  </span>
+                </div>
+              </div>
+
+              {diagnostics.length > 0 ? (
+                <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+                  <p className="text-[11px] font-bold text-white/70">Points à corriger :</p>
+                  {diagnostics.map((d, idx) => (
+                    <div
+                      key={idx}
+                      onClick={() => {
+                        focusOnNode(d.nodeId);
+                        setDiagnosticsOpen(false);
+                      }}
+                      className="cursor-pointer rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-[11px] text-rose-200 hover:bg-rose-500/20 transition flex items-center justify-between"
+                    >
+                      <div className="truncate">
+                        <span className="font-semibold">[{d.nodeTitle}]</span> : {d.message}
+                      </div>
+                      <span className="text-[10px] text-rose-300 ml-2 shrink-0">Voir &rarr;</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-center text-emerald-200 text-xs">
+                  🎉 Le workflow est complet, parfaitement équilibré et prêt à être activé en production !
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+              <button
+                type="button"
+                onClick={() => setDiagnosticsOpen(false)}
+                className="rounded-xl border border-white/20 px-3 py-1.5 text-xs text-white/70 hover:text-white"
+              >
+                Fermer
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkflow({ ...workflow, enabled: true });
+                  onSave({ ...workflow, enabled: true });
+                  setDiagnosticsOpen(false);
+                  setSaveFeedback('🚀 Workflow publié et actif !');
+                  setTimeout(() => setSaveFeedback(null), 2500);
+                }}
+                disabled={!workflow.nodes.some((n) => n.type === 'trigger')}
+                className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-500 transition disabled:opacity-50"
+              >
+                Publier le workflow &rarr;
               </button>
             </div>
           </div>
