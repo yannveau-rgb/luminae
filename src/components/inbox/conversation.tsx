@@ -151,6 +151,58 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     return () => clearInterval(id);
   }, [load]);
 
+  const visitorText = (messages || [])
+    .filter((m) => m && m.sender === 'visitor')
+    .map((m) => m.content || '')
+    .join(' ');
+
+  const visitorSentiment = useMemo(() => {
+    if (!visitorText.trim()) return null;
+    const lower = visitorText.toLowerCase();
+    if (
+      lower.includes('inadmissible') ||
+      lower.includes('marre') ||
+      lower.includes('arnaque') ||
+      lower.includes('plainte') ||
+      lower.includes('incompétent') ||
+      lower.includes('remboursement') ||
+      lower.includes('urgent') ||
+      lower.includes('bloqué') ||
+      lower.includes('panne') ||
+      lower.includes('scandaleux') ||
+      lower.includes('déçu')
+    ) {
+      return {
+        label: 'Frustration / Urgence',
+        icon: '😠',
+        cls: 'bg-rose-100 text-rose-700 border-rose-300',
+        advice: 'Adopter un ton empathique, s’excuser pour la gêne et apporter une solution concrète sans délai.'
+      };
+    }
+    if (
+      lower.includes('merci') ||
+      lower.includes('parfait') ||
+      lower.includes('super') ||
+      lower.includes('génial') ||
+      lower.includes('impeccable') ||
+      lower.includes('résolu') ||
+      lower.includes('top')
+    ) {
+      return {
+        label: 'Satisfait',
+        icon: '😊',
+        cls: 'bg-emerald-100 text-emerald-700 border-emerald-300',
+        advice: 'Remercier chaleureusement et inviter à laisser une évaluation CSAT.'
+      };
+    }
+    return {
+      label: 'Neutre',
+      icon: '😐',
+      cls: 'bg-mist-200 text-ink-700 border-mist-300',
+      advice: 'Répondre avec clarté et précision professionnelle.'
+    };
+  }, [visitorText]);
+
   async function doAction(action: string, agent_id?: string) {
     const res = await fetch(`/api/agent/conversations/${conversationId}`, {
       method: 'PATCH',
@@ -383,57 +435,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const convCsat = csatMessage ? feedback?.[csatMessage.id] : null;
   const csatScore = convCsat && typeof convCsat === 'string' ? convCsat.split(':')[1] : null;
 
-  const visitorText = (messages || [])
-    .filter((m) => m && m.sender === 'visitor')
-    .map((m) => m.content || '')
-    .join(' ');
 
-  const visitorSentiment = useMemo(() => {
-    if (!visitorText.trim()) return null;
-    const lower = visitorText.toLowerCase();
-    if (
-      lower.includes('inadmissible') ||
-      lower.includes('marre') ||
-      lower.includes('arnaque') ||
-      lower.includes('plainte') ||
-      lower.includes('incompétent') ||
-      lower.includes('remboursement') ||
-      lower.includes('urgent') ||
-      lower.includes('bloqué') ||
-      lower.includes('panne') ||
-      lower.includes('scandaleux') ||
-      lower.includes('déçu')
-    ) {
-      return {
-        label: 'Frustration / Urgence',
-        icon: '😠',
-        cls: 'bg-rose-100 text-rose-700 border-rose-300',
-        advice: 'Adopter un ton empathique, s’excuser pour la gêne et apporter une solution concrète sans délai.'
-      };
-    }
-    if (
-      lower.includes('merci') ||
-      lower.includes('parfait') ||
-      lower.includes('super') ||
-      lower.includes('génial') ||
-      lower.includes('impeccable') ||
-      lower.includes('résolu') ||
-      lower.includes('top')
-    ) {
-      return {
-        label: 'Satisfait',
-        icon: '😊',
-        cls: 'bg-emerald-100 text-emerald-700 border-emerald-300',
-        advice: 'Remercier chaleureusement et inviter à laisser une évaluation CSAT.'
-      };
-    }
-    return {
-      label: 'Neutre',
-      icon: '😐',
-      cls: 'bg-mist-200 text-ink-700 border-mist-300',
-      advice: 'Répondre avec clarté et précision professionnelle.'
-    };
-  }, [visitorText]);
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
