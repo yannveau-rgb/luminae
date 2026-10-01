@@ -14,10 +14,10 @@ const PILLARS = [
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M13 10V3L4 14h7v7l9-11h-7z" />
       </svg>
     ),
-    title: 'IA Connectée à vos Contenus (Zéro Hallucination)',
-    badge: 'Mistral AI (Paris)',
+    title: 'Assistant IA Ancré sur votre Base (RAG)',
+    badge: 'Mistral AI (Paris / UE)',
     description:
-      'Propulsé par les modèles souverains de Mistral AI hébergés en France/UE. L’assistant répond avec une précision chirurgicale basée sur vos articles sans jamais rien inventer.'
+      'Propulsé par les modèles Mistral AI hébergés en France/UE. L’assistant répond strictement à partir de vos articles et procédures documentées, sans extrapoler ni inventer de faux faits.'
   },
   {
     icon: (
@@ -25,10 +25,10 @@ const PILLARS = [
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z" />
       </svg>
     ),
-    title: 'Boîte de Réception Pro & Copilot Agent',
-    badge: 'Temps réel WebSocket',
+    title: 'Boîte Conseillers & Copilot en Temps Réel',
+    badge: 'Realtime Supabase & Audio',
     description:
-      'Basculement automatique vers vos conseillers dès que nécessaire. Inbox collaborative avec contexte visiteur en direct, alertes sonores et Copilot de rédaction en 1-clic.'
+      'Escalade immédiate vers vos conseillers dès que le bot atteint ses limites. Inbox collaborative avec présence, alertes sonores, prise en charge partagée et suggestions de réponses Copilot.'
   },
   {
     icon: (
@@ -36,44 +36,45 @@ const PILLARS = [
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z" />
       </svg>
     ),
-    title: 'Conformité RGPD & CNIL Native',
-    badge: 'Droit à l’oubli supervisé',
+    title: 'Souveraineté & Respect Strict du RGPD',
+    badge: 'Hébergement UE · Droit à l’oubli',
     description:
-      'Zéro transfert hors UE, aucun cookie traceur tiers. Vos visiteurs exercent leur droit à l’effacement en 1 clic directement dans le widget avec purge immédiate.'
+      'Serveurs applicatifs et bases de données en UE, zéro traceur tiers publicitaire. Vos visiteurs peuvent déclencher leur droit à l’effacement directement depuis le widget.'
   },
   {
     icon: (
       <svg className="h-6 w-6 text-coral-300" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.75} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
       </svg>
     ),
-    title: 'Téléphonie VoIP Quicktalk & E-commerce',
-    badge: 'Shopify, Stripe, Ringover',
+    title: 'Workflows Métier & Intégrations Directes',
+    badge: 'Quicktalk, Webhooks & Automatisation',
     description:
-      'Bouton d’appel direct et rappel 1-clic pour les conseillers, suivi de commande Shopify automatisé par l’IA et synchronisation avec Slack et vos CRM.'
+      'Moteur de règles visuel, boutons d’appel Quicktalk ou téléphone direct, formulaires pré-chat, routage selon vos horaires d’ouverture et notifications temps réel.'
   }
 ];
 
 const FAQS = [
   {
-    q: 'Comment Luminae s’installe-t-il sur mon site web ou ma boutique ?',
-    a: 'En moins de 2 minutes chrono ! Il vous suffit de copier-coller une seule ligne de code JavaScript dans votre site. Luminae est nativement compatible avec Shopify, WooCommerce (WordPress), PrestaShop, Webflow, Wix, Squarespace et toutes les applications web modernes.'
+    q: 'Comment Luminae s’intègre-t-il sur mon site web ou ma boutique ?',
+    a: 'En quelques minutes : il vous suffit d’insérer une balise <script> dans votre code HTML ou le thème de votre site (Shopify, WordPress/WooCommerce, Webflow, Wix ou application sur mesure). Le widget se charge de manière asynchrone sans ralentir votre site.'
   },
   {
-    q: 'Comment l’assistant IA apprend-il à répondre aux questions de mes clients ?',
-    a: 'Vous renseignez simplement vos informations dans l’espace d’administration (Base de connaissances, FAQ, guide d’utilisation, politiques de retour, ou import de documents Word/PDF/CSV). L’IA analyse vos contenus et formule des réponses précises, fluides et parfaitement adaptées à votre ton de marque.'
+    q: 'D’où proviennent les réponses fournies par l’assistant IA ?',
+    a: 'L’assistant puise ses connaissances exclusivement dans votre base documentaire interne (articles rédigés, FAQ, import de fichiers texte ou PDF indexés par embeddings vectoriels). S’il ne dispose pas de l’information nécessaire dans votre base, il indique poliment qu’il ne sait pas et propose de transmettre l’échange à un conseiller.'
   },
   {
-    q: 'Que se passe-t-il si l’IA ne connaît pas la réponse à une question ?',
-    a: 'Contrairement aux chatbots basiques qui inventent des réponses fausses (hallucinations), l’IA de Luminae détecte ses limites et bascule immédiatement la conversation vers vos conseillers humains dans l’Inbox avec une alerte sonore en temps réel et un résumé automatique.'
+    q: 'Comment s’organise la transition entre le bot et mes conseillers ?',
+    a: 'Dès que le visiteur clique sur « Parler à un humain », qu’une question complexe est identifiée ou qu’une règle de workflow se déclenche, la conversation passe en statut d’attente dans l’Inbox. Vos conseillers reçoivent une alerte visuelle et sonore, consultent l’historique et peuvent utiliser le Copilot pour pré-rédiger leur réponse.'
   },
   {
-    q: 'En quoi Luminae est-elle une alternative souveraine à Intercom ou Zendesk ?',
-    a: 'La plupart des outils traditionnels hébergent vos données aux États-Unis sous le Cloud Act américain et utilisent des modèles d’IA propriétaires non souverains. Luminae s’appuie exclusivement sur Mistral AI et des serveurs situés en France et en Union Européenne, garantissant le respect le plus strict du RGPD et la confidentialité totale de vos données.'
+    q: 'Où sont hébergées mes données et les modèles d’IA ?',
+    a: 'Luminae privilégie la souveraineté européenne : le moteur de langage s’appuie sur Mistral AI (entreprise française basée à Paris), les fonctions applicatives s’exécutent sur la région Paris (cdg1) et les bases de données sont hébergées au sein de l’Union Européenne. Vos données ne sont pas utilisées pour l’entraînement public de modèles tiers.'
   },
   {
-    q: 'Puis-je personnaliser l’apparence et les horaires de mon équipe ?',
-    a: 'Absolument. Vous pouvez choisir la couleur d’accent, le nom et l’avatar de votre assistant, vos messages d’accueil, vos horaires d’ouverture hebdomadaires, vos formulaires avant-chat et vos règles de déclenchement automatique.'
+    q: 'Quelles sont les options de téléphonie et d’appel ?',
+    a: 'Luminae intègre un module de téléphonie permettant d’afficher un bouton d’appel ou un lien vers votre standard (ex: Quicktalk / Ringover ou votre numéro d’assistance). Vos conseillers ont également accès à des raccourcis d’appel en un clic lorsqu’un numéro est renseigné par le visiteur.'
   }
 ];
 
@@ -128,36 +129,36 @@ export default function HomePage() {
           <span className="truncate">Support Client IA Souverain · Hébergé en France & Conforme RGPD</span>
         </div>
 
-        {/* Titre percutant orienté ROI */}
+        {/* Titre percutant et véridique */}
         <h1 className="mt-6 font-display text-3xl font-extrabold tracking-tight text-white sm:text-5xl lg:text-6xl leading-tight">
-          Divisez par 5 votre temps de réponse,
+          L&apos;assistance client souveraine,
           <br />
           <span className="bg-gradient-to-r from-aurora-300 via-lagoon-300 to-white bg-clip-text text-transparent">
-            sans jamais délaisser l&apos;humain.
+            ancrée sur votre réalité et vos équipes.
           </span>
         </h1>
 
         <p className="mx-auto mt-4 max-w-2xl text-sm leading-relaxed text-mist-300 sm:mt-6 sm:text-base md:text-lg">
-          Un assistant conversationnel intelligent propulsé par <strong>Mistral AI (Paris)</strong> qui résout 70% des questions courantes d’après vos contenus, couplé à une boîte de réception collaborative haute performance pour vos conseillers.
+          Un assistant conversationnel propulsé par <strong>Mistral AI (Paris)</strong> qui répond strictement à partir de vos documents réels, associé à une boîte de réception collaborative en direct avec suggestions Copilot pour vos conseillers.
         </p>
 
-        {/* Chiffres d'impact clés */}
+        {/* Piliers et garanties concrètes (sans métriques inventées) */}
         <div className="mt-8 grid grid-cols-2 gap-3 sm:grid-cols-4 max-w-3xl mx-auto">
           <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 backdrop-blur-sm">
-            <p className="font-display text-2xl sm:text-3xl font-extrabold text-aurora-300">-70%</p>
-            <p className="mt-0.5 text-[11px] text-mist-400">Tickets répétitifs automatisés</p>
+            <p className="font-display text-xl sm:text-2xl font-extrabold text-aurora-300">24/7</p>
+            <p className="mt-0.5 text-[11px] text-mist-400">Disponibilité immédiate du bot</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 backdrop-blur-sm">
-            <p className="font-display text-2xl sm:text-3xl font-extrabold text-lagoon-300">&lt; 3s</p>
-            <p className="mt-0.5 text-[11px] text-mist-400">Temps de réponse instantané 24/7</p>
+            <p className="font-display text-xl sm:text-2xl font-extrabold text-lagoon-300">100% UE</p>
+            <p className="mt-0.5 text-[11px] text-mist-400">Mistral AI Paris & données en Europe</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 backdrop-blur-sm">
-            <p className="font-display text-2xl sm:text-3xl font-extrabold text-sun-300">x4</p>
-            <p className="mt-0.5 text-[11px] text-mist-400">Productivité par conseiller</p>
+            <p className="font-display text-xl sm:text-2xl font-extrabold text-sun-300">0 Hallucination</p>
+            <p className="mt-0.5 text-[11px] text-mist-400">Réponses strictement vérifiées (RAG)</p>
           </div>
           <div className="rounded-2xl border border-white/10 bg-white/5 p-3.5 backdrop-blur-sm">
-            <p className="font-display text-2xl sm:text-3xl font-extrabold text-white">2 min</p>
-            <p className="mt-0.5 text-[11px] text-mist-400">Installation express universelle</p>
+            <p className="font-display text-xl sm:text-2xl font-extrabold text-white">1 Ligne</p>
+            <p className="mt-0.5 text-[11px] text-mist-400">Installation universelle par script</p>
           </div>
         </div>
 
@@ -236,11 +237,11 @@ export default function HomePage() {
                   <div className="max-w-lg rounded-2xl rounded-bl-sm border border-aurora-400/40 bg-white/10 p-3 text-xs text-mist-100 backdrop-blur-md leading-relaxed">
                     <p className="font-semibold text-aurora-300 mb-1">⚡ Lumi (Assistant Luminae) :</p>
                     <p>
-                      L&apos;installation sur Shopify se fait en 2 minutes en insérant la balise script dans votre thème. Vos données sont hébergées exclusivement en France/UE avec l&apos;IA souveraine Mistral AI, sans transfert hors UE ni traceurs tiers.
+                      L&apos;installation sur Shopify se fait simplement en insérant la balise de script dans votre thème. Vos données sont hébergées exclusivement en France et au sein de l&apos;UE avec l&apos;IA Mistral AI, sans transfert hors UE ni traceurs tiers.
                     </p>
                     <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[10.5px] text-aurora-400">
-                      <span className="rounded-full bg-aurora-500/20 px-2 py-0.5 font-medium">Source : Base de connaissances Luminae</span>
-                      <span>· Vérifié & sans hallucination</span>
+                      <span className="rounded-full bg-aurora-500/20 px-2 py-0.5 font-medium">Source : Guide d&apos;installation Luminae</span>
+                      <span>· Ancré sur votre documentation</span>
                     </div>
                   </div>
                 </div>
@@ -269,10 +270,10 @@ export default function HomePage() {
               <div className="space-y-3 animate-fade-in">
                 <div className="rounded-xl border border-sun-500/30 bg-sun-500/10 p-3.5 text-xs text-sun-100">
                   <div className="flex items-center gap-1.5 font-bold text-sun-300">
-                    <span>✨ Suggestion Copilot IA (Générée d&apos;après votre base) :</span>
+                    <span>✨ Suggestion Copilot IA (Générée d&apos;après votre base interne) :</span>
                   </div>
                   <p className="mt-1.5 leading-relaxed text-mist-100">
-                    « Vous pouvez synchroniser automatiquement vos fiches contacts avec HubSpot CRM et recevoir des alertes instantanées sur votre canal Slack lors de chaque escalade. »
+                    « Pour configurer votre redirection téléphonique ou vos webhooks d&apos;alerte, rendez-vous dans l&apos;onglet Paramètres de votre console d&apos;administration. »
                   </p>
                   <button
                     type="button"
