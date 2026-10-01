@@ -84,3 +84,12 @@ export const STATUS_LABELS: Record<string, string> = {
   assigned: 'Prise en charge',
   resolved: 'Résolue'
 };
+
+/**
+ * Échappe les caractères réservés de recherche ILIKE en SQL/Postgres (%, _ et \).
+ * Empêche les attaques par injection de motifs ou l'amplification de requêtes.
+ */
+export function escapeIlikePattern(str: string): string {
+  return str.replace(/[%_\\]/g, '\\$&');
+}
+

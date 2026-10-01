@@ -53,8 +53,10 @@ désynchroniser `package-lock.json`.
 - `src/app/api/widget/*` — routes **publiques**, sans authentification. Quotas
   obligatoires (`src/lib/rate-limit.ts`), car chaque message déclenche un
   embedding puis une complétion Mistral.
-- `src/app/api/agent/*` et `api/admin/*` — `requireAgent()` en première ligne,
-  sans exception. `requireAgent('admin')` pour l'administration.
+- `src/app/api/agent/*` et `api/admin/*` — `requireAgent()` ou `requireAdmin()`
+  en première ligne, sans exception (règle SEC-1 testée automatiquement par
+  `src/lib/api-auth-guard.test.ts`). `requireAdmin()` (ou `requireAgent('admin')`)
+  pour l'administration.
 - `src/lib/supabase/admin.ts` — clé service role, **serveur uniquement**.
 - `supabase/migrations/` — RLS en refus total : aucune policy permissive, tout
   passe par les routes serveur. Ne pas désactiver le RLS pour « faire marcher »
