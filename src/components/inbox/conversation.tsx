@@ -330,7 +330,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }
 
   function extractPhone(text?: string | null): string | null {
-    if (!text) return null;
+    if (!text || typeof text !== 'string') return null;
     const match = text.match(/(?:\+33|0033|0)[1-9](?:[\s.-]?\d{2}){4}/);
     return match ? match[0] : null;
   }
@@ -341,7 +341,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const detectedPhone =
     extractPhone(visitor?.display_name) ||
     messages
-      .filter((m) => m.sender === 'visitor')
+      .filter((m) => m && m.sender === 'visitor')
       .map((m) => extractPhone(m.content))
       .find(Boolean) ||
     null;
@@ -378,14 +378,14 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }
 
   const csatMessage = messages.find(
-    (m) => typeof feedback[m.id] === 'string' && feedback[m.id]?.startsWith('csat:')
+    (m) => m && typeof feedback?.[m.id] === 'string' && feedback[m.id]?.startsWith('csat:')
   );
-  const convCsat = csatMessage ? feedback[csatMessage.id] : null;
+  const convCsat = csatMessage ? feedback?.[csatMessage.id] : null;
   const csatScore = convCsat && typeof convCsat === 'string' ? convCsat.split(':')[1] : null;
 
-  const visitorText = messages
-    .filter((m) => m.sender === 'visitor')
-    .map((m) => m.content)
+  const visitorText = (messages || [])
+    .filter((m) => m && m.sender === 'visitor')
+    .map((m) => m.content || '')
     .join(' ');
 
   const visitorSentiment = useMemo(() => {
@@ -593,12 +593,15 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         {/* Fil de discussion */}
         <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-2">
           {messages.map((m, i) => {
+            if (!m) return null;
             const prev = messages[i - 1];
-            const newDay = !prev || formatDay(prev.created_at) !== formatDay(m.created_at);
+            const prevDay = prev?.created_at ? formatDay(prev.created_at) : '';
+            const curDay = m.created_at ? formatDay(m.created_at) : '';
+            const newDay = !prev || (Boolean(curDay) && prevDay !== curDay);
             return (
               <div key={m.id} className="animate-msg-in">
-                {newDay && <DayDivider iso={m.created_at} />}
-                <MessageRow m={m} feedback={feedback[m.id]} onMakeArticle={openArticleDraft} />
+                {newDay && m.created_at && <DayDivider iso={m.created_at} />}
+                <MessageRow m={m} feedback={feedback?.[m.id]} onMakeArticle={openArticleDraft} />
               </div>
             );
           })}
@@ -1039,8 +1042,9 @@ function MessageRow({
   const [translating, setTranslating] = useState(false);
 
   if (m.sender === 'system') {
-    const isNav = m.content.startsWith('🧭') || m.content.includes('Page consultée');
-    const urlMatch = m.content.match(/https?:\/\/[^\s·«"]+/) || m.content.match(/\/[a-zA-Z0-9_\-./?&=#%]+/);
+    const rawContent = m.content || '';
+    const isNav = rawContent.startsWith('🧭') || rawContent.includes('Page consultée');
+    const urlMatch = rawContent.match(/https?:\/\/[^\s·«"]+/) || rawContent.match(/\/[a-zA-Z0-9_\-./?&=#%]+/);
     const targetUrl = urlMatch ? urlMatch[0] : null;
 
     if (isNav && targetUrl) {
@@ -1082,7 +1086,7 @@ function MessageRow({
               : 'border border-mist-300 bg-white text-ink-500'
           )}
         >
-          {m.content}
+          {rawContent}
         </span>
       </div>
     );

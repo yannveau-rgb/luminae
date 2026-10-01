@@ -35,7 +35,8 @@ interface ComposerProps {
 }
 
 /** Résout les variables {{contact}} / {{agent}} d'une réponse prédéfinie. */
-function resolveVariables(content: string, vars: { contact: string; agent: string }): string {
+function resolveVariables(content: string | null | undefined, vars: { contact: string; agent: string }): string {
+  if (!content || typeof content !== 'string') return '';
   return content
     .replace(/\{\{\s*(contact|nom|name)\s*\}\}/gi, vars.contact)
     .replace(/\{\{\s*agent\s*\}\}/gi, vars.agent);
@@ -125,7 +126,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const range = sel.getRangeAt(0);
     const node = range.startContainer;
     if (node.nodeType !== Node.TEXT_NODE) return setPickerOpen(false);
-    const textBefore = node.textContent!.slice(0, range.startOffset);
+    const textBefore = (node.textContent || '').slice(0, range.startOffset);
     const m = /(?:^|\s)\/([a-z0-9_-]*)$/i.exec(textBefore);
     if (m) {
       setQuery(m[1].toLowerCase());
@@ -143,7 +144,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       const range = sel.getRangeAt(0).cloneRange();
       const node = range.startContainer;
       if (node.nodeType === Node.TEXT_NODE) {
-        const before = node.textContent!.slice(0, range.startOffset);
+        const before = (node.textContent || '').slice(0, range.startOffset);
         const m = /\/[a-z0-9_-]*$/i.exec(before);
         if (m) {
           range.setStart(node, range.startOffset - m[0].length);
