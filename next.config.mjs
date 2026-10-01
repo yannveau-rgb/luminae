@@ -29,15 +29,25 @@ const CSP_ENABLED = process.env.NODE_ENV === 'production';
 function frameAncestors() {
   const raw = (process.env.WIDGET_ALLOWED_ORIGINS ?? '').trim();
   if (!raw) {
-    console.warn(
-      '[luminae] WIDGET_ALLOWED_ORIGINS non définie — le widget reste intégrable par n’importe quel domaine.'
-    );
+    if (process.env.NODE_ENV === 'production') {
+      console.warn(
+        '\x1b[33m[luminae:securite]\x1b[0m WIDGET_ALLOWED_ORIGINS non définie en production — le widget est intégrable par n’importe quel site tiers. Définissez la variable d’environnement (ex. WIDGET_ALLOWED_ORIGINS="https://client.fr") pour fermer l’intégration aux seuls domaines autorisés (SEC-9).'
+      );
+    }
     return "'self' *";
   }
   const origins = raw
     .split(',')
     .map((o) => o.trim().replace(/\/+$/, ''))
     .filter(Boolean);
+
+  // Validation syntaxique de chaque origine
+  for (const origin of origins) {
+    if (!origin.startsWith('https://') && !origin.startsWith('http://localhost')) {
+      console.warn(`[luminae:securite] Avertissement: l'origine ${origin} dans WIDGET_ALLOWED_ORIGINS n'utilise pas le protocole sécurisé https://`);
+    }
+  }
+
   return ["'self'", ...origins].join(' ');
 }
 
