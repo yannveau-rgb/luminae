@@ -5,6 +5,7 @@ import { runBotPipeline } from '@/lib/bot-engine';
 import { evaluateWorkflows } from '@/lib/workflow-engine';
 import { notifyAgents } from '@/lib/notify';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
+import { parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
 import type { VisitorContext } from '@/lib/types';
@@ -83,9 +84,10 @@ export async function POST(req: Request) {
       if (data && data.status !== 'resolved') conv = data;
     }
     if (!conv) {
+      const safeContextUrl = parseHttpUrl(context?.url)?.toString() ?? null;
       const base = {
         visitor_id: visitor.id,
-        source_url: context?.url?.slice(0, 1000) ?? null,
+        source_url: safeContextUrl,
         os: context?.os ?? null,
         browser: context?.browser ?? null,
         device_type: context?.device_type ?? null
@@ -106,26 +108,28 @@ export async function POST(req: Request) {
       if (!created) return NextResponse.json({ error: 'La conversation n’a pas pu être créée.' }, { status: 500 });
       conv = created;
       await broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id });
-    } else if (context?.url && conv.source_url && conv.source_url !== context.url) {
-      // Le visiteur a navigué vers une nouvelle page depuis son dernier message
-      const newUrl = context.url.slice(0, 1000);
-      await db.from('conversations').update({ source_url: newUrl, updated_at: new Date().toISOString() }).eq('id', conv.id);
-      conv.source_url = newUrl;
+    } else if (context?.url && parseHttpUrl(context.url)) {
+      const validatedNewUrl = parseHttpUrl(context.url)!.toString();
+      if (conv.source_url !== validatedNewUrl) {
+        // Le visiteur a navigué vers une nouvelle page depuis son dernier message
+        await db.from('conversations').update({ source_url: validatedNewUrl, updated_at: new Date().toISOString() }).eq('id', conv.id);
+        conv.source_url = validatedNewUrl;
 
-      const { data: navMsg } = await db
-        .from('messages')
-        .insert({
-          conversation_id: conv.id,
-          sender: 'system',
-          content: `🧭 Page consultée : ${newUrl}`
-        })
-        .select('*')
-        .single();
+        const { data: navMsg } = await db
+          .from('messages')
+          .insert({
+            conversation_id: conv.id,
+            sender: 'system',
+            content: `🧭 Page consultée : ${validatedNewUrl}`
+          })
+          .select('*')
+          .single();
 
-      if (navMsg) {
-        await broadcast(`conv:${conv.id}`, 'message:new', navMsg);
+        if (navMsg) {
+          await broadcast(`conv:${conv.id}`, 'message:new', navMsg);
+        }
+        await broadcast(`conv:${conv.id}`, 'conversation:update', { id: conv.id, source_url: validatedNewUrl });
       }
-      await broadcast(`conv:${conv.id}`, 'conversation:update', { id: conv.id, source_url: newUrl });
     }
 
     // Insérer le message visiteur.

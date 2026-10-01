@@ -7,6 +7,7 @@ import Link from 'next/link';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb, TypingDots } from '@/components/widget/parts';
 import { cn, formatDay, formatTime, timeAgo } from '@/lib/utils';
+import { safeHref } from '@/lib/safe-url';
 import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/types';
 import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
@@ -832,7 +833,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     Page consultée
                   </span>
                   <a
-                    href={conv.source_url}
+                    href={safeHref(conv.source_url)}
                     target="_blank"
                     rel="noreferrer"
                     title="Ouvrir dans un nouvel onglet"
@@ -1053,7 +1054,7 @@ function MessageRow({
       return (
         <div className="my-2.5 flex justify-center animate-fade-in">
           <a
-            href={targetUrl}
+            href={safeHref(targetUrl)}
             target="_blank"
             rel="noopener noreferrer"
             title={`Ouvrir la page consultée par le visiteur dans un nouvel onglet : ${targetUrl}`}
@@ -1272,7 +1273,7 @@ function AttachmentList({ attachments, light }: { attachments: Attachment[]; lig
         const isImage = (a.mime_type ?? '').startsWith('image/');
         if (isImage && a.url) {
           return (
-            <a key={a.id} href={a.url} target="_blank" rel="noopener noreferrer" className="block">
+            <a key={a.id} href={safeHref(a.url)} target="_blank" rel="noopener noreferrer" className="block">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
                 src={a.url}
@@ -1285,7 +1286,7 @@ function AttachmentList({ attachments, light }: { attachments: Attachment[]; lig
         return (
           <a
             key={a.id}
-            href={a.url ?? '#'}
+            href={safeHref(a.url) ?? '#'}
             target="_blank"
             rel="noopener noreferrer"
             className={cn(
@@ -1307,7 +1308,7 @@ function Info({ label, value, isLink }: { label: string; value: string; isLink?:
       <dt className="text-[10px] font-bold uppercase tracking-wider text-ink-400">{label}</dt>
       <dd className="mt-0.5 break-words text-xs font-medium text-ink-700">
         {isLink ? (
-          <a href={value} target="_blank" rel="noreferrer" className="text-lagoon-600 hover:underline">
+          <a href={safeHref(value)} target="_blank" rel="noreferrer" className="text-lagoon-600 hover:underline">
             {value}
           </a>
         ) : (

@@ -34,8 +34,12 @@ export const WIDGET_RULES = {
   identify: { action: 'identify', limit: 10, windowSeconds: 600 },
   /** Droit à l'effacement. Serré : irréversible et coûteux (stockage + cascade). */
   erase: { action: 'erase', limit: 3, windowSeconds: 3600 },
+  /** Demande de suppression supervisée (registre RGPD). */
+  erase_request: { action: 'erase_req', limit: 3, windowSeconds: 3600 },
   /** Indicateur de saisie : relayé souvent, throttlé côté client. */
-  typing: { action: 'typing', limit: 120, windowSeconds: 600 }
+  typing: { action: 'typing', limit: 120, windowSeconds: 600 },
+  /** Événement de navigation : changement de page sur le site hôte. */
+  navigation: { action: 'nav', limit: 60, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
 /**
