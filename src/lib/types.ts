@@ -148,9 +148,10 @@ export interface Notification {
   created_at: string;
 }
 
-/** Contexte capturé par le widget au chargement. */
+/** Contexte capturé par le widget au chargement ou lors d'une navigation. */
 export interface VisitorContext {
   url: string;
+  title?: string;
   os: string;
   browser: string;
   device_type: string;

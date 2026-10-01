@@ -19,6 +19,7 @@ import {
   ThumbIcon,
   TypingDots
 } from '@/components/widget/parts';
+import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
 import { playVisitorMessageSound } from '@/lib/browser-notify';
 
 interface UiAttachment {
@@ -239,6 +240,7 @@ export default function WidgetPage() {
         const title = typeof e.data.title === 'string' ? e.data.title : '';
         if (href) {
           contextRef.current.url = href;
+          if (title) contextRef.current.title = title;
           if (conversationId && conversationStarted) {
             fetch('/api/widget/navigation', {
               method: 'POST',
@@ -683,16 +685,29 @@ export default function WidgetPage() {
 
           {messages.map((m) => {
             if (m.sender === 'system') {
-              const isNav = m.content.startsWith('🧭');
+              const nav = parseNavigationDetails(m.content);
+              if (nav) {
+                return (
+                  <div key={m.id} className="animate-fade-in flex justify-center my-2">
+                    <a
+                      href={safeHref(nav.url)}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={nav.url}
+                      className="inline-flex max-w-[92%] items-center gap-1.5 rounded-full border border-lagoon-200 bg-lagoon-50/90 px-3 py-1 text-center text-[10.5px] font-semibold text-lagoon-700 shadow-sm hover:bg-lagoon-100 hover:border-lagoon-300 transition"
+                    >
+                      <span>🧭</span>
+                      <span className="truncate">
+                        {nav.title ? `Page : ${nav.title}` : `Page consultée : ${nav.pathname || '/'}`}
+                      </span>
+                    </a>
+                  </div>
+                );
+              }
+
               return (
                 <div key={m.id} className="animate-fade-in flex justify-center my-2">
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-3 py-1 text-center text-[10.5px] font-medium transition ${
-                      isNav
-                        ? 'border border-lagoon-300/80 bg-lagoon-50 text-lagoon-700 font-semibold shadow-sm'
-                        : 'bg-mist-200/80 text-ink-500'
-                    }`}
-                  >
+                  <span className="bg-mist-200/80 text-ink-500 inline-flex items-center gap-1 rounded-full px-3 py-1 text-center text-[10.5px] font-medium transition">
                     {m.content}
                   </span>
                 </div>

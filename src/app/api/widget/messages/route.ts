@@ -5,7 +5,7 @@ import { runBotPipeline } from '@/lib/bot-engine';
 import { evaluateWorkflows } from '@/lib/workflow-engine';
 import { notifyAgents } from '@/lib/notify';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
-import { parseHttpUrl } from '@/lib/safe-url';
+import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
 import type { VisitorContext } from '@/lib/types';
@@ -115,12 +115,13 @@ export async function POST(req: Request) {
         await db.from('conversations').update({ source_url: validatedNewUrl, updated_at: new Date().toISOString() }).eq('id', conv.id);
         conv.source_url = validatedNewUrl;
 
+        const navContent = formatNavigationEvent(validatedNewUrl, context.title);
         const { data: navMsg } = await db
           .from('messages')
           .insert({
             conversation_id: conv.id,
             sender: 'system',
-            content: `🧭 Page consultée : ${validatedNewUrl}`
+            content: navContent
           })
           .select('*')
           .single();

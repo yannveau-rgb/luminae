@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
-import { parseHttpUrl, sanitizeTitle } from '@/lib/safe-url';
+import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
 
 export const maxDuration = 30;
@@ -58,10 +58,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true, unchanged: true });
     }
 
-    const cleanTitle = sanitizeTitle(title, 120);
-    const eventText = cleanTitle
-      ? `🧭 Page consultée : ${cleanUrl} · « ${cleanTitle} »`
-      : `🧭 Page consultée : ${cleanUrl}`;
+    const eventText = formatNavigationEvent(cleanUrl, title);
 
     // 2. Mettre à jour l'URL source sur la conversation
     await db

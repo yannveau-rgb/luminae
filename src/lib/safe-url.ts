@@ -57,3 +57,52 @@ export function sanitizeTitle(raw: unknown, maxLen = 120): string {
     .trim()
     .slice(0, maxLen);
 }
+
+/**
+ * Formate un message d'événement de navigation enrichi pour le fil de conversation.
+ * Ex: `🧭 Page consultée : https://example.com/produits/sac-cuir · « Sac en cuir élégant »`
+ */
+export function formatNavigationEvent(url: string, title?: string | null): string {
+  const cleanTitle = sanitizeTitle(title, 120);
+  return cleanTitle
+    ? `🧭 Page consultée : ${url} · « ${cleanTitle} »`
+    : `🧭 Page consultée : ${url}`;
+}
+
+export interface NavigationDetails {
+  url: string;
+  title: string | null;
+  hostname: string;
+  pathname: string;
+  search: string;
+}
+
+/**
+ * Analyse le contenu d'un message système pour extraire les informations de navigation
+ * (URL complète, titre, chemin d'accès, paramètres de recherche, domaine).
+ */
+export function parseNavigationDetails(content: string): NavigationDetails | null {
+  if (!content) return null;
+  const isNav = content.startsWith('🧭') || content.includes('Page consultée');
+  if (!isNav) return null;
+
+  // Extraction de l'URL HTTP(S)
+  const urlMatch = content.match(/https?:\/\/[^\s·«"]+/);
+  if (!urlMatch) return null;
+
+  const rawUrl = urlMatch[0];
+  const parsed = parseHttpUrl(rawUrl);
+  if (!parsed) return null;
+
+  // Extraction éventuelle du titre entre guillemets français « ... »
+  const titleMatch = content.match(/·\s*«\s*([^»]+)\s*»/);
+  const title = titleMatch ? sanitizeTitle(titleMatch[1], 120) : null;
+
+  return {
+    url: parsed.toString(),
+    title,
+    hostname: parsed.hostname,
+    pathname: parsed.pathname,
+    search: parsed.search
+  };
+}

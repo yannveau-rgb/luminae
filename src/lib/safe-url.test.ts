@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { parseHttpUrl, safeHref, sanitizeTitle } from './safe-url.ts';
+import { formatNavigationEvent, parseHttpUrl, parseNavigationDetails, safeHref, sanitizeTitle } from './safe-url.ts';
 
 console.log('--- Test Validation URLs Sécurisées & Anti-XSS (safe-url) ---');
 
@@ -33,4 +33,26 @@ assert.equal(safeHref('http://example.com/test'), 'http://example.com/test', 'sa
 assert.equal(sanitizeTitle('<script>alert(1)</script>Bienvenue'), 'script alert(1) /script Bienvenue', 'Les chevrons doivent être nettoyés');
 assert.equal(sanitizeTitle('Titre\nSur\r\nDeux Lignes'), 'Titre Sur Deux Lignes', 'Les retours à la ligne doivent être fusionnés');
 
-console.log('✓ Tous les tests safe-url passent avec succès (17 assertions)');
+// 7. formatNavigationEvent & parseNavigationDetails
+const navEvent1 = formatNavigationEvent('https://boutique.fr/panier?promo=ETE26', 'Mon Panier (2 articles)');
+assert.equal(navEvent1, '🧭 Page consultée : https://boutique.fr/panier?promo=ETE26 · « Mon Panier (2 articles) »');
+
+const parsed1 = parseNavigationDetails(navEvent1);
+assert.notEqual(parsed1, null, 'Doit analyser correctement l’événement de navigation');
+assert.equal(parsed1?.url, 'https://boutique.fr/panier?promo=ETE26');
+assert.equal(parsed1?.title, 'Mon Panier (2 articles)');
+assert.equal(parsed1?.hostname, 'boutique.fr');
+assert.equal(parsed1?.pathname, '/panier');
+assert.equal(parsed1?.search, '?promo=ETE26');
+
+// Cas sans titre
+const navEvent2 = formatNavigationEvent('https://mon-saas.com/tarifs');
+const parsed2 = parseNavigationDetails(navEvent2);
+assert.equal(parsed2?.title, null);
+assert.equal(parsed2?.pathname, '/tarifs');
+
+// Cas de rejet (sécurité XSS)
+assert.equal(parseNavigationDetails('🧭 Page consultée : javascript:alert(1)'), null);
+assert.equal(parseNavigationDetails('Message standard non navigation'), null);
+
+console.log('✓ Tous les tests safe-url passent avec succès (26 assertions)');

@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb, TypingDots } from '@/components/widget/parts';
 import { cn, formatDay, formatTime, timeAgo } from '@/lib/utils';
-import { safeHref } from '@/lib/safe-url';
+import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
 import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/types';
 import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
@@ -827,25 +827,49 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <span>Navigation en direct</span>
               </div>
 
-              {conv.source_url ? (
-                <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-2.5">
-                  <span className="block text-[10px] font-bold uppercase tracking-wider text-lagoon-700">
-                    Page consultée
-                  </span>
-                  <a
-                    href={safeHref(conv.source_url)}
-                    target="_blank"
-                    rel="noreferrer"
-                    title="Ouvrir dans un nouvel onglet"
-                    className="mt-1 flex items-center justify-between gap-1 text-xs font-semibold text-lagoon-700 hover:underline break-all"
-                  >
-                    <span className="truncate">{conv.source_url}</span>
-                    <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0">
-                      <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
-                    </svg>
-                  </a>
-                </div>
-              ) : (
+              {conv.source_url ? (() => {
+                const nav = parseNavigationDetails(`🧭 Page consultée : ${conv.source_url}`);
+                return (
+                  <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-3 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="block text-[10px] font-bold uppercase tracking-wider text-lagoon-700">
+                        Page en cours de visite
+                      </span>
+                      {nav && (
+                        <span className="rounded bg-white px-1.5 py-0.2 text-[9.5px] font-mono text-ink-600 border border-lagoon-200">
+                          {nav.hostname}
+                        </span>
+                      )}
+                    </div>
+
+                    <a
+                      href={safeHref(conv.source_url)}
+                      target="_blank"
+                      rel="noreferrer"
+                      title={`Ouvrir dans un nouvel onglet :\n${conv.source_url}`}
+                      className="group block rounded-lg bg-white p-2 border border-lagoon-200/80 hover:border-lagoon-400 hover:shadow-sm transition"
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-mono font-semibold text-lagoon-700 break-all group-hover:underline">
+                          {nav ? nav.pathname || '/' : conv.source_url}
+                        </span>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-lagoon-600">
+                          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
+                        </svg>
+                      </div>
+                      {nav?.search && (
+                        <div className="mt-1 text-[10.5px] font-mono text-sun-600 break-all">
+                          {nav.search}
+                        </div>
+                      )}
+                    </a>
+
+                    <div className="text-[10px] font-mono text-ink-400 truncate">
+                      {conv.source_url}
+                    </div>
+                  </div>
+                );
+              })() : (
                 <p className="text-xs text-ink-400 italic">Aucune page source enregistrée.</p>
               )}
 
@@ -1046,34 +1070,71 @@ function MessageRow({
 
   if (m.sender === 'system') {
     const rawContent = m.content || '';
-    const isNav = rawContent.startsWith('🧭') || rawContent.includes('Page consultée');
-    const urlMatch = rawContent.match(/https?:\/\/[^\s·«"]+/) || rawContent.match(/\/[a-zA-Z0-9_\-./?&=#%]+/);
-    const targetUrl = urlMatch ? urlMatch[0] : null;
+    const navDetails = parseNavigationDetails(rawContent);
 
-    if (isNav && targetUrl) {
+    if (navDetails) {
       return (
-        <div className="my-2.5 flex justify-center animate-fade-in">
+        <div className="my-3 flex justify-center animate-fade-in px-2">
           <a
-            href={safeHref(targetUrl)}
+            href={safeHref(navDetails.url)}
             target="_blank"
             rel="noopener noreferrer"
-            title={`Ouvrir la page consultée par le visiteur dans un nouvel onglet : ${targetUrl}`}
-            className="group inline-flex max-w-[90%] items-center gap-1.5 rounded-full border border-lagoon-300 bg-lagoon-50 px-3.5 py-1 text-[11px] font-semibold text-lagoon-700 shadow-sm transition hover:bg-lagoon-100 hover:border-lagoon-400"
+            title={`Ouvrir la page consultée par le visiteur dans un nouvel onglet :\n${navDetails.url}`}
+            className="group block w-full max-w-lg rounded-2xl border border-lagoon-200/90 bg-gradient-to-br from-lagoon-50/90 via-white to-lagoon-50/50 p-3 shadow-sm transition-all hover:border-lagoon-400 hover:shadow-md hover:-translate-y-0.5"
           >
-            <span>🧭</span>
-            <span>Page consultée :</span>
-            <span className="truncate font-mono underline underline-offset-2">{targetUrl}</span>
-            <svg
-              width="11"
-              height="11"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              className="shrink-0 opacity-70 group-hover:opacity-100"
-            >
-              <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
-            </svg>
+            <div className="flex items-center justify-between gap-2 border-b border-lagoon-100/80 pb-2">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-lagoon-100 text-xs text-lagoon-700 shadow-sm">
+                  🧭
+                </span>
+                <span className="text-[11px] font-bold uppercase tracking-wider text-lagoon-700">
+                  Changement de page détecté
+                </span>
+                <span className="rounded bg-white px-1.5 py-0.5 text-[10px] font-mono text-ink-500 border border-lagoon-200/60 shrink-0">
+                  {navDetails.hostname}
+                </span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0 text-[10.5px] font-medium text-lagoon-700 group-hover:text-lagoon-600">
+                <span className="hidden sm:inline">Visiter</span>
+                <svg
+                  width="13"
+                  height="13"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  className="transition-transform group-hover:translate-x-0.5 group-hover:-translate-y-0.5"
+                >
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
+                </svg>
+              </div>
+            </div>
+
+            <div className="mt-2 space-y-1">
+              {navDetails.title ? (
+                <p className="text-xs font-bold text-ink truncate group-hover:text-lagoon-700 transition-colors">
+                  {navDetails.title}
+                </p>
+              ) : (
+                <p className="text-xs font-semibold text-ink-600 truncate">
+                  Page sans titre spécifié
+                </p>
+              )}
+
+              <div className="flex items-center gap-1.5 text-[11px] text-ink-500 font-mono break-all line-clamp-2">
+                <span className="text-lagoon-600 font-semibold">{navDetails.pathname || '/'}</span>
+                {navDetails.search && (
+                  <span className="text-sun-600 font-semibold">{navDetails.search}</span>
+                )}
+              </div>
+            </div>
+
+            <div className="mt-2 flex items-center justify-between pt-1.5 border-t border-lagoon-100/60 text-[10px] text-ink-400">
+              <span className="truncate max-w-[70%] font-mono text-ink-400/80">
+                {navDetails.url}
+              </span>
+              <span className="shrink-0">{formatTime(m.created_at)}</span>
+            </div>
           </a>
         </div>
       );
@@ -1081,14 +1142,7 @@ function MessageRow({
 
     return (
       <div className="my-2.5 flex justify-center">
-        <span
-          className={cn(
-            'inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-medium shadow-sm transition',
-            isNav
-              ? 'border border-lagoon-300 bg-lagoon-50 text-lagoon-700 font-semibold'
-              : 'border border-mist-300 bg-white text-ink-500'
-          )}
-        >
+        <span className="inline-flex items-center gap-1.5 rounded-full px-3.5 py-1 text-[11px] font-medium shadow-sm border border-mist-300 bg-white text-ink-500">
           {rawContent}
         </span>
       </div>
