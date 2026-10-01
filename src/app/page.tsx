@@ -62,7 +62,7 @@ const FAQS = [
   },
   {
     q: 'D’où proviennent les réponses fournies par l’assistant IA ?',
-    a: 'L’assistant puise ses connaissances exclusivement dans votre base documentaire interne (articles rédigés, FAQ, import de fichiers texte ou PDF indexés par embeddings vectoriels). S’il ne dispose pas de l’information nécessaire dans votre base, il indique poliment qu’il ne sait pas et propose de transmettre l’échange à un conseiller.'
+    a: 'L’assistant puise ses connaissances exclusivement dans votre base documentaire interne (articles rédigés, FAQ, import de fichiers texte comme Markdown, CSV ou JSON indexés par embeddings vectoriels). S’il ne dispose pas de l’information nécessaire dans votre base, il indique poliment qu’il ne sait pas et propose de transmettre l’échange à un conseiller.'
   },
   {
     q: 'Comment s’organise la transition entre le bot et mes conseillers ?',
