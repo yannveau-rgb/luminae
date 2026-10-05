@@ -1,4 +1,4 @@
-# dépendances
+﻿# dÃ©pendances
 /node_modules
 
 # next.js
@@ -16,7 +16,7 @@ next-env.d.ts
 *.log
 supa-push.txt
 
-# env — ne jamais committer les secrets
+# env â€” ne jamais committer les secrets
 .env
 .env.local
 .env.*.local

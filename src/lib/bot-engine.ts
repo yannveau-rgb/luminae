@@ -61,13 +61,15 @@ export async function runBotPipeline(conversationId: string, visitorText: string
 
   await broadcast(`conv:${conversationId}`, 'typing', { from: 'bot', on: true });
 
+  let aiDown = false;
   const articles = await retrieveContext(visitorText, context, botSettings).catch((err) => {
     console.error('[bot] RAG indisponible', err);
+    aiDown = true;
     return [];
   });
 
   if (articles.length === 0) {
-    await escalateConversation(conv as Conversation, botSettings, 'no_match');
+    await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
     return;
   }
 
@@ -93,11 +95,12 @@ export async function runBotPipeline(conversationId: string, visitorText: string
     );
   } catch (err) {
     console.error('[bot] Mistral indisponible', err);
+    aiDown = true;
     answer = '';
   }
 
   if (!answer || answer.includes(NO_ANSWER)) {
-    await escalateConversation(conv as Conversation, botSettings, 'no_match');
+    await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
     return;
   }
 
@@ -123,7 +126,7 @@ async function insertBotMessage(conversationId: string, content: string): Promis
 export async function escalateConversation(
   conv: Conversation,
   settings: BotSettings,
-  reason: 'explicit' | 'no_match'
+  reason: 'explicit' | 'no_match' | 'ai_down'
 ): Promise<void> {
   const db = supabaseAdmin();
   const { open, availableAgents, waitPhrase } = await teamAvailability();
@@ -131,7 +134,9 @@ export async function escalateConversation(
   const intro =
     reason === 'explicit'
       ? 'Bien sûr, je vous mets en relation avec notre équipe. '
-      : '';
+      : reason === 'ai_down'
+        ? 'Notre assistant rencontre un souci technique, je transmets votre question à notre équipe. '
+        : '';
 
   let text: string;
   if (open && availableAgents.length > 0) {
@@ -140,10 +145,16 @@ export async function escalateConversation(
     text = `${intro}${settings.offline_message} ${waitPhrase}`;
   }
 
-  await db
+  const escalatedAt = new Date().toISOString();
+  // Compare-and-set : seule la première escalade passe, les messages rapprochés
+  // ne produisent ni doublon de message ni double notification.
+  const { data: claimed } = await db
     .from('conversations')
-    .update({ status: 'waiting', escalated_at: new Date().toISOString() })
-    .eq('id', conv.id);
+    .update({ status: 'waiting', escalated_at: escalatedAt })
+    .eq('id', conv.id)
+    .eq('status', 'bot')
+    .select('id');
+  if (!claimed || claimed.length === 0) return;
 
   const { data: msg } = await db
     .from('messages')
@@ -156,18 +167,24 @@ export async function escalateConversation(
   await broadcast(`conv:${conv.id}`, 'conversation:update', {
     id: conv.id,
     status: 'waiting',
-    escalated_at: new Date().toISOString()
+    escalated_at: escalatedAt
   });
   await broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id });
+  const queued = open && availableAgents.length > 0;
   await notifyAgents({
     type: 'assigned',
-    title: open && availableAgents.length > 0 ? 'Nouvelle conversation en attente' : 'Conversation en file (hors horaires)',
-    body: await lastVisitorText(msg, conv.id),
+    title:
+      reason === 'ai_down'
+        ? '⚠️ IA indisponible — conversation transmise'
+        : queued
+          ? 'Nouvelle conversation en attente'
+          : 'Conversation en file (hors horaires)',
+    body: await lastVisitorText(conv.id),
     conversationId: conv.id
   });
 }
 
-async function lastVisitorText(_msg: unknown, conversationId: string): Promise<string | undefined> {
+async function lastVisitorText(conversationId: string): Promise<string | undefined> {
   const db = supabaseAdmin();
   const { data } = await db
     .from('messages')

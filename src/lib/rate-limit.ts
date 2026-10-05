@@ -96,7 +96,10 @@ export async function enforce(
   req: Request,
   token?: string
 ): Promise<Response | null> {
-  const keys = [`ip:${clientIp(req)}`];
+  const ip = clientIp(req);
+  // IP inconnue : ne pas créer un bucket commun à tous ces visiteurs (quota
+  // partagé = déni de service involontaire). Le token reste limité.
+  const keys: string[] = ip === 'inconnu' ? [] : [`ip:${ip}`];
   if (token) keys.push(`tok:${token}`);
 
   const verdicts = await Promise.all(keys.map((k) => allow(rule, k)));
