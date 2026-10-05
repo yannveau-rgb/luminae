@@ -3,10 +3,10 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
 /** DELETE /api/admin/absences/[id] — supprimer une absence. */
-export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAgent('admin');
-    const { error } = await supabaseAdmin().from('agent_absences').delete().eq('id', params.id);
+    const { error } = await supabaseAdmin().from('agent_absences').delete().eq('id', (await params).id);
     if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true });
   } catch (err) {

@@ -96,9 +96,7 @@ function headerSet(...entries) {
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
-  eslint: {
-    ignoreDuringBuilds: true
-  },
+  agentRules: false,
   async headers() {
     return [
       {

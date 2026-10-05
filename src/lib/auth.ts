@@ -25,7 +25,7 @@ export class AuthError extends Error {
  * Lève une AuthError(401) si non connecté, AuthError(403) si rôle insuffisant.
  */
 export async function requireAgent(requiredRole?: 'admin'): Promise<Agent> {
-  const supabase = supabaseServer();
+  const supabase = await supabaseServer();
   const {
     data: { user },
     error

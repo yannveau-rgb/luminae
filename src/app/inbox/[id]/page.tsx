@@ -8,7 +8,7 @@ import { AccessDenied } from '@/components/access-denied';
 export const dynamic = 'force-dynamic';
 
 /** Espace de travail d'une conversation donnée. */
-export default async function ConversationPage({ params }: { params: { id: string } }) {
+export default async function ConversationPage({ params }: { params: Promise<{ id: string }> }) {
   let agent;
   try {
     agent = await requireAgent();
@@ -21,8 +21,8 @@ export default async function ConversationPage({ params }: { params: { id: strin
   }
   return (
     <Suspense fallback={<div className="flex h-screen items-center justify-center bg-mist text-sm text-ink-400">Chargement…</div>}>
-      <InboxShell agent={agent} selectedId={params.id}>
-        <ConversationView conversationId={params.id} agent={agent} />
+      <InboxShell agent={agent} selectedId={(await params).id}>
+        <ConversationView conversationId={(await params).id} agent={agent} />
       </InboxShell>
     </Suspense>
   );

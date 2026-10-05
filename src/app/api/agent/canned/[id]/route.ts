@@ -18,10 +18,10 @@ async function loadEditable(id: string, agentId: string, isAdmin: boolean) {
 }
 
 /** PATCH /api/agent/canned/[id] — modifier une réponse prédéfinie. */
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const agent = await requireAgent();
-    const { data: current, error: loadErr } = await loadEditable(params.id, agent.id, agent.role === 'admin');
+    const { data: current, error: loadErr } = await loadEditable((await params).id, agent.id, agent.role === 'admin');
     if (loadErr === 'introuvable') return NextResponse.json({ error: 'Réponse introuvable.' }, { status: 404 });
     if (loadErr === 'interdit') return NextResponse.json({ error: 'Action non autorisée.' }, { status: 403 });
 
@@ -43,7 +43,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     const { data, error } = await supabaseAdmin()
       .from('canned_responses')
       .update(patch)
-      .eq('id', params.id)
+      .eq('id', (await params).id)
       .select('*')
       .single();
     if (error) throw new Error(error.message);
@@ -56,14 +56,14 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 }
 
 /** DELETE /api/agent/canned/[id] — supprimer une réponse prédéfinie. */
-export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const agent = await requireAgent();
-    const { error: loadErr } = await loadEditable(params.id, agent.id, agent.role === 'admin');
+    const { error: loadErr } = await loadEditable((await params).id, agent.id, agent.role === 'admin');
     if (loadErr === 'introuvable') return NextResponse.json({ error: 'Réponse introuvable.' }, { status: 404 });
     if (loadErr === 'interdit') return NextResponse.json({ error: 'Action non autorisée.' }, { status: 403 });
 
-    const { error } = await supabaseAdmin().from('canned_responses').delete().eq('id', params.id);
+    const { error } = await supabaseAdmin().from('canned_responses').delete().eq('id', (await params).id);
     if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true });
   } catch (err) {

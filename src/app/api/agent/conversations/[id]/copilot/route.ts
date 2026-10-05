@@ -14,13 +14,13 @@ export const maxDuration = 60;
  * connaissances (RAG sur la dernière question du visiteur) + tout l'historique.
  * N'insère rien : renvoie juste { suggestion } que l'agent utilise ou ignore.
  */
-export async function POST(_req: Request, { params }: { params: { id: string } }) {
+export async function POST(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAgent();
     const db = supabaseAdmin();
 
     const [{ data: conv }, { data: settings }] = await Promise.all([
-      db.from('conversations').select('*').eq('id', params.id).maybeSingle(),
+      db.from('conversations').select('*').eq('id', (await params).id).maybeSingle(),
       db.from('bot_settings').select('*').eq('id', 1).maybeSingle()
     ]);
     if (!conv) return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });

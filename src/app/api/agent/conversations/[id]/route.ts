@@ -53,12 +53,12 @@ async function maybeSummarize(conv: Conversation): Promise<string | null> {
  * Détail d'une conversation : visiteur, messages (avec nom d'agent),
  * feedbacks sur les réponses du bot.
  */
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAgent();
     const db = supabaseAdmin();
 
-    const { data: conv } = await db.from('conversations').select('*').eq('id', params.id).maybeSingle();
+    const { data: conv } = await db.from('conversations').select('*').eq('id', (await params).id).maybeSingle();
     if (!conv) {
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
@@ -121,14 +121,14 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
  * Actions : take (prendre en charge), assign (assigner à un agent),
  * resolve, reopen, read (remise à zéro des non-lus).
  */
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
     const { action, agent_id } = body as { action?: string; agent_id?: string };
 
     const db = supabaseAdmin();
-    const { data: conv } = await db.from('conversations').select('*').eq('id', params.id).maybeSingle();
+    const { data: conv } = await db.from('conversations').select('*').eq('id', (await params).id).maybeSingle();
     if (!conv) {
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }

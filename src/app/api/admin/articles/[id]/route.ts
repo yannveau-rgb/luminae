@@ -4,19 +4,19 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
 /** GET /api/admin/articles/[id] — détail d'un article (sans le vecteur). */
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAgent('admin');
     const { data: article } = await supabaseAdmin()
       .from('articles')
       .select('id, title, content, category, tags, created_at, updated_at')
-      .eq('id', params.id)
+      .eq('id', (await params).id)
       .maybeSingle();
     if (!article) return NextResponse.json({ error: 'Article introuvable.' }, { status: 404 });
     const { data: indexed } = await supabaseAdmin()
       .from('articles')
       .select('id')
-      .eq('id', params.id)
+      .eq('id', (await params).id)
       .not('embedding', 'is', null)
       .maybeSingle();
     return NextResponse.json({ article: { ...article, indexed: !!indexed } });
@@ -31,13 +31,13 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
  * change, l'article est ré-indexé. En cas d'échec de l'embedding, l'ancien
  * vecteur est retiré pour éviter des réponses RAG obsolètes.
  */
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
     const db = supabaseAdmin();
 
-    const { data: current } = await db.from('articles').select('id, title, content').eq('id', params.id).maybeSingle();
+    const { data: current } = await db.from('articles').select('id, title, content').eq('id', (await params).id).maybeSingle();
     if (!current) return NextResponse.json({ error: 'Article introuvable.' }, { status: 404 });
 
     const patch: { title?: string; content?: string; category?: string; tags?: string[]; embedding?: number[] | null } = {};
@@ -68,7 +68,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
     const { data: article, error } = await db
       .from('articles')
       .update(patch)
-      .eq('id', params.id)
+      .eq('id', (await params).id)
       .select('id, title, category, tags, created_at, updated_at')
       .single();
     if (error) throw new Error(error.message);
@@ -81,10 +81,10 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
 }
 
 /** DELETE /api/admin/articles/[id] — supprimer un article. */
-export async function DELETE(_req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
     await requireAgent('admin');
-    const { error } = await supabaseAdmin().from('articles').delete().eq('id', params.id);
+    const { error } = await supabaseAdmin().from('articles').delete().eq('id', (await params).id);
     if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true });
   } catch (err) {
