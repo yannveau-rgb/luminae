@@ -53,9 +53,9 @@ export async function POST(req: Request) {
     if (limited) return limited;
 
     const db = supabaseAdmin();
-    // upsert idempotent : pas de « duplicate key » si le visiteur arrive en parallèle.
+    // Pas d'auth_user_id dans l'upsert : il écraserait un rattachement existant.
+    // On ne le pose que s'il est vide (voir plus bas).
     const visitorPayload: Record<string, any> = { token, last_seen_at: new Date().toISOString() };
-    if (authUserId) visitorPayload.auth_user_id = authUserId;
 
     let { data: visitor } = await db
       .from('visitors')
@@ -65,10 +65,10 @@ export async function POST(req: Request) {
     if (!visitor) {
       const { data: existing } = await db.from('visitors').select('*').eq('token', token).maybeSingle();
       visitor = existing;
-      if (visitor && authUserId && !visitor.auth_user_id) {
-        await db.from('visitors').update({ auth_user_id: authUserId }).eq('id', visitor.id);
-        visitor.auth_user_id = authUserId;
-      }
+    }
+    if (visitor && authUserId && !visitor.auth_user_id) {
+      await db.from('visitors').update({ auth_user_id: authUserId }).eq('id', visitor.id).is('auth_user_id', null);
+      visitor.auth_user_id = authUserId;
     }
     if (!visitor) return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 500 });
 
@@ -158,26 +158,25 @@ export async function POST(req: Request) {
         sourceUrl: conv.source_url,
       });
 
-      // 1. Insertion des notes internes confidentielles générées par le workflow
-      for (const note of wfResult.internalNotes) {
-        await db.from('messages').insert({
-          conversation_id: conv.id,
-          sender: 'system',
-          content: note,
-          internal_note: true,
-        });
-      }
-
-      // 2. Application des tags métier via notes système d'audit
-      if (wfResult.tags.length > 0) {
-        for (const tag of wfResult.tags) {
-          await db.from('messages').insert({
-            conversation_id: conv.id,
-            sender: 'system',
-            content: `🏷️ Tag automatique : ${tag}`,
-            internal_note: true,
-          });
-        }
+      // 1-2. Notes internes et tags : un seul insert, puis diffusion `note:new`
+      // (jamais `message:new`, le visiteur ne doit pas les voir).
+      const noteContents = [
+        ...wfResult.internalNotes,
+        ...wfResult.tags.map((tag) => `🏷️ Tag automatique : ${tag}`)
+      ];
+      if (noteContents.length > 0) {
+        const { data: notes } = await db
+          .from('messages')
+          .insert(
+            noteContents.map((content) => ({
+              conversation_id: conv.id,
+              sender: 'system' as const,
+              content,
+              internal_note: true
+            }))
+          )
+          .select('*');
+        for (const n of notes ?? []) await broadcast(`conv:${conv.id}`, 'note:new', n);
       }
 
       // 3. Assignation automatique d'un agent si configuré dans le workflow
@@ -191,6 +190,9 @@ export async function POST(req: Request) {
           assigned_agent_id: wfResult.assignedAgentId,
           status: 'assigned'
         });
+        // Le statut local doit suivre : sinon le bot répondrait en plus de l'agent.
+        conv.status = 'assigned';
+        conv.assigned_agent_id = wfResult.assignedAgentId;
       }
     } catch (wfErr) {
       console.warn('[widget/messages] Erreur évaluation workflow:', wfErr);
@@ -220,12 +222,14 @@ export async function POST(req: Request) {
     // Statut à jour (l'escalade a pu passer la conversation en « waiting »).
     const { data: fresh } = await db.from('conversations').select('id, status').eq('id', conv.id).single();
 
-    const { data: latestMsgs } = await db
+    const { data: latestDesc } = await db
       .from('messages')
       .select('*')
       .eq('conversation_id', conv.id)
       .neq('internal_note', true)
-      .order('created_at', { ascending: true });
+      .order('created_at', { ascending: false })
+      .limit(200);
+    const latestMsgs = latestDesc ? [...latestDesc].reverse() : null;
 
     return NextResponse.json({
       conversationId: conv.id,

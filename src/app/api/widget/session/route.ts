@@ -39,9 +39,8 @@ export async function POST(req: Request) {
     const db = supabaseAdmin();
 
     // Visiteur (création ou dernier accès).
-    // upsert idempotent sur `token` : associe également auth_user_id si disponible.
+    // Pas d'auth_user_id dans l'upsert : il écraserait un rattachement existant.
     const visitorPayload: Record<string, any> = { token, last_seen_at: new Date().toISOString() };
-    if (authUserId) visitorPayload.auth_user_id = authUserId;
 
     let { data: visitor, error: upsertErr } = await db
       .from('visitors')
@@ -54,10 +53,10 @@ export async function POST(req: Request) {
       const { data: existing, error: selectErr } = await db.from('visitors').select('*').eq('token', token).maybeSingle();
       if (selectErr) console.error('[widget/session] select error', selectErr);
       visitor = existing;
-      if (visitor && authUserId && !visitor.auth_user_id) {
-        await db.from('visitors').update({ auth_user_id: authUserId }).eq('id', visitor.id);
-        visitor.auth_user_id = authUserId;
-      }
+    }
+    if (visitor && authUserId && !visitor.auth_user_id) {
+      await db.from('visitors').update({ auth_user_id: authUserId }).eq('id', visitor.id).is('auth_user_id', null);
+      visitor.auth_user_id = authUserId;
     }
     if (!visitor) {
       return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 500 });
