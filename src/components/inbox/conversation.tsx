@@ -91,7 +91,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             playAgentNotificationSound();
           }
         }
-        return j.messages;
+        // Déduplication stricte par ID pour éviter tout doublon transitoire
+        const seen = new Set<string>();
+        const deduped: Message[] = [];
+        for (const msg of j.messages as Message[]) {
+          if (msg?.id && !seen.has(msg.id)) {
+            seen.add(msg.id);
+            deduped.push(msg);
+          }
+        }
+        const pendingTemps = prev.filter((m) => m?.id?.startsWith('tmp-'));
+        return pendingTemps.length > 0 ? [...deduped, ...pendingTemps] : deduped;
       });
     }
     setFeedback(j.feedback ?? {});
@@ -129,6 +139,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       if (!payload?.id) return;
       setMessages((ms) => {
         if (ms.some((m) => m.id === payload.id)) return ms;
+        // Si ce message provient d'un envoi optimiste (tmp-*) de l'agent en cours, on le remplace sur place
+        if (payload.sender === 'agent') {
+          const tmpIdx = ms.findIndex(
+            (m) =>
+              m.id.startsWith('tmp-') &&
+              m.sender === 'agent' &&
+              Boolean(m.internal_note) === Boolean(payload.internal_note)
+          );
+          if (tmpIdx >= 0) {
+            const next = [...ms];
+            next[tmpIdx] = payload;
+            return next;
+          }
+        }
         if (payload.sender === 'visitor') {
           playAgentNotificationSound();
         }
@@ -326,7 +350,15 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       setError('Le message n’a pas pu être envoyé.');
     } else {
       const j = await res.json();
-      setMessages((ms) => ms.filter((m) => m.id !== tempId).concat(j.message));
+      if (j.message?.id) {
+        setMessages((ms) => {
+          const withoutTemp = ms.filter((m) => m.id !== tempId);
+          if (withoutTemp.some((m) => m.id === j.message.id)) {
+            return withoutTemp.map((m) => (m.id === j.message.id ? j.message : m));
+          }
+          return [...withoutTemp, j.message];
+        });
+      }
       if (j.conversation) setConv(j.conversation);
     }
     setSending(false);
