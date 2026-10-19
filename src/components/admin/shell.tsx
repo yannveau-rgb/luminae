@@ -384,7 +384,7 @@ export function AdminShell({
                         {!collapsed && <span className="truncate">{t.label}</span>}
                       </div>
                       {!collapsed && t.badge && (
-                        <span className="hidden md:inline rounded bg-aurora-500/20 px-1.5 py-0.2 text-[9.5px] font-bold text-aurora-300">
+                        <span className="hidden md:inline rounded bg-aurora-500/20 px-1.5 py-0.5 text-[9.5px] font-bold text-aurora-300">
                           {t.badge}
                         </span>
                       )}

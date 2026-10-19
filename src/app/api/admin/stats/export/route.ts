@@ -7,7 +7,11 @@ export const dynamic = 'force-dynamic';
 
 function escapeCsvCell(val: unknown): string {
   if (val === null || val === undefined) return '""';
-  const str = String(val).replace(/"/g, '""').replace(/\r?\n/g, ' ');
+  let str = String(val).replace(/"/g, '""').replace(/\r?\n/g, ' ');
+  // Protection contre l'injection de formules tableur (CSV Injection)
+  if (/^[\s]*[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
   return `"${str}"`;
 }
 
@@ -39,7 +43,7 @@ export async function GET(req: Request) {
         .select('id, conversation_id, content, sender, created_at')
         .gte('created_at', from.toISOString())
         .order('created_at', { ascending: true }),
-      db.from('message_feedback').select('message_id, value').gte('created_at', from.toISOString())
+      db.from('message_feedback').select('message_id, conversation_id, value').gte('created_at', from.toISOString())
     ]);
 
     if (convErr) throw new Error(convErr.message);
@@ -57,9 +61,14 @@ export async function GET(req: Request) {
 
     const feedbackMap = new Map<string, string>();
     for (const fb of feedbacks ?? []) {
-      const convId = msgToConvMap.get(fb.message_id);
+      const convId = fb.conversation_id || msgToConvMap.get(fb.message_id);
       if (convId) {
-        feedbackMap.set(convId, fb.value === 'up' ? 'Positif (👍)' : 'Négatif (👎)');
+        if (fb.value.startsWith('csat:')) {
+          const parts = fb.value.split(':');
+          feedbackMap.set(convId, `${parts[1] ?? '?'}/5 ⭐`);
+        } else {
+          feedbackMap.set(convId, fb.value === 'up' ? 'Positif (👍)' : 'Négatif (👎)');
+        }
       }
     }
 

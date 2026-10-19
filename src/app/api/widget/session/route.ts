@@ -64,12 +64,25 @@ export async function POST(req: Request) {
 
     // Réglages publics du bot.
     const { data: s } = await db.from('bot_settings').select('*').eq('id', 1).maybeSingle();
+    const store =
+      s?.suggestions && typeof s.suggestions === 'object' && !Array.isArray(s.suggestions)
+        ? (s.suggestions as Record<string, unknown>)
+        : {};
+    const rawSuggestions = Array.isArray(s?.suggestions)
+      ? s.suggestions
+      : Array.isArray(store.initial_suggestions)
+        ? store.initial_suggestions
+        : [];
+    const suggestionsList = rawSuggestions
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .slice(0, 6);
+
     const settings: WidgetSettings = {
       bot_name: s?.bot_name ?? 'Assistant',
       avatar_url: s?.avatar_url ?? null,
       welcome_message: s?.welcome_message ?? 'Bonjour 👋 Comment puis-je vous aider ?',
-      accent_color: s?.accent_color ?? '#0E8C7D',
-      suggestions: (Array.isArray(s?.suggestions) ? s!.suggestions : []) as unknown as string[],
+      accent_color: s?.accent_color ?? '#0B7A6E',
+      suggestions: suggestionsList,
       privacy_url: s?.privacy_url ?? null
     };
 
@@ -116,24 +129,48 @@ export async function POST(req: Request) {
           .from('message_feedback')
           .select('message_id, value')
           .in('message_id', botIds);
-        for (const f of fb ?? []) feedback[f.message_id] = f.value;
+        for (const f of fb ?? []) {
+          if (f.value === 'up' || f.value === 'down') {
+            feedback[f.message_id] = f.value;
+          }
+        }
       }
     }
 
     // Identifiant du canal Realtime
     const conversationId = active?.id ?? randomUUID();
 
-    // Configuration téléphonie & Quicktalk
-    const store = (s?.suggestions && typeof s.suggestions === 'object' && !Array.isArray(s.suggestions))
-      ? (s.suggestions as Record<string, unknown>)
-      : {};
-    const telephony = store.telephony ?? null;
+    // Configuration téléphonie & Quicktalk assainie
+    const rawTel = store.telephony && typeof store.telephony === 'object' ? (store.telephony as Record<string, unknown>) : null;
+    let safeQuicktalkUrl = '';
+    if (rawTel && typeof rawTel.quicktalk_url === 'string' && rawTel.quicktalk_url.trim()) {
+      try {
+        const parsed = new URL(rawTel.quicktalk_url.trim());
+        if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+          safeQuicktalkUrl = parsed.toString();
+        }
+      } catch {}
+    }
+    const telephony = rawTel
+      ? {
+          enabled: Boolean(rawTel.enabled),
+          phone_number: typeof rawTel.phone_number === 'string' ? rawTel.phone_number.slice(0, 40) : '',
+          quicktalk_url: safeQuicktalkUrl,
+          button_label: typeof rawTel.button_label === 'string' ? rawTel.button_label.slice(0, 50) : 'Appeler',
+          widget_display: typeof rawTel.widget_display === 'string' ? rawTel.widget_display : 'both'
+        }
+      : null;
+
+    const prechat = store.prechat && typeof store.prechat === 'object' ? store.prechat : null;
+    const triggers = Array.isArray(store.triggers) ? store.triggers : null;
 
     return NextResponse.json({
       visitorId: visitor.id,
       visitorName: visitor.display_name,
       settings,
       telephony,
+      prechat,
+      triggers,
       conversation: active,
       messages,
       feedback,

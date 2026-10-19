@@ -56,6 +56,10 @@ export function ArticlesPanel() {
   const [urlInput, setUrlInput] = useState('');
   const [urlBusy, setUrlBusy] = useState(false);
   const [urlResults, setUrlResults] = useState<Array<{ title: string; category: string; tags: string[]; content: string }> | null>(null);
+  const [gapsModalOpen, setGapsModalOpen] = useState(false);
+  const [gaps, setGaps] = useState<Array<{ id: string; question: string; occurrences: number; lastSeenAt: string; reason: string; suggestedCategory: string; coverageScore: number }>>([]);
+  const [gapsBusy, setGapsBusy] = useState(false);
+  const [generatingGapId, setGeneratingGapId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const unindexedCount = articles.filter((a) => !a.indexed).length;
@@ -85,6 +89,47 @@ export function ArticlesPanel() {
   useEffect(() => {
     load();
   }, [load]);
+
+  async function openKnowledgeGaps() {
+    setGapsModalOpen(true);
+    setGapsBusy(true);
+    try {
+      const res = await fetch('/api/admin/articles/gaps', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setGaps(data.gaps ?? []);
+      }
+    } catch {}
+    setGapsBusy(false);
+  }
+
+  async function generateArticleFromGap(gap: { id: string; question: string; suggestedCategory: string }) {
+    setGeneratingGapId(gap.id);
+    try {
+      const res = await fetch('/api/admin/articles/gaps', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ question: gap.question, suggestedCategory: gap.suggestedCategory })
+      });
+      const data = await res.json();
+      if (res.ok && data.draft) {
+        setGapsModalOpen(false);
+        setForm({
+          id: null,
+          title: data.draft.title || gap.question,
+          category: data.draft.category || gap.suggestedCategory,
+          tags: data.draft.tags || 'faq, support',
+          content: data.draft.content || ''
+        });
+        setPreviewTab('edit');
+        setNotice({
+          kind: 'ok',
+          text: '✨ Brouillon généré par Mistral pour combler cette lacune documentaire. Vérifiez et enregistrez !'
+        });
+      }
+    } catch {}
+    setGeneratingGapId(null);
+  }
 
   async function startEdit(id: string) {
     setBusy(true);
@@ -748,6 +793,17 @@ export function ArticlesPanel() {
             </button>
           )}
 
+          {/* Bouton Détecteur de Lacunes IA (Knowledge Gaps) */}
+          <button
+            type="button"
+            onClick={openKnowledgeGaps}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-sun-300 bg-sun-50 px-3.5 py-2 text-xs font-semibold text-sun-700 shadow-sm transition hover:bg-sun-100 active:scale-95"
+            title="Identifier les questions visiteurs ayant déclenché une escalade ou un vote négatif"
+          >
+            <span>🧠</span>
+            <span>Lacunes IA</span>
+          </button>
+
           {/* Bouton d'importation IA depuis un site web ou une FAQ */}
           <button
             type="button"
@@ -1049,39 +1105,121 @@ export function ArticlesPanel() {
                     <span>🎉</span>
                     <span>{urlResults.length} article(s) détecté(s) & structuré(s)</span>
                   </p>
-                  <button
-                    type="button"
-                    onClick={saveCrawledArticles}
-                    disabled={urlBusy}
-                    className="rounded-xl bg-gradient-to-r from-emerald-600 to-lagoon-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition disabled:opacity-50"
-                  >
-                    📥 Tout importer dans la base ({urlResults.length})
-                  </button>
-                </div>
-
-                <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
-                  {urlResults.map((art, idx) => (
-                    <div
-                      key={idx}
-                      className="rounded-xl border border-mist-200 bg-mist-50/60 p-3 text-xs space-y-1"
+                    <button
+                      type="button"
+                      onClick={saveCrawledArticles}
+                      disabled={urlBusy}
+                      className="rounded-xl bg-gradient-to-r from-lagoon-600 to-lagoon-500 px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition disabled:opacity-50"
                     >
-                      <div className="flex items-center justify-between">
-                        <span className="font-bold text-ink">{art.title}</span>
-                        <span className="rounded bg-white px-2 py-0.5 text-[10.5px] font-medium text-lagoon-700 border border-mist-200">
-                          {art.category}
-                        </span>
+                      📥 Tout importer dans la base ({urlResults.length})
+                    </button>
+                  </div>
+
+                  <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
+                    {urlResults.map((art, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-xl border border-mist-200 bg-mist-50/60 p-3 text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-ink">{art.title}</span>
+                          <span className="rounded bg-white px-2 py-0.5 text-[10.5px] font-medium text-lagoon-700 border border-mist-200">
+                            {art.category}
+                          </span>
+                        </div>
+                        <p className="text-ink-600 line-clamp-2 text-[11px] leading-relaxed">
+                          {art.content}
+                        </p>
                       </div>
-                      <p className="text-ink-600 line-clamp-2 text-[11px] leading-relaxed">
-                        {art.content}
-                      </p>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* ── MODALE DÉTECTEUR DE LACUNES IA (KNOWLEDGE GAPS) ──────────────── */}
+        {gapsModalOpen && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/60 backdrop-blur-xs p-4 animate-fade-in">
+            <div className="w-full max-w-2xl rounded-3xl border border-mist-300 bg-white p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
+              <div className="flex items-center justify-between border-b border-mist-200 pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sun-100 text-lg">
+                    🧠
+                  </div>
+                  <div>
+                    <h3 className="font-display text-sm font-bold text-ink">
+                      Détecteur de Lacunes Documentaires (« Knowledge Gaps »)
+                    </h3>
+                    <p className="text-xs text-ink-500">
+                      Questions réelles des visiteurs ayant provoqué une escalade ou un vote négatif, non couvertes par la base actuelle.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGapsModalOpen(false)}
+                  className="rounded-lg p-1 text-ink-400 hover:text-ink hover:bg-mist"
+                >
+                  ✕
+                </button>
+              </div>
+
+              {gapsBusy ? (
+                <SkeletonList count={3} />
+              ) : gaps.length === 0 ? (
+                <div className="rounded-2xl border border-lagoon-200 bg-lagoon-50/60 p-6 text-center space-y-1.5">
+                  <span className="text-2xl block">🎉</span>
+                  <p className="font-display text-sm font-bold text-lagoon-700">
+                    Aucune lacune critique détectée
+                  </p>
+                  <p className="text-xs text-ink-600">
+                    Toutes les questions récentes des visiteurs sont couvertes par votre base de connaissances actuelle.
+                  </p>
+                </div>
+              ) : (
+                <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
+                  {gaps.map((g) => (
+                    <div
+                      key={g.id}
+                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-mist-300 bg-mist-50/60 p-3.5 hover:border-lagoon-300 transition"
+                    >
+                      <div className="space-y-1 min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="rounded-full bg-sun-100 px-2 py-0.5 text-[10px] font-bold text-sun-700 border border-sun-300">
+                            {g.occurrences} demande{g.occurrences > 1 ? 's' : ''}
+                          </span>
+                          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-ink-600 border border-mist-200">
+                            {g.suggestedCategory}
+                          </span>
+                          <span className="text-[10px] font-mono text-ink-400">
+                            Couverture : {Math.round(g.coverageScore * 100)}%
+                          </span>
+                        </div>
+                        <p className="text-xs font-semibold text-ink leading-relaxed">
+                          « {g.question} »
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={generatingGapId === g.id}
+                        onClick={() => generateArticleFromGap(g)}
+                        className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                      >
+                        <span>✨</span>
+                        <span>
+                          {generatingGapId === g.id ? 'Rédaction IA…' : 'Générer l’article'}
+                        </span>
+                      </button>
                     </div>
                   ))}
                 </div>
-              </div>
-            )}
+              )}
+            </div>
           </div>
-        </div>
-      )}
-    </div>
-  );
-}
+        )}
+      </div>
+    );
+  }

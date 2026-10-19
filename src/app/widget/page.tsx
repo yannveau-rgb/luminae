@@ -79,11 +79,19 @@ function claimedUrlFrom(event: MessageEvent): string | null {
   return href;
 }
 
-function detectPageUrl(): Promise<string> {
+function detectPageUrl(parentOriginRef: { current: string | null }): Promise<string> {
   return new Promise((resolve) => {
-    const fallback = () => resolve(document.referrer || window.location.href);
+    const fallback = () => {
+      if (document.referrer) {
+        try {
+          parentOriginRef.current = new URL(document.referrer).origin;
+        } catch {}
+      }
+      resolve(document.referrer || window.location.href);
+    };
     const timer = setTimeout(fallback, 500);
     const onMsg = (e: MessageEvent) => {
+      if (typeof window !== 'undefined' && window.self !== window.top && e.source !== window.parent) return;
       let href: string | null = null;
       try {
         href = claimedUrlFrom(e);
@@ -91,6 +99,7 @@ function detectPageUrl(): Promise<string> {
         href = null;
       }
       if (!href) return;
+      parentOriginRef.current = e.origin;
       clearTimeout(timer);
       window.removeEventListener('message', onMsg);
       resolve(href);
@@ -99,8 +108,22 @@ function detectPageUrl(): Promise<string> {
   });
 }
 
+interface PrechatConfig {
+  enabled: boolean;
+  mode?: 'always' | 'offline_only';
+  require_name?: boolean;
+  require_email?: boolean;
+  require_company?: boolean;
+  require_phone?: boolean;
+  require_subject?: boolean;
+  title?: string;
+  subtitle?: string;
+  consent_text?: string;
+}
+
 export default function WidgetPage() {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [isEmbedded, setIsEmbedded] = useState(false);
   const [settings, setSettings] = useState<WidgetSettings | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [status, setStatus] = useState<Status>('bot');
@@ -117,6 +140,18 @@ export default function WidgetPage() {
   const [rgpdModalOpen, setRgpdModalOpen] = useState(false);
   const [rgpdSent, setRgpdSent] = useState(false);
   const [rgpdBusy, setRgpdBusy] = useState(false);
+  const [realtimeConnected, setRealtimeConnected] = useState(false);
+  const [streamingBotText, setStreamingBotText] = useState('');
+
+  // Formulaire pré-chat
+  const [prechat, setPrechat] = useState<PrechatConfig | null>(null);
+  const [prechatDismissed, setPrechatDismissed] = useState(false);
+  const [prechatName, setPrechatName] = useState('');
+  const [prechatEmail, setPrechatEmail] = useState('');
+  const [prechatCompany, setPrechatCompany] = useState('');
+  const [prechatPhone, setPrechatPhone] = useState('');
+  const [prechatConsent, setPrechatConsent] = useState(false);
+  const [prechatBusy, setPrechatBusy] = useState(false);
 
   // Évaluation de satisfaction (CSAT post-résolution)
   const [csatRating, setCsatRating] = useState<number | null>(null);
@@ -138,8 +173,14 @@ export default function WidgetPage() {
   const [isCobrowsing, setIsCobrowsing] = useState(false);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
 
+  // Saisie vocale native (Web Speech API)
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const speechRecRef = useRef<any>(null);
+
   const tokenRef = useRef<string>(getVisitorToken());
   const accessTokenRef = useRef<string | null>(null);
+  const parentOriginRef = useRef<string | null>(null);
   const soundMutedRef = useRef(false);
   const contextRef = useRef<VisitorContext>({ url: '', os: '', browser: '', device_type: '' });
   const endRef = useRef<HTMLDivElement>(null);
@@ -151,11 +192,81 @@ export default function WidgetPage() {
     soundMutedRef.current = soundMuted;
   }, [soundMuted]);
 
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const SpeechRec =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SpeechRec) {
+        setSpeechSupported(true);
+      }
+    }
+    return () => {
+      try {
+        speechRecRef.current?.stop?.();
+      } catch {}
+    };
+  }, []);
+
+  function toggleVoiceDictation() {
+    if (typeof window === 'undefined') return;
+    if (isListening) {
+      try {
+        speechRecRef.current?.stop?.();
+      } catch {}
+      setIsListening(false);
+      return;
+    }
+    const SpeechRec =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = (typeof navigator !== 'undefined' && navigator.language) || 'fr-FR';
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.onstart = () => setIsListening(true);
+      rec.onresult = (event: any) => {
+        const transcript = Array.from(event.results || [])
+          .map((r: any) => r?.[0]?.transcript || '')
+          .join(' ')
+          .trim();
+        if (transcript) {
+          setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
+        }
+      };
+      rec.onerror = () => setIsListening(false);
+      rec.onend = () => setIsListening(false);
+      speechRecRef.current = rec;
+      rec.start();
+    } catch {
+      setIsListening(false);
+    }
+  }
+
+  useEffect(() => {
+    try {
+      const inIframe = window.self !== window.top || new URLSearchParams(window.location.search).get('embed') === '1';
+      setIsEmbedded(inIframe);
+    } catch {
+      setIsEmbedded(true);
+    }
+  }, []);
+
+  const postToParent = useCallback((payload: Record<string, unknown>) => {
+    try {
+      if (typeof window !== 'undefined' && window.parent && window.parent !== window) {
+        window.parent.postMessage(payload, parentOriginRef.current || '*');
+      }
+    } catch {}
+  }, []);
+
   const scrollBottom = useCallback(() => {
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
   }, []);
 
   const refreshMessages = useCallback(async () => {
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (accessTokenRef.current) {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
@@ -169,9 +280,9 @@ export default function WidgetPage() {
       if (res.ok) {
         const data = await res.json();
         if (data.telephony) setTelephony(data.telephony);
+        if (data.prechat) setPrechat(data.prechat);
         if (data.messages) {
           setMessages((prev) => {
-            // Détection de nouveaux messages arrivés depuis le dernier check
             if (data.messages.length > prev.length) {
               const last = data.messages[data.messages.length - 1];
               if ((last?.sender === 'bot' || last?.sender === 'agent') && !soundMutedRef.current) {
@@ -190,7 +301,7 @@ export default function WidgetPage() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const url = await detectPageUrl();
+      const url = await detectPageUrl(parentOriginRef);
       const device = parseUserAgent(navigator.userAgent);
       contextRef.current = { url, os: device.os, browser: device.browser, device_type: device.device_type };
 
@@ -221,6 +332,10 @@ export default function WidgetPage() {
         if (cancelled) return;
         setSettings(data.settings);
         if (data.telephony) setTelephony(data.telephony);
+        if (data.prechat) setPrechat(data.prechat);
+        if (data.triggers) {
+          postToParent({ type: 'luminae:triggers', triggers: data.triggers });
+        }
         setMessages(data.messages ?? []);
         setFeedbacks(data.feedback ?? {});
         if (data.conversationId) setConversationId(data.conversationId);
@@ -237,13 +352,19 @@ export default function WidgetPage() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [postToParent]);
 
-  // Écoute des messages provenant du site hôte (navigation, co-browsing)
+  // Écoute des messages provenant du site hôte (navigation, co-browsing) avec validation d'origine (SEC-H03)
   useEffect(() => {
     const onHostMessage = (e: MessageEvent) => {
-      if (!e.data) return;
+      if (typeof window !== 'undefined' && window.self !== window.top && e.source !== window.parent) return;
+      if (!e.data || typeof e.data !== 'object') return;
+      if (parentOriginRef.current && e.origin !== parentOriginRef.current) return;
+
       if (e.data.type === 'luminae:init' || e.data.type === 'luminae:navigation') {
+        if (!parentOriginRef.current && e.origin && e.origin !== 'null') {
+          parentOriginRef.current = e.origin;
+        }
         const href = typeof e.data.href === 'string' ? e.data.href : '';
         const title = typeof e.data.title === 'string' ? e.data.title : '';
         if (href) {
@@ -263,7 +384,7 @@ export default function WidgetPage() {
           }
         }
       } else if (e.data.type === 'luminae:cobrowse_viewport_sync') {
-        // Envoi du viewport assaini vers l'agent en temps réel
+        // Envoi du viewport assaini (+ résumé DOM wireframe RGPD) vers l'agent en temps réel
         if (conversationId && isCobrowsing) {
           const vp = {
             url: e.data.url,
@@ -273,7 +394,8 @@ export default function WidgetPage() {
             viewportWidth: e.data.viewportWidth,
             viewportHeight: e.data.viewportHeight,
             docWidth: e.data.docWidth,
-            docHeight: e.data.docHeight
+            docHeight: e.data.docHeight,
+            ...(Array.isArray(e.data.elementsSummary) ? { elementsSummary: e.data.elementsSummary.slice(0, 60) } : {})
           };
 
           // 1. Envoi direct ultra-fluide via le WebSocket Supabase Realtime actif
@@ -313,6 +435,11 @@ export default function WidgetPage() {
             })
           }).catch(() => {});
         }
+      } else if (e.data.type === 'luminae:proactive_open') {
+        const promptHint = typeof e.data.suggestedPrompt === 'string' ? e.data.suggestedPrompt.trim() : '';
+        if (promptHint) {
+          setInput((prev) => (prev.trim() ? prev : promptHint));
+        }
       }
     };
     window.addEventListener('message', onHostMessage);
@@ -334,12 +461,14 @@ export default function WidgetPage() {
         await supabase.realtime.setAuth(accessToken);
       }
       if (disposed) return;
-      channel = supabase
-        .channel(`conv:${conversationId}`);
+      channel = supabase.channel(`conv:${conversationId}`);
       channelRef.current = channel;
       channel
         .on('broadcast', { event: 'message:new' }, ({ payload }: { payload: any }) => {
           const msg = payload as UiMessage;
+          if (msg.sender === 'bot') {
+            setStreamingBotText('');
+          }
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
             if (msg.sender === 'visitor') {
@@ -359,6 +488,16 @@ export default function WidgetPage() {
           setTypingFrom(null);
           scrollBottom();
         })
+        .on('broadcast', { event: 'message:stream' }, ({ payload }: { payload: any }) => {
+          if (payload?.done) {
+            setStreamingBotText('');
+            return;
+          }
+          if (typeof payload?.content === 'string') {
+            setStreamingBotText(payload.content);
+            scrollBottom();
+          }
+        })
         .on('broadcast', { event: 'typing' }, ({ payload }: { payload: any }) => {
           const p = payload as { from: string; on: boolean };
           if (p.from !== 'visitor') setTypingFrom(p.on ? (p.from === 'agent' ? 'agent' : 'bot') : null);
@@ -372,42 +511,42 @@ export default function WidgetPage() {
           setCobrowseModalOpen(true);
         })
         .on('broadcast', { event: 'cobrowse:cursor' }, ({ payload }: { payload: any }) => {
-          try {
-            window.parent.postMessage({ type: 'luminae:cobrowse_cursor', ...payload }, '*');
-          } catch {}
+          postToParent({ type: 'luminae:cobrowse_cursor', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:click' }, ({ payload }: { payload: any }) => {
-          try {
-            window.parent.postMessage({ type: 'luminae:cobrowse_click', ...payload }, '*');
-          } catch {}
+          postToParent({ type: 'luminae:cobrowse_click', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
           setIsCobrowsing(false);
           setCobrowseModalOpen(false);
-          try {
-            window.parent.postMessage({ type: 'luminae:cobrowse_stop' }, '*');
-          } catch {}
+          postToParent({ type: 'luminae:cobrowse_stop' });
         })
-        .subscribe();
+        .subscribe((st) => {
+          setRealtimeConnected(st === 'SUBSCRIBED');
+        });
     })();
 
     return () => {
       disposed = true;
+      setRealtimeConnected(false);
       channelRef.current = null;
       if (channel) supabase.removeChannel(channel);
     };
-  }, [conversationId, scrollBottom]);
+  }, [conversationId, scrollBottom, postToParent]);
 
-  // Synchronisation continue réactive : garantit la réception des réponses humaines et du bot
+  // Filet de sécurité anti-429 (SEC-H05) : polling espacé uniquement si la conversation a démarré
   useEffect(() => {
-    if (phase !== 'ready') return;
-    // Si la conversation est active et attend une réponse humaine ou a démarré, synchroniser périodiquement
-    const intervalTime = status === 'waiting' || status === 'assigned' ? 3000 : 8000;
+    if (phase !== 'ready' || !conversationStarted) return;
+    const intervalTime = realtimeConnected
+      ? 35000
+      : status === 'waiting' || status === 'assigned'
+        ? 15000
+        : 25000;
     const timer = setInterval(() => {
       refreshMessages();
     }, intervalTime);
     return () => clearInterval(timer);
-  }, [phase, status, refreshMessages]);
+  }, [phase, conversationStarted, realtimeConnected, status, refreshMessages]);
 
   useEffect(() => {
     if (phase === 'ready') scrollBottom();
@@ -465,7 +604,6 @@ export default function WidgetPage() {
   }
 
   async function askHuman() {
-    if (!conversationId) return;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (accessTokenRef.current) {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
@@ -474,10 +612,55 @@ export default function WidgetPage() {
       const res = await fetch('/api/widget/escalate', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ conversationId, token: tokenRef.current })
+        body: JSON.stringify({
+          conversationId,
+          token: tokenRef.current,
+          context: contextRef.current
+        })
       });
       if (res.ok) {
-        setStatus('waiting');
+        const data = await res.json().catch(() => ({}));
+        if (data.conversationId && data.conversationId !== conversationId) {
+          setConversationId(data.conversationId);
+        }
+        setStatus(data.status ?? 'waiting');
+        if (Array.isArray(data.messages) && data.messages.length > 0) {
+          setMessages(data.messages);
+        }
+        setConversationStarted(true);
+      }
+    } catch {}
+  }
+
+  async function restartConversation() {
+    const newToken = uuid();
+    tokenRef.current = newToken;
+    try {
+      localStorage.setItem(TOKEN_KEY, newToken);
+    } catch {}
+    setConversationId(null);
+    setMessages([]);
+    setFeedbacks({});
+    setStatus('bot');
+    setConversationStarted(false);
+    setCsatRating(null);
+    setCsatComment('');
+    setCsatSent(false);
+    setTypingFrom(null);
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (accessTokenRef.current) {
+      headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
+    }
+    try {
+      const res = await fetch('/api/widget/session', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ token: newToken, context: contextRef.current })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.conversationId) setConversationId(data.conversationId);
       }
     } catch {}
   }
@@ -500,11 +683,40 @@ export default function WidgetPage() {
     if (!n) return;
     setVisitorName(n);
     setNameDraft('');
-    fetch('/api/widget/visitor-name', {
+    fetch('/api/widget/identify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: n, token: tokenRef.current })
     }).catch(() => {});
+  }
+
+  async function submitPrechat(e: React.FormEvent) {
+    e.preventDefault();
+    if (prechatBusy) return;
+    setPrechatBusy(true);
+    try {
+      const res = await fetch('/api/widget/identify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: tokenRef.current,
+          name: prechatName.trim() || 'Visiteur',
+          email: prechatEmail.trim(),
+          company: prechatCompany.trim(),
+          phone: prechatPhone.trim()
+        })
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setVisitorName(data.visitorName ?? prechatName.trim());
+      } else {
+        setVisitorName(prechatName.trim() || 'Visiteur');
+      }
+      setPrechatDismissed(true);
+    } catch {
+      setPrechatDismissed(true);
+    }
+    setPrechatBusy(false);
   }
 
   async function submitRgpdRequest() {
@@ -593,8 +805,13 @@ export default function WidgetPage() {
 
   if (phase === 'loading') {
     return (
-      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-mist-100 p-0 sm:p-4">
-        <main className="flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-gradient-to-b from-white to-mist sm:h-[680px] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-mist-300/80 sm:shadow-2xl">
+      <div className={cn('flex min-h-[100dvh] w-full items-center justify-center bg-mist-100', isEmbedded ? 'p-0' : 'p-0 sm:p-4')}>
+        <main
+          className={cn(
+            'flex h-[100dvh] w-full flex-col items-center justify-center gap-4 bg-gradient-to-b from-white to-mist',
+            !isEmbedded && 'sm:h-[680px] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-mist-300/80 sm:shadow-2xl'
+          )}
+        >
           <BotOrb size={56} />
           <p className="font-display text-xs font-semibold text-ink-600">Connexion à Luminae…</p>
         </main>
@@ -604,8 +821,13 @@ export default function WidgetPage() {
 
   if (phase === 'error') {
     return (
-      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-mist-100 p-0 sm:p-4">
-        <main className="flex h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-white to-mist px-6 text-center sm:h-[680px] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-mist-300/80 sm:shadow-2xl">
+      <div className={cn('flex min-h-[100dvh] w-full items-center justify-center bg-mist-100', isEmbedded ? 'p-0' : 'p-0 sm:p-4')}>
+        <main
+          className={cn(
+            'flex h-[100dvh] w-full flex-col items-center justify-center gap-3 bg-gradient-to-b from-white to-mist px-6 text-center',
+            !isEmbedded && 'sm:h-[680px] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-mist-300/80 sm:shadow-2xl'
+          )}
+        >
           <p className="font-display text-sm font-bold text-ink">L’assistant n’a pas pu être chargé.</p>
           <p className="text-xs text-ink-500">Vérifiez votre connexion Internet puis réessayez.</p>
           <button
@@ -619,10 +841,26 @@ export default function WidgetPage() {
     );
   }
 
+  const quicktalkSafe = telephony?.quicktalk_url ? safeHref(telephony.quicktalk_url) : '#';
+  const callHref =
+    quicktalkSafe !== '#'
+      ? quicktalkSafe
+      : telephony?.phone_number
+        ? `tel:${telephony.phone_number.replace(/[\s.-]/g, '')}`
+        : '#';
+  const showPrechat =
+    Boolean(prechat?.enabled) &&
+    !visitorName &&
+    !prechatDismissed &&
+    (prechat?.mode === 'always' || status === 'waiting');
+
   return (
-    <div className="flex min-h-[100dvh] w-full items-center justify-center bg-mist-100 p-0 sm:p-4 md:p-6">
+    <div className={cn('flex min-h-[100dvh] w-full items-center justify-center bg-mist-100', isEmbedded ? 'p-0' : 'p-0 sm:p-4 md:p-6')}>
       <main
-        className="flex h-[100dvh] w-full flex-col overflow-hidden bg-gradient-to-b from-white via-mist-50 to-mist font-sans text-ink sm:h-[700px] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-mist-300/80 sm:shadow-2xl sm:ring-1 sm:ring-black/5"
+        className={cn(
+          'flex h-[100dvh] w-full flex-col overflow-hidden bg-gradient-to-b from-white via-mist-50 to-mist font-sans text-ink',
+          !isEmbedded && 'sm:h-[700px] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-mist-300/80 sm:shadow-2xl sm:ring-1 sm:ring-black/5'
+        )}
         style={{ '--accent': accent, '--focus-color': accent } as React.CSSProperties}
       >
       {/* ── En-tête haut de gamme en verre dépoli ────────────────────────────── */}
@@ -648,10 +886,10 @@ export default function WidgetPage() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          {telephony?.enabled && (telephony.phone_number || telephony.quicktalk_url) && telephony.widget_display !== 'action_card' && (
+          {telephony?.enabled && callHref !== '#' && telephony.widget_display !== 'action_card' && (
             <a
-              href={telephony.quicktalk_url || `tel:${telephony.phone_number.replace(/[\s.-]/g, '')}`}
-              target={telephony.quicktalk_url ? '_blank' : undefined}
+              href={callHref}
+              target={quicktalkSafe !== '#' ? '_blank' : undefined}
               rel="noopener noreferrer"
               aria-label="Appeler notre équipe"
               title={`Appeler notre équipe : ${telephony.phone_number || ''}`}
@@ -694,15 +932,28 @@ export default function WidgetPage() {
           </button>
 
           <button
-            onClick={() => window.location.reload()}
-            aria-label="Recommencer la conversation"
-            title="Recommencer"
+            onClick={restartConversation}
+            aria-label="Nouvelle conversation"
+            title="Nouvelle conversation"
             className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-400 transition hover:bg-mist hover:text-ink"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
             </svg>
           </button>
+
+          {isEmbedded && (
+            <button
+              onClick={() => postToParent({ type: 'luminae:close' })}
+              aria-label="Fermer le chat"
+              title="Fermer"
+              className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-400 transition hover:bg-mist hover:text-ink"
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                <path d="M18 6L6 18M6 6l12 12" />
+              </svg>
+            </button>
+          )}
         </div>
       </header>
 
@@ -725,7 +976,7 @@ export default function WidgetPage() {
               </div>
 
               {/* Bouton d'appel téléphonique rapide si activé */}
-              {telephony?.enabled && (telephony.phone_number || telephony.quicktalk_url) && telephony.widget_display !== 'header' && (
+              {telephony?.enabled && callHref !== '#' && telephony.widget_display !== 'header' && (
                 <div className="mt-3.5 flex items-center justify-between rounded-xl border border-lagoon-200 bg-lagoon-50/60 p-2.5 text-left">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lagoon-100 text-sm text-lagoon-700">
@@ -737,8 +988,8 @@ export default function WidgetPage() {
                     </div>
                   </div>
                   <a
-                    href={telephony.quicktalk_url || `tel:${telephony.phone_number.replace(/[\s.-]/g, '')}`}
-                    target={telephony.quicktalk_url ? '_blank' : undefined}
+                    href={callHref}
+                    target={quicktalkSafe !== '#' ? '_blank' : undefined}
                     rel="noopener noreferrer"
                     className="shrink-0 rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-lagoon-700"
                   >
@@ -747,6 +998,102 @@ export default function WidgetPage() {
                 </div>
               )}
             </div>
+          )}
+
+          {/* Formulaire Pré-chat de qualification */}
+          {showPrechat && (
+            <form
+              onSubmit={submitPrechat}
+              className="animate-slide-up rounded-2xl border border-lagoon-300/80 bg-white p-4 shadow-panel space-y-2.5"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-xs font-bold text-ink">
+                    {prechat?.title || 'Présentez-vous brièvement'}
+                  </h3>
+                  <p className="text-[11px] text-ink-500">
+                    {prechat?.subtitle || 'Pour vous répondre avec précision.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPrechatDismissed(true)}
+                  className="text-[11px] font-medium text-ink-400 hover:text-ink"
+                >
+                  Passer
+                </button>
+              </div>
+
+              {(prechat?.require_name ?? true) && (
+                <input
+                  type="text"
+                  required
+                  maxLength={60}
+                  value={prechatName}
+                  onChange={(e) => setPrechatName(e.target.value)}
+                  placeholder="Votre prénom *"
+                  className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
+                />
+              )}
+
+              {prechat?.require_email && (
+                <input
+                  type="email"
+                  required
+                  maxLength={80}
+                  value={prechatEmail}
+                  onChange={(e) => setPrechatEmail(e.target.value)}
+                  placeholder="Votre adresse e-mail *"
+                  className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
+                />
+              )}
+
+              {prechat?.require_company && (
+                <input
+                  type="text"
+                  required
+                  maxLength={60}
+                  value={prechatCompany}
+                  onChange={(e) => setPrechatCompany(e.target.value)}
+                  placeholder="Société / Organisation *"
+                  className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
+                />
+              )}
+
+              {prechat?.require_phone && (
+                <input
+                  type="tel"
+                  required
+                  maxLength={30}
+                  value={prechatPhone}
+                  onChange={(e) => setPrechatPhone(e.target.value)}
+                  placeholder="Téléphone *"
+                  className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
+                />
+              )}
+
+              {prechat?.consent_text && (
+                <label className="flex items-start gap-2 text-[10.5px] text-ink-600 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    required
+                    checked={prechatConsent}
+                    onChange={(e) => setPrechatConsent(e.target.checked)}
+                    className="mt-0.5 rounded border-mist-300 text-lagoon-600 focus:ring-lagoon-500"
+                  />
+                  <span>{prechat.consent_text}</span>
+                </label>
+              )}
+
+              <button
+                type="submit"
+                disabled={prechatBusy}
+                className="w-full rounded-xl py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:opacity-95 disabled:opacity-50"
+                style={{ background: accent }}
+              >
+                {prechatBusy ? 'Enregistrement…' : 'Continuer'}
+              </button>
+            </form>
           )}
 
           {/* Suggestions de questions rapides */}
@@ -811,12 +1158,36 @@ export default function WidgetPage() {
               );
             }
 
+            const markdownLinks =
+              !m.content_html && m.content
+                ? Array.from(m.content.matchAll(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[^\s)]+)\)/g)).map(
+                    (match) => ({ label: match[1], url: safeHref(match[2]) })
+                  )
+                : [];
+
             return (
               <MessageRow key={m.id} bot={m.sender === 'bot'} accent={accent} name={formatAgentPublicName(m.agent_name)}>
                 {m.content_html ? (
                   <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
                 ) : (
                   m.content
+                )}
+
+                {markdownLinks.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {markdownLinks.map((lnk, idx) => (
+                      <a
+                        key={idx}
+                        href={lnk.url}
+                        target={lnk.url.startsWith('http') ? '_blank' : undefined}
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-xl border border-lagoon-300 bg-lagoon-50 px-3 py-1.5 text-[11px] font-semibold text-lagoon-700 shadow-sm transition hover:bg-lagoon-100"
+                      >
+                        <span>{lnk.label}</span>
+                        <span>↗</span>
+                      </a>
+                    ))}
+                  </div>
                 )}
 
                 {m.attachments && m.attachments.length > 0 && (
@@ -878,18 +1249,58 @@ export default function WidgetPage() {
             );
           })}
 
-          {/* Indicateur de frappe */}
-          {typingFrom && (
-            <div className="animate-msg-in">
-              <MessageRow bot={typingFrom === 'bot'} accent={accent} name={typingFrom === 'bot' ? botName : 'Conseiller'}>
-                <TypingDots accent={accent} />
+          {/* Flux SSE temps réel du bot (Streaming mot à mot) */}
+          {streamingBotText ? (
+            <div className="animate-fade-in">
+              <MessageRow bot accent={accent} name={botName}>
+                <span>{streamingBotText}</span>
+                <span className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-xs bg-lagoon-500 align-middle" />
               </MessageRow>
             </div>
+          ) : (
+            typingFrom && (
+              <div className="animate-msg-in">
+                <MessageRow bot={typingFrom === 'bot'} accent={accent} name={typingFrom === 'bot' ? botName : 'Conseiller'}>
+                  <TypingDots accent={accent} />
+                </MessageRow>
+              </div>
+            )
           )}
 
           <div ref={endRef} />
         </div>
       </div>
+
+      {/* ── Bandeau Co-browsing actif (intégré dans le flux au-dessus du composeur) ── */}
+      {isCobrowsing && (
+        <div className="mx-3.5 mb-2 flex items-center justify-between rounded-xl bg-ink p-2.5 px-3 text-xs text-white shadow-lg animate-slide-up">
+          <div className="flex items-center gap-2">
+            <span className="h-2 w-2 rounded-full bg-lagoon-400 animate-pulse" />
+            <span className="font-medium">Assistance en direct active</span>
+          </div>
+          <button
+            type="button"
+            onClick={async () => {
+              setIsCobrowsing(false);
+              postToParent({ type: 'luminae:cobrowse_stop' });
+              try {
+                await fetch('/api/widget/cobrowse', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({
+                    token: tokenRef.current,
+                    conversationId,
+                    action: 'stop'
+                  })
+                });
+              } catch {}
+            }}
+            className="rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
+          >
+            Arrêter
+          </button>
+        </div>
+      )}
 
       {/* ── Composeur flottant ────────────────────────────────────────────── */}
       <footer className="border-t border-mist-300/80 bg-white/95 px-3.5 pb-2.5 pt-3 backdrop-blur-md">
@@ -899,7 +1310,7 @@ export default function WidgetPage() {
           </p>
         )}
 
-        {(status === 'waiting' || status === 'assigned') && !visitorName && !nameDismissed && (
+        {(status === 'waiting' || status === 'assigned') && !visitorName && !nameDismissed && !showPrechat && (
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -1043,6 +1454,28 @@ export default function WidgetPage() {
             )}
           </div>
 
+          {speechSupported && (
+            <button
+              type="button"
+              onClick={toggleVoiceDictation}
+              aria-label={isListening ? 'Arrêter la dictée vocale' : 'Dicter un message à la voix'}
+              title={isListening ? 'Écoute en cours… Cliquez pour arrêter' : 'Dicter un message à la voix'}
+              className={cn(
+                'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition',
+                isListening
+                  ? 'border-coral-500 bg-coral-50 text-coral-600 animate-pulse shadow-sm'
+                  : 'border-mist-300 bg-white text-ink-500 hover:bg-mist hover:text-ink'
+              )}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="23" />
+                <line x1="8" y1="23" x2="16" y2="23" />
+              </svg>
+            </button>
+          )}
+
           <button
             onClick={() => send(input)}
             disabled={!input.trim() || sending}
@@ -1065,10 +1498,10 @@ export default function WidgetPage() {
           Propulsé par <span className="font-display font-bold text-ink-700">Luminae</span> · IA souveraine Mistral (UE)
         </p>
         <p className="mt-0.5">
-          {settings?.privacy_url && (
+          {settings?.privacy_url && safeHref(settings.privacy_url) !== '#' && (
             <>
               <a
-                href={settings.privacy_url}
+                href={safeHref(settings.privacy_url)}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="underline underline-offset-2 hover:text-ink font-medium"
@@ -1240,9 +1673,7 @@ export default function WidgetPage() {
                         })
                       });
                       setIsCobrowsing(true);
-                      try {
-                        window.parent.postMessage({ type: 'luminae:cobrowse_start' }, '*');
-                      } catch {}
+                      postToParent({ type: 'luminae:cobrowse_start' });
                     } catch {}
                     setCobrowseBusy(false);
                     setCobrowseModalOpen(false);
@@ -1254,37 +1685,6 @@ export default function WidgetPage() {
               </div>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* ── Bandeau flottant si Co-browsing actif ────────────────────────── */}
-      {isCobrowsing && (
-        <div className="fixed bottom-14 left-3 right-3 z-40 flex items-center justify-between rounded-xl bg-ink p-2.5 px-3 text-xs text-white shadow-lg animate-slide-up">
-          <div className="flex items-center gap-2">
-            <span className="h-2 w-2 rounded-full bg-emerald-400 animate-pulse" />
-            <span className="font-medium">Assistance en direct active</span>
-          </div>
-          <button
-            type="button"
-            onClick={async () => {
-              setIsCobrowsing(false);
-              try {
-                window.parent.postMessage({ type: 'luminae:cobrowse_stop' }, '*');
-                await fetch('/api/widget/cobrowse', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    token: tokenRef.current,
-                    conversationId,
-                    action: 'stop'
-                  })
-                });
-              } catch {}
-            }}
-            className="rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
-          >
-            Arrêter
-          </button>
         </div>
       )}
     </main>

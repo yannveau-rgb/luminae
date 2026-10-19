@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { requireAdmin, AuthError } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { eraseVisitorById } from '@/lib/retention';
 import { getRgpdRequests, markRgpdProcessed } from '@/lib/rgpd-store';
 import { broadcast } from '@/lib/broadcast';
 
@@ -15,20 +17,24 @@ export async function GET() {
     await requireAdmin();
     const list = await getRgpdRequests();
     return NextResponse.json({ requests: list });
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    console.error('[admin/rgpd] GET', err);
+    return NextResponse.json({ error: 'Impossible de charger les demandes RGPD.' }, { status: 500 });
   }
 }
 
 /**
  * POST /api/admin/rgpd
- * Exécution manuelle de la purge RGPD par un conseiller ou admin.
+ * Exécution manuelle de la purge RGPD par un administrateur.
  */
 export async function POST(req: Request) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     const agent = await requireAdmin();
     const body = await req.json().catch(() => ({}));
     const { requestId, visitorId, conversationId, mode } = body as {
@@ -47,10 +53,11 @@ export async function POST(req: Request) {
 
     if (visitorId) {
       if (mode === 'purge_all') {
-        // Suppression complète en cascade
-        await db.from('visitors').delete().eq('id', visitorId);
+        // Suppression complète : fichiers Storage, compte Auth anonyme et cascade SQL
+        await eraseVisitorById(visitorId);
       } else {
-        // Anonymisation stricte (nom, coordonnées et session)
+        // Anonymisation stricte (nom, coordonnées et révocation du compte Auth anonyme)
+        const { data: v } = await db.from('visitors').select('auth_user_id').eq('id', visitorId).maybeSingle();
         await db
           .from('visitors')
           .update({
@@ -58,20 +65,30 @@ export async function POST(req: Request) {
             auth_user_id: null
           })
           .eq('id', visitorId);
+        if (v?.auth_user_id) {
+          await db.auth.admin.deleteUser(v.auth_user_id).catch(() => {});
+        }
       }
     }
 
     // Mise à jour du registre RGPD
     await markRgpdProcessed(requestId, agentName);
 
-    // Ajout d'une note interne de traçabilité dans la conversation si active
-    if (conversationId) {
-      await db.from('messages').insert({
-        conversation_id: conversationId,
-        sender: 'system',
-        content: `✓ [RGPD Conforme] Les données personnelles du visiteur ont été purgées manuellement par ${agentName}.`,
-        internal_note: true
-      });
+    // Ajout d'une note interne de traçabilité dans la conversation si elle existe encore (mode anonymize)
+    if (conversationId && mode !== 'purge_all') {
+      const { data: note } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `✓ [RGPD Conforme] Les données personnelles du visiteur ont été purgées manuellement par ${agentName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (note) {
+        await broadcast(`conv:internal:${conversationId}`, 'note:new', note);
+      }
       await broadcast(`conv:${conversationId}`, 'conversation:update', { id: conversationId });
     }
 
@@ -81,7 +98,7 @@ export async function POST(req: Request) {
       ok: true,
       message: `Données personnelles du visiteur purgées avec succès par ${agentName}.`
     });
-  } catch (err: any) {
+  } catch (err: unknown) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }

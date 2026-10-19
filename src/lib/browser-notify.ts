@@ -11,7 +11,21 @@ export function getNotificationPermission(): NotificationPermission | null {
 
 export async function requestNotificationPermission(): Promise<NotificationPermission | null> {
   if (!notificationSupported()) return null;
-  return Notification.requestPermission();
+  const perm = await Notification.requestPermission();
+  if (perm === 'granted') {
+    await registerNotificationServiceWorker();
+  }
+  return perm;
+}
+
+export async function registerNotificationServiceWorker(): Promise<ServiceWorkerRegistration | null> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js', { scope: '/' });
+    return reg;
+  } catch {
+    return null;
+  }
 }
 
 let sharedAudioContext: AudioContext | null = null;
@@ -118,17 +132,35 @@ export const playNotificationSound = playAgentNotificationSound;
 export function showBrowserNotification(params: {
   title: string;
   body?: string | null;
+  url?: string;
   onClick?: () => void;
 }) {
   if (!notificationSupported() || Notification.permission !== 'granted') return;
-  const notif = new Notification(params.title, {
-    body: params.body ?? undefined,
-    tag: 'luminae-notification'
-  });
-  notif.onclick = () => {
-    window.focus();
-    params.onClick?.();
-    notif.close();
-  };
-  setTimeout(() => notif.close(), 8000);
+
+  // Priorité au Service Worker pour garantir l'affichage même si l'onglet est en arrière-plan
+  if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    try {
+      navigator.serviceWorker.controller.postMessage({
+        type: 'SHOW_NOTIFICATION',
+        title: params.title,
+        body: params.body ?? '',
+        url: params.url ?? '/inbox',
+        tag: 'luminae-notification'
+      });
+      return;
+    } catch {}
+  }
+
+  try {
+    const notif = new Notification(params.title, {
+      body: params.body ?? undefined,
+      tag: 'luminae-notification'
+    });
+    notif.onclick = () => {
+      window.focus();
+      params.onClick?.();
+      notif.close();
+    };
+    setTimeout(() => notif.close(), 8000);
+  } catch {}
 }

@@ -31,6 +31,7 @@ import {
   getNotificationPermission,
   notificationSupported,
   playNotificationSound,
+  registerNotificationServiceWorker,
   requestNotificationPermission,
   showBrowserNotification
 } from '@/lib/browser-notify';
@@ -102,7 +103,11 @@ export function InboxShell({
   }, [queryTab]);
 
   useEffect(() => {
-    setBrowserPermission(getNotificationPermission());
+    const perm = getNotificationPermission();
+    setBrowserPermission(perm);
+    if (perm === 'granted') {
+      registerNotificationServiceWorker().catch(() => {});
+    }
   }, []);
 
   async function enableBrowserNotifications() {
@@ -160,6 +165,7 @@ export function InboxShell({
           showBrowserNotification({
             title: payload.title,
             body: payload.body,
+            url: payload.conversation_id ? `/inbox/${payload.conversation_id}` : '/inbox',
             onClick: () => {
               if (payload.conversation_id) {
                 setCurrentView('inbox');
@@ -178,12 +184,13 @@ export function InboxShell({
     };
   }, [supabase, agent.id, tab, load, selectedId, router]);
 
-  // Synchronisation continue réactive : actualise la boîte et les notifications
+  // Synchronisation continue réactive (filet de sécurité en complément du Realtime)
   useEffect(() => {
     const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       load(tab === 'resolved');
       loadNotifs();
-    }, 4500);
+    }, 12000);
     return () => clearInterval(id);
   }, [load, loadNotifs, tab]);
 
@@ -353,7 +360,7 @@ export function InboxShell({
           'flex shrink-0 flex-col bg-ink-950 text-white transition-all duration-200 ease-out border-r border-white/10',
           'fixed inset-y-0 left-0 z-50 w-64 shadow-2xl md:static md:shadow-none md:z-40',
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0',
-          isExpanded ? 'md:w-56' : 'md:w-16'
+          isExpanded ? 'md:w-60' : 'md:w-16'
         )}
       >
         {/* Logo Orb Luminae + Toggle Collapse */}
@@ -423,144 +430,120 @@ export function InboxShell({
             </div>
 
             {counts.waiting > 0 ? (
-              <span className="rounded-full bg-sun-500 px-1.5 py-0.2 text-[9.5px] font-bold text-white animate-pulse">
+              <span className="rounded-full bg-sun-500 px-1.5 py-0.5 text-[9.5px] font-bold text-white animate-pulse">
                 {counts.waiting}
               </span>
             ) : counts.unreadTotal > 0 ? (
-              <span className="rounded-full bg-coral-500 px-1.5 py-0.2 text-[9.5px] font-bold text-white">
+              <span className="rounded-full bg-coral-500 px-1.5 py-0.5 text-[9.5px] font-bold text-white">
                 {counts.unreadTotal}
               </span>
             ) : null}
           </button>
 
-          {/* Bouton Statistiques */}
-          <button
-            onClick={() => switchNav('stats')}
-            title={!isExpanded ? 'Statistiques & Intentions' : undefined}
-            className={cn(
-              'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
-              !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2.5',
-              currentView === 'stats'
-                ? 'bg-gradient-to-r from-aurora-500/20 via-lagoon-500/15 to-transparent text-white border-l-2 border-aurora-400 shadow-sm font-semibold'
-                : 'text-mist-400 hover:bg-white/5 hover:text-white'
-            )}
-          >
-            <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
-              <span className={cn('transition', currentView === 'stats' ? 'text-aurora-400' : 'text-mist-400 group-hover:text-white')}>
-                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                </svg>
-              </span>
-              <span className={cn('truncate', !isExpanded && 'md:hidden')}>Statistiques</span>
-            </div>
-          </button>
+          {agent.role === 'admin' && (
+            <>
+              {/* Bouton Statistiques */}
+              <button
+                onClick={() => switchNav('stats')}
+                title={!isExpanded ? 'Statistiques & Intentions' : undefined}
+                className={cn(
+                  'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
+                  !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2.5',
+                  currentView === 'stats'
+                    ? 'bg-gradient-to-r from-aurora-500/20 via-lagoon-500/15 to-transparent text-white border-l-2 border-aurora-400 shadow-sm font-semibold'
+                    : 'text-mist-400 hover:bg-white/5 hover:text-white'
+                )}
+              >
+                <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
+                  <span className={cn('transition', currentView === 'stats' ? 'text-aurora-400' : 'text-mist-400 group-hover:text-white')}>
+                    <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
+                    </svg>
+                  </span>
+                  <span className={cn('truncate', !isExpanded && 'md:hidden')}>Statistiques</span>
+                </div>
+              </button>
 
-          <div className="pt-2 pb-1">
-            <div className="h-px bg-white/10 mx-2" />
-          </div>
+              <div className="pt-2 pb-1">
+                <div className="h-px bg-white/10 mx-2" />
+              </div>
 
-          {/* Bouton Paramètres & Configuration */}
-          <button
-            onClick={() => {
-              if (!isExpanded) {
-                setRailCollapsed(false);
-              }
-              setSettingsMenuExpanded((e) => !e);
-              if (currentView === 'inbox' || currentView === 'stats') {
-                switchNav('bot');
-              }
-            }}
-            title={!isExpanded ? 'Paramètres & Configuration' : undefined}
-            className={cn(
-              'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
-              !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2.5',
-              currentView !== 'inbox' && currentView !== 'stats'
-                ? 'bg-gradient-to-r from-aurora-500/20 via-lagoon-500/15 to-transparent text-white border-l-2 border-aurora-400 shadow-sm font-semibold'
-                : 'text-mist-400 hover:bg-white/5 hover:text-white'
-            )}
-          >
-            <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
-              <span className={cn('transition', currentView !== 'inbox' && currentView !== 'stats' ? 'text-aurora-400' : 'text-mist-400 group-hover:text-white')}>
-                <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
-                </svg>
-              </span>
-              <span className={cn('truncate', !isExpanded && 'md:hidden')}>Paramètres</span>
-            </div>
-            {isExpanded && (
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2"
-                className={cn('transition transform text-mist-400', (settingsMenuExpanded || (currentView !== 'inbox' && currentView !== 'stats')) ? 'rotate-90' : '')}
+              {/* Bouton Paramètres & Configuration */}
+              <button
+                onClick={() => {
+                  if (!isExpanded) {
+                    setRailCollapsed(false);
+                  }
+                  setSettingsMenuExpanded((e) => !e);
+                  if (currentView === 'inbox' || currentView === 'stats') {
+                    switchNav('bot');
+                  }
+                }}
+                title={!isExpanded ? 'Paramètres & Configuration' : undefined}
+                className={cn(
+                  'group flex items-center shrink-0 rounded-xl text-xs font-medium transition w-full text-left',
+                  !isExpanded ? 'justify-between px-3 py-2 md:justify-center md:p-2.5' : 'justify-between gap-2.5 px-3 py-2.5',
+                  currentView !== 'inbox' && currentView !== 'stats'
+                    ? 'bg-gradient-to-r from-aurora-500/20 via-lagoon-500/15 to-transparent text-white border-l-2 border-aurora-400 shadow-sm font-semibold'
+                    : 'text-mist-400 hover:bg-white/5 hover:text-white'
+                )}
               >
-                <path d="M9 18l6-6-6-6" />
-              </svg>
-            )}
-          </button>
+                <div className={cn('flex items-center min-w-0', !isExpanded ? 'gap-2.5 md:justify-center' : 'gap-2.5')}>
+                  <span className={cn('transition', currentView !== 'inbox' && currentView !== 'stats' ? 'text-aurora-400' : 'text-mist-400 group-hover:text-white')}>
+                    <svg className="h-4 w-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                    </svg>
+                  </span>
+                  <span className={cn('truncate', !isExpanded && 'md:hidden')}>Paramètres (15)</span>
+                </div>
+                {isExpanded && (
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    className={cn('transition transform text-mist-400', (settingsMenuExpanded || (currentView !== 'inbox' && currentView !== 'stats')) ? 'rotate-90' : '')}
+                  >
+                    <path d="M9 18l6-6-6-6" />
+                  </svg>
+                )}
+              </button>
 
-          {/* Sous-catégories déployables des paramètres quand le rail est étendu */}
-          {isExpanded && (settingsMenuExpanded || (currentView !== 'inbox' && currentView !== 'stats')) && (
-            <div className="ml-4 pl-2 border-l border-white/10 space-y-0.5 pt-1 animate-slide-up">
-              <button
-                onClick={() => switchNav('bot')}
-                className={cn(
-                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
-                  currentView === 'bot' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
-                )}
-              >
-                Bot Lumi & IA
-              </button>
-              <button
-                onClick={() => switchNav('workflows')}
-                className={cn(
-                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
-                  currentView === 'workflows' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
-                )}
-              >
-                Workflows
-              </button>
-              <button
-                onClick={() => switchNav('kb')}
-                className={cn(
-                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
-                  currentView === 'kb' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
-                )}
-              >
-                Connaissances
-              </button>
-              <button
-                onClick={() => switchNav('install')}
-                className={cn(
-                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
-                  currentView === 'install' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
-                )}
-              >
-                Installation Widget
-              </button>
-              <button
-                onClick={() => switchNav('team')}
-                className={cn(
-                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
-                  currentView === 'team' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
-                )}
-              >
-                Équipe & Rôles
-              </button>
-              <button
-                onClick={() => switchNav('security')}
-                className={cn(
-                  'w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
-                  currentView === 'security' ? 'text-white bg-white/10 font-semibold' : 'text-mist-400 hover:text-white hover:bg-white/5'
-                )}
-              >
-                Sécurité & RGPD
-              </button>
-            </div>
+              {/* Toutes les 15 sous-catégories des paramètres groupées par pôle */}
+              {isExpanded && (settingsMenuExpanded || (currentView !== 'inbox' && currentView !== 'stats')) && (
+                <div className="ml-3 pl-2 border-l border-white/10 space-y-2.5 pt-1.5 animate-slide-up">
+                  {TAB_CATEGORIES.filter((cat) => cat.title !== 'Pilotage & Stats').map((cat) => (
+                    <div key={cat.title} className="space-y-0.5">
+                      <p className="px-2 text-[9px] font-bold uppercase tracking-wider text-mist-400/60">
+                        {cat.title}
+                      </p>
+                      {cat.items.map((item) => (
+                        <button
+                          key={item.key}
+                          onClick={() => switchNav(item.key)}
+                          className={cn(
+                            'flex w-full items-center justify-between gap-1.5 text-left px-2 py-1.5 rounded-lg text-[11px] font-medium transition truncate',
+                            currentView === item.key
+                              ? 'text-white bg-white/10 font-semibold'
+                              : 'text-mist-400 hover:text-white hover:bg-white/5'
+                          )}
+                        >
+                          <span className="truncate">{item.label}</span>
+                          {item.badge && (
+                            <span className="shrink-0 rounded bg-aurora-500/25 px-1 py-0.5 text-[8.5px] font-bold text-aurora-300">
+                              {item.badge}
+                            </span>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </nav>
 
@@ -779,7 +762,7 @@ export function InboxShell({
                     )}
                   >
                     <span>Tous</span>
-                    <span className="rounded-full bg-white/20 px-1.5 py-0.2 text-[9.5px]">{counts.all}</span>
+                    <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[9.5px]">{counts.all}</span>
                   </button>
 
                   <button
@@ -790,7 +773,7 @@ export function InboxShell({
                     )}
                   >
                     <span>À moi</span>
-                    <span className="rounded-full bg-black/10 px-1.5 py-0.2 text-[9.5px]">{counts.mine}</span>
+                    <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[9.5px]">{counts.mine}</span>
                   </button>
 
                   <button
@@ -802,7 +785,7 @@ export function InboxShell({
                   >
                     <span>En attente</span>
                     {counts.waiting > 0 && (
-                      <span className="rounded-full bg-sun-500 px-1.5 py-0.2 text-[9.5px] text-white animate-pulse">
+                      <span className="rounded-full bg-sun-500 px-1.5 py-0.5 text-[9.5px] text-white animate-pulse">
                         {counts.waiting}
                       </span>
                     )}
@@ -816,7 +799,7 @@ export function InboxShell({
                     )}
                   >
                     <span>Bot</span>
-                    <span className="rounded-full bg-black/10 px-1.5 py-0.2 text-[9.5px]">{counts.bot}</span>
+                    <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[9.5px]">{counts.bot}</span>
                   </button>
                 </div>
               )}
@@ -961,13 +944,14 @@ export function InboxShell({
                           type="button"
                           onClick={(e) => toggleSelect(it.id, e)}
                           title={isChecked ? 'Désélectionner' : 'Sélectionner'}
+                          aria-label={isChecked ? 'Désélectionner la conversation' : 'Sélectionner la conversation'}
                           className={cn(
                             'mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition z-10',
                             isChecked
                               ? 'border-lagoon-600 bg-lagoon-600 text-white shadow-sm'
                               : selectedIds.length > 0
                                 ? 'border-mist-400 bg-white hover:border-lagoon-500'
-                                : 'opacity-0 group-hover:opacity-100 border-mist-400 bg-white hover:border-lagoon-500'
+                                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 border-mist-400 bg-white hover:border-lagoon-500'
                           )}
                         >
                           {isChecked && (
@@ -1027,7 +1011,7 @@ export function InboxShell({
                                 ) {
                                   return (
                                     <span
-                                      className="rounded-md bg-rose-100 px-1.5 py-0.5 text-[9.5px] font-bold text-rose-700 border border-rose-300 animate-pulse"
+                                      className="rounded-md bg-coral-50 px-1.5 py-0.5 text-[9.5px] font-bold text-coral-600 border border-coral-300 animate-pulse"
                                       title="Sentiment : Frustration / Urgence détectée"
                                     >
                                       😠 Urgent
@@ -1045,7 +1029,7 @@ export function InboxShell({
                                 ) {
                                   return (
                                     <span
-                                      className="rounded-md bg-emerald-100 px-1.5 py-0.5 text-[9.5px] font-bold text-emerald-700 border border-emerald-300"
+                                      className="rounded-md bg-lagoon-50 px-1.5 py-0.5 text-[9.5px] font-bold text-lagoon-700 border border-lagoon-200"
                                       title="Sentiment : Client très satisfait"
                                     >
                                       😊 Satisfait
@@ -1091,35 +1075,58 @@ export function InboxShell({
         ) : (
           /* ── Zone Paramétrages Admin Intégrée (Même Page, Pleine Largeur Responsive) ─────── */
           <main className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-mist">
-            <div className="sticky top-0 z-10 border-b border-mist-300/80 bg-white/80 px-4 py-2.5 backdrop-blur-md flex items-center justify-between gap-3 text-xs text-ink-500 shadow-sm md:px-6">
-              <div className="flex items-center gap-2">
+            <div className="sticky top-0 z-10 border-b border-mist-300/80 bg-white/90 backdrop-blur-md shadow-sm">
+              <div className="px-4 py-2.5 flex items-center justify-between gap-3 text-xs text-ink-500 md:px-6">
+                <div className="flex items-center gap-2">
+                  <button
+                    onClick={() => setMobileMenuOpen(true)}
+                    className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-600 hover:bg-mist transition md:hidden"
+                    title="Ouvrir le menu"
+                    aria-label="Menu"
+                  >
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                      <line x1="3" y1="12" x2="21" y2="12" />
+                      <line x1="3" y1="6" x2="21" y2="6" />
+                      <line x1="3" y1="18" x2="21" y2="18" />
+                    </svg>
+                  </button>
+                  <span className="text-ink-400 font-medium hidden sm:inline">Cockpit</span>
+                  <span className="hidden sm:inline">&rsaquo;</span>
+                  <span className="font-medium text-ink-600 hidden xs:inline">{activeCategory?.title}</span>
+                  <span className="hidden xs:inline">&rsaquo;</span>
+                  <span className="font-bold text-ink truncate max-w-[140px] sm:max-w-none">{activeAdminItem?.label}</span>
+                </div>
+
                 <button
-                  onClick={() => setMobileMenuOpen(true)}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-600 hover:bg-mist transition md:hidden"
-                  title="Ouvrir le menu"
-                  aria-label="Menu"
+                  onClick={() => switchNav('inbox')}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-sm transition hover:bg-mist hover:text-ink shrink-0"
                 >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <line x1="3" y1="12" x2="21" y2="12" />
-                    <line x1="3" y1="6" x2="21" y2="6" />
-                    <line x1="3" y1="18" x2="21" y2="18" />
-                  </svg>
+                  <span>&larr;</span>
+                  <span className="hidden sm:inline">Retour aux conversations</span>
+                  <span className="sm:hidden">Retour</span>
                 </button>
-                <span className="text-ink-400 font-medium hidden sm:inline">Cockpit</span>
-                <span className="hidden sm:inline">&rsaquo;</span>
-                <span className="font-medium text-ink-600 hidden xs:inline">{activeCategory?.title}</span>
-                <span className="hidden xs:inline">&rsaquo;</span>
-                <span className="font-bold text-ink truncate max-w-[140px] sm:max-w-none">{activeAdminItem?.label}</span>
               </div>
 
-              <button
-                onClick={() => switchNav('inbox')}
-                className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-sm transition hover:bg-mist hover:text-ink shrink-0"
-              >
-                <span>&larr;</span>
-                <span className="hidden sm:inline">Retour aux conversations</span>
-                <span className="sm:hidden">Retour</span>
-              </button>
+              {/* Barre de navigation rapide entre tous les onglets de la catégorie active */}
+              {activeCategory && activeCategory.items.length > 1 && (
+                <div className="flex items-center gap-1.5 overflow-x-auto border-t border-mist-200/80 px-4 py-1.5 md:px-6">
+                  {activeCategory.items.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      onClick={() => switchNav(item.key)}
+                      className={cn(
+                        'flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition shrink-0',
+                        currentView === item.key
+                          ? 'bg-lagoon-600 text-white shadow-sm'
+                          : 'text-ink-600 hover:bg-mist-200/70 hover:text-ink'
+                      )}
+                    >
+                      <span>{item.label}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
             </div>
 
             <div className={cn('mx-auto px-4 py-6 md:px-6 md:py-8', (currentView === 'stats' || currentView === 'health') ? 'max-w-5xl' : 'max-w-3xl')}>

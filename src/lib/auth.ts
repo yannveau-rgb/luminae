@@ -42,9 +42,16 @@ export async function requireAgent(requiredRole?: 'admin'): Promise<Agent> {
     await db.from('agents').select('*').eq('auth_user_id', user.id).maybeSingle()
   ).data;
 
-  // Repli sur l'e-mail : comptes créés avant la liaison à auth.users.
+  // Repli sur l'e-mail uniquement pour les comptes non encore rattachés (auth_user_id IS NULL).
   if (!agent && user.email) {
-    agent = (await db.from('agents').select('*').eq('email', user.email).maybeSingle()).data;
+    agent = (
+      await db
+        .from('agents')
+        .select('*')
+        .eq('email', user.email)
+        .is('auth_user_id', null)
+        .maybeSingle()
+    ).data;
   }
 
   if (!agent) {
@@ -56,7 +63,7 @@ export async function requireAgent(requiredRole?: 'admin'): Promise<Agent> {
 
   // Lier auth_user_id si besoin (comptes créés avant liaison).
   if (!agent.auth_user_id) {
-    await db.from('agents').update({ auth_user_id: user.id }).eq('id', agent.id);
+    await db.from('agents').update({ auth_user_id: user.id }).eq('id', agent.id).is('auth_user_id', null);
     agent.auth_user_id = user.id;
   }
   return agent as unknown as Agent;

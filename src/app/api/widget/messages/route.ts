@@ -151,6 +151,8 @@ export async function POST(req: Request) {
     await broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id });
 
     // Exécution des workflows intelligents (tagging, notes internes, auto-réponses, assignation)
+    let workflowAnswered = false;
+    let wfSuggestCall = false;
     try {
       const wfResult = await evaluateWorkflows({
         conversationId: conv.id,
@@ -158,8 +160,10 @@ export async function POST(req: Request) {
         sourceUrl: conv.source_url,
       });
 
+      wfSuggestCall = Boolean(wfResult.suggestCall);
+
       // 1-2. Notes internes et tags : un seul insert, puis diffusion `note:new`
-      // (jamais `message:new`, le visiteur ne doit pas les voir).
+      // sur le canal isolé `conv:internal:${conv.id}` (SEC-C01).
       const noteContents = [
         ...wfResult.internalNotes,
         ...wfResult.tags.map((tag) => `🏷️ Tag automatique : ${tag}`)
@@ -176,29 +180,70 @@ export async function POST(req: Request) {
             }))
           )
           .select('*');
-        for (const n of notes ?? []) await broadcast(`conv:${conv.id}`, 'note:new', n);
+        for (const n of notes ?? []) await broadcast(`conv:internal:${conv.id}`, 'note:new', n);
       }
 
-      // 3. Assignation automatique d'un agent si configuré dans le workflow
+      // 3. Réponses automatiques du workflow (linéaire ou Studio visuel)
+      if (wfResult.botReplies.length > 0 && conv.status === 'bot') {
+        const { data: botMsgs } = await db
+          .from('messages')
+          .insert(
+            wfResult.botReplies.map((replyText) => ({
+              conversation_id: conv.id,
+              sender: 'bot' as const,
+              content: replyText
+            }))
+          )
+          .select('*');
+        for (const bm of botMsgs ?? []) {
+          await broadcast(`conv:${conv.id}`, 'message:new', bm);
+        }
+        workflowAnswered = true;
+      }
+
+      // 4. Assignation automatique d'un agent ou escalade si configuré dans le workflow
       if (wfResult.assignedAgentId) {
+        if (isUuid(wfResult.assignedAgentId)) {
+          await db.from('conversations').update({
+            assigned_agent_id: wfResult.assignedAgentId,
+            status: 'assigned'
+          }).eq('id', conv.id);
+          await broadcast(`conv:${conv.id}`, 'conversation:update', {
+            id: conv.id,
+            assigned_agent_id: wfResult.assignedAgentId,
+            status: 'assigned'
+          });
+          conv.status = 'assigned';
+          conv.assigned_agent_id = wfResult.assignedAgentId;
+        } else {
+          const escalatedAt = new Date().toISOString();
+          await db.from('conversations').update({
+            status: 'waiting',
+            escalated_at: escalatedAt
+          }).eq('id', conv.id);
+          await broadcast(`conv:${conv.id}`, 'conversation:update', {
+            id: conv.id,
+            status: 'waiting',
+            escalated_at: escalatedAt
+          });
+          conv.status = 'waiting';
+        }
+      } else if (wfResult.resolved) {
         await db.from('conversations').update({
-          assigned_agent_id: wfResult.assignedAgentId,
-          status: 'assigned'
+          status: 'resolved',
+          resolved_at: new Date().toISOString()
         }).eq('id', conv.id);
         await broadcast(`conv:${conv.id}`, 'conversation:update', {
           id: conv.id,
-          assigned_agent_id: wfResult.assignedAgentId,
-          status: 'assigned'
+          status: 'resolved'
         });
-        // Le statut local doit suivre : sinon le bot répondrait en plus de l'agent.
-        conv.status = 'assigned';
-        conv.assigned_agent_id = wfResult.assignedAgentId;
+        conv.status = 'resolved';
       }
     } catch (wfErr) {
       console.warn('[widget/messages] Erreur évaluation workflow:', wfErr);
     }
 
-    if (conv.status === 'bot') {
+    if (conv.status === 'bot' && !workflowAnswered) {
       // Le moteur bot répond (ou escalade). Réponse et statut arrivent au widget
       // via Realtime (il est déjà abonné grâce à l'id fourni). Une panne du bot ne
       // doit PAS renvoyer 500 : le message visiteur est déjà enregistré et diffusé.
@@ -208,7 +253,7 @@ export async function POST(req: Request) {
         console.error('[widget/messages] pipeline bot', botErr);
         await broadcast(`conv:${conv.id}`, 'typing', { from: 'bot', on: false });
       }
-    } else {
+    } else if (conv.status !== 'bot' && conv.status !== 'resolved') {
       // Déjà escaladée : notifier l'agent assigné ou toute l'équipe.
       await notifyAgents({
         type: 'new_message',
@@ -234,7 +279,8 @@ export async function POST(req: Request) {
     return NextResponse.json({
       conversationId: conv.id,
       status: fresh?.status ?? conv.status,
-      messages: latestMsgs ?? [msg]
+      messages: latestMsgs ?? [msg],
+      suggestCall: wfSuggestCall
     });
   } catch (err: any) {
     console.error('[widget/messages]', err);

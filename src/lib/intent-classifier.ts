@@ -42,6 +42,14 @@ export const INTENT_DEFINITIONS: Record<string, ContactIntent> = {
     colorClass: 'bg-coral-500',
     badgeClass: 'bg-coral-50 text-coral-600 border-coral-300'
   },
+  refunds_returns: {
+    id: 'refunds_returns',
+    label: 'Retours, Échanges & Remboursements',
+    category: 'SAV & Retours',
+    icon: '↩️',
+    colorClass: 'bg-coral-500',
+    badgeClass: 'bg-coral-50 text-coral-600 border-coral-300'
+  },
   security_gdpr: {
     id: 'security_gdpr',
     label: 'Sécurité, Données & RGPD',
@@ -61,6 +69,10 @@ export const INTENT_DEFINITIONS: Record<string, ContactIntent> = {
 };
 
 const KEYWORD_RULES: { intentId: string; keywords: string[] }[] = [
+  {
+    intentId: 'refunds_returns',
+    keywords: ['retour', 'retours', 'retourner', 'rembourser', 'remboursement', 'retractation', 'renvoyer', 'echange', 'echanger', 'avoir', 'defectueux', 'abime', 'casse']
+  },
   {
     intentId: 'orders_shipping',
     keywords: ['commande', 'commandes', 'colis', 'livraison', 'livrer', 'suivi', 'expedition', 'expedie', 'chronopost', 'colissimo', 'dhl', 'transporteur', 'reception', 'recu', 'tracking']

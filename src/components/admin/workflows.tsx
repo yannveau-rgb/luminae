@@ -727,12 +727,67 @@ export function WorkflowsPanel() {
                   <button
                     type="button"
                     onClick={() => {
-                      const matchingVisual =
-                        visualWorkflows.find((v) => v.name.includes(wf.name.slice(0, 8))) ||
-                        visualWorkflows[0];
-                      setActiveVisualWf(matchingVisual);
+                      const exactMatch = visualWorkflows.find(
+                        (v) => v.id === `vwf_${wf.id}` || v.id === wf.id || v.name === wf.name
+                      );
+                      if (exactMatch) {
+                        setActiveVisualWf(exactMatch);
+                        return;
+                      }
+                      // Convertit la règle linéaire en arbre visuel dédié pour ce workflow
+                      const triggerId = `node_trig_${wf.id}`;
+                      const nodes: VisualWorkflow['nodes'] = [
+                        {
+                          id: triggerId,
+                          type: 'trigger',
+                          title: `⚡ ${wf.name}`,
+                          position: { x: 420, y: 40 },
+                          data: {
+                            triggerType: wf.trigger,
+                            keywords: wf.conditions?.keywords ?? []
+                          }
+                        }
+                      ];
+                      const edges: VisualWorkflow['edges'] = [];
+                      let prevId = triggerId;
+                      (wf.actions || []).forEach((act, idx) => {
+                        const nodeId = `node_act_${wf.id}_${idx}`;
+                        if (act.type === 'send_message') {
+                          nodes.push({
+                            id: nodeId,
+                            type: 'message',
+                            title: `💬 Message #${idx + 1}`,
+                            position: { x: 420, y: 180 + idx * 140 },
+                            data: { message: act.payload }
+                          });
+                        } else {
+                          nodes.push({
+                            id: nodeId,
+                            type: 'action',
+                            title: `🚀 ${act.type}`,
+                            position: { x: 420, y: 180 + idx * 140 },
+                            data: { actionType: act.type as any, actionPayload: act.payload }
+                          });
+                        }
+                        edges.push({
+                          id: `edge_${prevId}_${nodeId}`,
+                          source: prevId,
+                          target: nodeId
+                        });
+                        prevId = nodeId;
+                      });
+                      setActiveVisualWf({
+                        id: `vwf_${wf.id}`,
+                        name: wf.name,
+                        description: wf.description,
+                        enabled: wf.enabled,
+                        execution_count: wf.execution_count,
+                        last_executed_at: wf.last_executed_at ?? null,
+                        nodes,
+                        edges
+                      });
                     }}
-                    className="rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-[11px] font-semibold text-blue-700 hover:bg-blue-100 transition"
+                    className="rounded-lg border border-lagoon-200 bg-lagoon-50/70 px-2.5 py-1 text-[11px] font-semibold text-lagoon-700 hover:bg-lagoon-100 transition"
                   >
                     🎨 Studio
                   </button>

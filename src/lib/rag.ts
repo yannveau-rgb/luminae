@@ -1,9 +1,10 @@
 import { embedText } from './mistral';
 import { supabaseAdmin } from './supabase/admin';
 import { contextTags } from './device';
+import { computeHybridScore, lexicalOverlapScore } from './rag-hybrid';
 import type { BotSettings, VisitorContext } from './types';
 
-/** Article retrouvé, avec score combiné (similarité + bonus tags contexte). */
+/** Article retrouvé, avec score combiné (similarité + bonus lexical RRF + bonus tags contexte). */
 export interface RetrievedArticle {
   id: string;
   title: string;
@@ -18,11 +19,11 @@ export interface RetrievedArticle {
 const TAG_BONUS = 0.08;
 
 /**
- * Recherche RAG :
+ * Recherche RAG Hybride (Sémantique pgvector + Lexicale Full-Text Français BM25/RRF) :
  * 1. embedding de la question (Mistral)
- * 2. similarité cosinus via pgvector (rpc match_articles)
- * 3. priorisation par tags de contexte (OS / appareil / navigateur)
- * 4. filtre sous le seuil configurable (bot_settings.rag_threshold)
+ * 2. recherche hybride via `match_articles_hybrid` (avec repli transparent sur `match_articles`)
+ * 3. fusion RRF / score lexical (`lexicalOverlapScore`) + bonus tags de contexte (OS / appareil / navigateur)
+ * 4. filtre sous le seuil configurable (`bot_settings.rag_threshold`)
  */
 export async function retrieveContext(
   question: string,
@@ -31,32 +32,59 @@ export async function retrieveContext(
 ): Promise<RetrievedArticle[]> {
   const embedding = await embedText(question);
   const db = supabaseAdmin();
-  const { data, error } = await db.rpc('match_articles', {
+  const candidateLimit = Math.max(settings.rag_top_k * 3, 12);
+
+  let rows: any[] | null = null;
+  const hybridRes = await db.rpc('match_articles_hybrid', {
     query_embedding: embedding,
-    match_count: Math.max(settings.rag_top_k * 3, 12)
+    query_text: question,
+    match_count: candidateLimit
   });
-  if (error) {
-    console.error('[rag] match_articles', error.message);
-    return [];
+
+  if (!hybridRes.error && Array.isArray(hybridRes.data)) {
+    rows = hybridRes.data;
+  } else {
+    const fallbackRes = await db.rpc('match_articles', {
+      query_embedding: embedding,
+      match_count: candidateLimit
+    });
+    if (fallbackRes.error) {
+      console.error('[rag] match_articles', fallbackRes.error.message);
+      return [];
+    }
+    rows = fallbackRes.data ?? [];
   }
 
   const wanted = context
     ? contextTags({ os: context.os || '', browser: context.browser || '', device_type: context.device_type || '' })
     : [];
 
-  const scored: RetrievedArticle[] = ((data ?? []) as any[]).map((row) => {
+  const scored: RetrievedArticle[] = (rows ?? []).map((row) => {
     const tags: string[] = row.tags ?? [];
     const matching = wanted.filter((w) => w && tags.some((t) => t.toLowerCase() === w));
-    const boost = matching.length * TAG_BONUS;
+    const lexScore = lexicalOverlapScore(question, {
+      title: row.title ?? '',
+      content: row.content ?? '',
+      category: row.category ?? '',
+      tags
+    });
+    const { boost, score } = computeHybridScore({
+      semanticSimilarity: Number(row.similarity ?? 0),
+      lexicalScore: lexScore,
+      sqlLexicalRank: Number(row.lexical_rank ?? 0),
+      matchingTagCount: matching.length,
+      tagBonus: TAG_BONUS
+    });
+
     return {
       id: row.id,
       title: row.title,
       content: row.content,
       category: row.category,
       tags,
-      similarity: row.similarity,
+      similarity: Number(row.similarity ?? 0),
       boost,
-      score: row.similarity + boost
+      score
     };
   });
 
@@ -65,3 +93,4 @@ export async function retrieveContext(
     .sort((a, b) => b.score - a.score)
     .slice(0, settings.rag_top_k);
 }
+

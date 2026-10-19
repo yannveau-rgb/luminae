@@ -50,6 +50,84 @@ export async function chatCompletion(
   return data?.choices?.[0]?.message?.content?.trim() ?? '';
 }
 
+/**
+ * Génération de texte en flux continu (Server-Sent Events Mistral `stream: true`).
+ * Invoque `onProgress(partialText, delta)` au fil de la génération pour afficher
+ * les tokens en temps réel côté widget ou conseiller.
+ */
+export async function chatCompletionStream(
+  messages: ChatMessage[],
+  opts: {
+    temperature?: number;
+    maxTokens?: number;
+    onProgress?: (partialText: string, delta: string) => void | Promise<void>;
+  } = {}
+): Promise<string> {
+  const res = await fetch(`${API_BASE}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey()}`
+    },
+    body: JSON.stringify({
+      model: CHAT_MODEL,
+      messages,
+      temperature: opts.temperature ?? 0.4,
+      max_tokens: opts.maxTokens ?? 700,
+      stream: true
+    })
+  });
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Mistral API ${res.status} : ${text.slice(0, 300)}`);
+  }
+
+  if (!res.body) {
+    return chatCompletion(messages, opts);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  let fullText = '';
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() ?? '';
+
+      for (const rawLine of lines) {
+        const line = rawLine.trim();
+        if (!line.startsWith('data:')) continue;
+        const dataStr = line.slice(5).trim();
+        if (!dataStr || dataStr === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(dataStr);
+          const delta: string = parsed?.choices?.[0]?.delta?.content ?? '';
+          if (delta) {
+            fullText += delta;
+            if (opts.onProgress) {
+              await opts.onProgress(fullText, delta);
+            }
+          }
+        } catch {
+          // Ligne SSE partielle ignorée
+        }
+      }
+    }
+  } finally {
+    try {
+      reader.releaseLock();
+    } catch {}
+  }
+
+  return fullText.trim();
+}
+
 /** Génération d'un embedding (1024 dimensions) pour un texte. */
 export async function embedText(text: string): Promise<number[]> {
   const data = await call('/embeddings', {
@@ -61,3 +139,16 @@ export async function embedText(text: string): Promise<number[]> {
   if (!Array.isArray(vec)) throw new Error('Réponse embeddings Mistral invalide');
   return vec;
 }
+
+/** Génération d'embeddings par lot pour plusieurs segments de texte. */
+export async function embedTexts(texts: string[]): Promise<number[][]> {
+  if (texts.length === 0) return [];
+  const data = await call('/embeddings', {
+    model: EMBED_MODEL,
+    input: texts.map((t) => t.slice(0, 8000)),
+    encoding_format: 'float'
+  });
+  if (!Array.isArray(data?.data)) throw new Error('Réponse embeddings Mistral invalide');
+  return data.data.map((d: any) => d.embedding as number[]);
+}
+

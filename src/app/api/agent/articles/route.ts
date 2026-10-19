@@ -1,16 +1,18 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
 /**
  * POST /api/agent/articles
- * Boucle d'amélioration continue : un agent transforme sa réponse manuelle en
- * nouvel article de la base de connaissances (pré-rempli côté UI, validé/édité
- * par l'agent). L'embedding est généré à la création (best-effort).
- * Accessible aux agents ET admins (la gestion complète de la base reste admin).
+ * Permet à tout agent authentifié de transformer une bonne réponse de conversation
+ * en article de la base de connaissances (« + En faire un article » depuis l'Inbox).
  */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
@@ -32,7 +34,7 @@ export async function POST(req: Request) {
           .map((x) => x.trim().toLowerCase().slice(0, 40))
           .filter(Boolean)
           .slice(0, 12)
-      : [];
+      : ['inbox'];
 
     let embedding: number[] | null = null;
     let indexError: string | null = null;
@@ -47,12 +49,12 @@ export async function POST(req: Request) {
       .insert({
         title: t,
         content: c,
-        category: (category ?? '').toString().trim().slice(0, 60),
+        category: (category ?? 'Support Client').toString().trim().slice(0, 60),
         tags: tagList,
         embedding,
         created_by: agent.id
       })
-      .select('id, title')
+      .select('id, title, category, tags, created_at, updated_at')
       .single();
     if (error) throw new Error(error.message);
 

@@ -26,16 +26,24 @@ assert.equal(isPrivateOrReservedIp('fc00::1'), true, 'IPv6 ULA fc00:: doit être
 assert.equal(isPrivateOrReservedIp('fd12:3456:789a::1'), true, 'IPv6 ULA fd00:: doit être bloqué');
 assert.equal(isPrivateOrReservedIp('::ffff:127.0.0.1'), true, 'IPv4-mapped IPv6 vers 127.0.0.1 doit être bloqué');
 assert.equal(isPrivateOrReservedIp('::ffff:169.254.169.254'), true, 'IPv4-mapped IPv6 vers métadonnées doit être bloqué');
+assert.equal(isPrivateOrReservedIp('::ffff:7f00:1'), true, 'IPv4-mapped IPv6 hexadécimal ::ffff:7f00:1 doit être bloqué');
+assert.equal(isPrivateOrReservedIp('::ffff:a9fe:a9fe'), true, 'IPv4-mapped IPv6 hexadécimal ::ffff:a9fe:a9fe doit être bloqué');
+assert.equal(isPrivateOrReservedIp('64:ff9b::127.0.0.1'), true, 'NAT64 64:ff9b:: doit être bloqué');
+assert.equal(isPrivateOrReservedIp('2002:7f00:1::'), true, '6to4 2002:: doit être bloqué');
 
 // 4. Adresses publiques légitimes (doivent être autorisées)
 assert.equal(isPrivateOrReservedIp('8.8.8.8'), false, '8.8.8.8 doit être autorisé');
 assert.equal(isPrivateOrReservedIp('1.1.1.1'), false, '1.1.1.1 doit être autorisé');
 assert.equal(isPrivateOrReservedIp('104.26.10.123'), false, 'IP publique Cloudflare doit être autorisée');
+assert.equal(isPrivateOrReservedIp('::ffff:808:808'), false, 'IPv4-mapped IPv6 publique (8.8.8.8) doit être autorisée');
 
 // 5. Validation des URLs complètes (asynchrone)
 async function testUrls() {
   const localRes = await validateSafeUrl('http://127.0.0.1:8080/admin', { allowHttp: true });
   assert.equal(localRes.safe, false, 'URL vers 127.0.0.1 doit être rejetée');
+
+  const v6MappedLoopback = await validateSafeUrl('http://[::ffff:127.0.0.1]/', { allowHttp: true });
+  assert.equal(v6MappedLoopback.safe, false, 'URL vers [::ffff:127.0.0.1] normalisée en hex doit être rejetée');
 
   const metaRes = await validateSafeUrl('http://169.254.169.254/latest/meta-data/', { allowHttp: true });
   assert.equal(metaRes.safe, false, 'URL vers métadonnées cloud doit être rejetée');
@@ -55,7 +63,7 @@ async function testUrls() {
   const validRes = await validateSafeUrl('https://cloudflare.com');
   assert.equal(validRes.safe, true, 'https://cloudflare.com doit être autorisée');
 
-  console.log('✓ Tous les tests SSRF passent avec succès (18 assertions)');
+  console.log('✓ Tous les tests SSRF passent avec succès (24 assertions)');
 }
 
 testUrls();

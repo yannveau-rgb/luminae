@@ -73,12 +73,86 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [charCount, setCharCount] = useState(0);
   const [wordCount, setWordCount] = useState(0);
 
+  // Saisie vocale native (Web Speech API)
+  const [speechSupported, setSpeechSupported] = useState(false);
+  const [isListening, setIsListening] = useState(false);
+  const speechRecRef = useRef<any>(null);
+
   useEffect(() => {
     fetch('/api/agent/canned', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : null))
       .then((j) => j && setCanned(j.canned ?? []))
       .catch(() => {});
   }, []);
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const SpeechRec =
+        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+      if (SpeechRec) {
+        setSpeechSupported(true);
+      }
+    }
+    return () => {
+      try {
+        speechRecRef.current?.stop?.();
+      } catch {}
+    };
+  }, []);
+
+  const syncEmpty = useCallback(() => {
+    const el = editorRef.current;
+    const text = el?.textContent ?? '';
+    const len = text.length;
+    const words = text.trim() ? text.trim().split(/\s+/).length : 0;
+    setCharCount(len);
+    setWordCount(words);
+    setEmpty(!el || len === 0);
+  }, []);
+
+  function toggleVoiceDictation() {
+    if (typeof window === 'undefined') return;
+    if (isListening) {
+      try {
+        speechRecRef.current?.stop?.();
+      } catch {}
+      setIsListening(false);
+      return;
+    }
+    const SpeechRec =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) return;
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = (typeof navigator !== 'undefined' && navigator.language) || 'fr-FR';
+      rec.continuous = false;
+      rec.interimResults = false;
+      rec.onstart = () => setIsListening(true);
+      rec.onresult = (event: any) => {
+        const transcript = Array.from(event.results || [])
+          .map((r: any) => r?.[0]?.transcript || '')
+          .join(' ')
+          .trim();
+        if (transcript) {
+          const el = editorRef.current;
+          if (el) {
+            el.focus();
+            const prefix = (el.textContent ?? '').trim().length > 0 ? ' ' : '';
+            document.execCommand('insertText', false, `${prefix}${transcript}`);
+            syncEmpty();
+            onTyping(true);
+          }
+        }
+      };
+      rec.onerror = () => setIsListening(false);
+      rec.onend = () => setIsListening(false);
+      speechRecRef.current = rec;
+      rec.start();
+    } catch {
+      setIsListening(false);
+    }
+  }
 
   useImperativeHandle(ref, () => ({
     insertText(text: string) {
@@ -100,16 +174,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       editorRef.current?.focus();
     }
   }));
-
-  const syncEmpty = useCallback(() => {
-    const el = editorRef.current;
-    const text = el?.textContent ?? '';
-    const len = text.length;
-    const words = text.trim() ? text.trim().split(/\s+/).length : 0;
-    setCharCount(len);
-    setWordCount(words);
-    setEmpty(!el || len === 0);
-  }, []);
 
   // Filtre des réponses prédéfinies sur le raccourci ou le titre.
   const matches = canned
@@ -352,6 +416,29 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
           </ToolButton>
+          {speechSupported && (
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={toggleVoiceDictation}
+              title={isListening ? 'Écoute vocale active… Cliquez pour arrêter' : 'Dicter la réponse à la voix'}
+              aria-label={isListening ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
+              className={cn(
+                'flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition',
+                isListening
+                  ? 'bg-coral-50 text-coral-600 border border-coral-300 animate-pulse'
+                  : 'text-ink-600 hover:bg-mist hover:text-ink'
+              )}
+            >
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                <line x1="12" y1="19" x2="12" y2="23" />
+                <line x1="8" y1="23" x2="16" y2="23" />
+              </svg>
+              <span className="hidden md:inline">{isListening ? 'Écoute…' : 'Dicter'}</span>
+            </button>
+          )}
           {uploading && <span className="ml-1 text-[11px] text-lagoon-600 font-semibold animate-pulse">Téléversement en cours…</span>}
         </div>
 

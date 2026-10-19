@@ -37,7 +37,7 @@ assert.deepEqual(sanitizeNormalizedCoords(NaN, undefined), { x: 50, y: 50 });
 console.log('✓ Normalisation des coordonnées de pointage validée');
 
 // 4. Anonymisation du nom de famille des conseillers
-import { formatAgentPublicName } from './cobrowse.ts';
+import { formatAgentPublicName, sanitizeElementsSummary } from './cobrowse.ts';
 assert.equal(formatAgentPublicName('Yann Veau'), 'Yann V.');
 assert.equal(formatAgentPublicName('Marie-Claire Dupont'), 'Marie-Claire D.');
 assert.equal(formatAgentPublicName('Yann'), 'Yann');
@@ -45,4 +45,18 @@ assert.equal(formatAgentPublicName(''), 'Votre conseiller');
 assert.equal(formatAgentPublicName(null), 'Votre conseiller');
 console.log('✓ Anonymisation du nom de famille validée (prénom + initiale uniquement)');
 
+// 5. Assainissement du résumé DOM Wireframe « Zero-Iframe »
+const summary = sanitizeElementsSummary([
+  { tag: 'h1', kind: 'heading', text: 'Validation du panier', top: 24, left: 40, width: 320, height: 36 },
+  { tag: 'input', kind: 'input', id: 'card_number_field', text: '4532 1234 5678 9010', top: 120, left: 40, width: 260, height: 40 },
+  { tag: 'button', kind: 'button', text: 'Payer la commande', top: 200, left: 40, width: 180, height: 42 }
+]);
+assert.equal(summary.length, 3);
+assert.equal(summary[0].kind, 'heading');
+assert.equal(summary[1].kind, 'masked', 'Un champ dont l’ID contient card_number doit passer en kind=masked');
+assert.equal(summary[1].text, '🔒 Champ masqué (RGPD)');
+assert.equal(summary[2].kind, 'button');
+console.log('✓ Assainissement du miroir DOM Zero-Iframe validé');
+
 console.log('Tous les tests de co-navigation RGPD passent avec succès.');
+

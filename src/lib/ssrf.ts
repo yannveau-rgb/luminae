@@ -102,12 +102,20 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   // 2. Détection IPv6
   if (net.isIPv6(cleanIp)) {
     // Loopback ::1 ou non spécifié ::
-    if (cleanIp === '::1' || cleanIp === '::') return true;
+    if (cleanIp === '::1' || cleanIp === '::' || /^0*:0*:0*:0*:0*:0*:0*:0*1?$/i.test(cleanIp)) return true;
 
-    // IPv4-mapped IPv6 (ex: ::ffff:127.0.0.1 ou ::ffff:7f00:1)
-    const v4MappedMatch = cleanIp.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i);
-    if (v4MappedMatch) {
-      return isPrivateOrReservedIp(v4MappedMatch[1]);
+    // IPv4-mapped IPv6 format décimal pointé (ex: ::ffff:127.0.0.1) ou IPv4-compatible (::127.0.0.1)
+    const v4MappedDotted = cleanIp.match(/^::(?:ffff:)?(\d+\.\d+\.\d+\.\d+)$/i);
+    if (v4MappedDotted) {
+      return isPrivateOrReservedIp(v4MappedDotted[1]);
+    }
+
+    // IPv4-mapped IPv6 ou IPv4-compatible normalisé en hexadécimal par WHATWG URL (ex: ::ffff:7f00:1 ou ::ffff:a9fe:a9fe)
+    const v4MappedHex = cleanIp.match(/^(?:0*:){0,5}(?:ffff:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/i);
+    if (v4MappedHex) {
+      const hi = parseInt(v4MappedHex[1], 16);
+      const lo = parseInt(v4MappedHex[2], 16);
+      return isPrivateIPv4([(hi >>> 8) & 0xff, hi & 0xff, (lo >>> 8) & 0xff, lo & 0xff]);
     }
 
     // Link-local fe80::/10
@@ -121,6 +129,12 @@ export function isPrivateOrReservedIp(ip: string): boolean {
 
     // Discard prefix 100::/64
     if (/^100::/i.test(cleanIp)) return true;
+
+    // Mécanismes de transition IPv6 pouvant encapsuler des IPv4 internes :
+    // NAT64 (64:ff9b::/96), 6to4 (2002::/16), Teredo (2001:0000::/32), Documentation (2001:db8::/32)
+    if (/^64:ff9b:/i.test(cleanIp)) return true;
+    if (/^2002:/i.test(cleanIp)) return true;
+    if (/^2001:(?:0{1,4}|db8):/i.test(cleanIp)) return true;
 
     return false;
   }
@@ -211,12 +225,47 @@ export async function validateSafeUrl(
 }
 
 /**
+ * Lit un flux ReadableStream en imposant une limite stricte en octets (anti-OOM sur chunked).
+ */
+async function readBoundedStream(response: Response, maxSizeBytes: number): Promise<Uint8Array> {
+  if (!response.body) return new Uint8Array(0);
+  const reader = response.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (value) {
+        total += value.byteLength;
+        if (total > maxSizeBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Réponse trop volumineuse (> ${maxSizeBytes} octets)`);
+        }
+        chunks.push(value);
+      }
+    }
+  } finally {
+    reader.releaseLock();
+  }
+
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
+/**
  * Effectue un appel fetch() sécurisé contre les attaques SSRF :
  * - Schéma et ports stricts (HTTPS de préférence, HTTP si activé, 80/443 uniquement)
  * - Résolution DNS préalable avec interdiction formelle des IPs privées et métadonnées
  * - Suivi manuel des redirections avec validation SSRF à chaque saut (max 3 sauts)
- * - Timeout strict avec AbortController
- * - Limitation de la taille de réponse (lecture en flux, max 2 Mo par défaut)
+ * - Timeout strict avec AbortController couvrant l'en-tête ET la lecture du flux
+ * - Limitation de la taille réelle du flux (anti-OOM même sans en-tête Content-Length)
  */
 export async function safeFetch(
   urlStr: string,
@@ -226,6 +275,7 @@ export async function safeFetch(
   const maxSizeBytes = options.maxSizeBytes ?? 2 * 1024 * 1024; // 2 Mo
   const maxRedirects = options.maxRedirects ?? 3;
   let currentUrl = urlStr;
+  let currentOptions: RequestInit = { ...options };
   let redirectsCount = 0;
 
   while (redirectsCount <= maxRedirects) {
@@ -239,21 +289,29 @@ export async function safeFetch(
 
     try {
       const response = await fetch(currentUrl, {
-        ...options,
+        ...currentOptions,
         redirect: 'manual',
         signal: controller.signal
       });
 
-      clearTimeout(timeoutId);
-
       // Gestion sécurisée des redirections HTTP (301, 302, 303, 307, 308)
       if ([301, 302, 303, 307, 308].includes(response.status)) {
+        clearTimeout(timeoutId);
         const location = response.headers.get('location');
         if (!location) {
           throw new Error('Redirection sans en-tête Location valide');
         }
-        // Résoudre l'URL relative par rapport à l'URL courante
-        currentUrl = new URL(location, currentUrl).toString();
+        const prevOrigin = new URL(currentUrl).origin;
+        const nextUrlObj = new URL(location, currentUrl);
+        currentUrl = nextUrlObj.toString();
+
+        // En cas de 301/302/303, basculer sur GET sans corps ; en cas de changement d'origine, retirer les en-têtes sensibles
+        if ([301, 302, 303].includes(response.status)) {
+          currentOptions = { ...currentOptions, method: 'GET', body: undefined };
+        }
+        if (nextUrlObj.origin !== prevOrigin) {
+          currentOptions = { ...currentOptions, headers: undefined };
+        }
         redirectsCount++;
         continue;
       }
@@ -263,6 +321,7 @@ export async function safeFetch(
         const contentType = response.headers.get('content-type') || '';
         const isAllowed = options.allowedContentTypes.some((t) => contentType.toLowerCase().includes(t.toLowerCase()));
         if (!isAllowed) {
+          clearTimeout(timeoutId);
           throw new Error(`Type de contenu inattendu (${contentType})`);
         }
       }
@@ -270,10 +329,19 @@ export async function safeFetch(
       // Vérification de la taille annoncée
       const contentLengthHeader = response.headers.get('content-length');
       if (contentLengthHeader && Number(contentLengthHeader) > maxSizeBytes) {
+        clearTimeout(timeoutId);
         throw new Error(`Réponse trop volumineuse (${contentLengthHeader} octets, max ${maxSizeBytes} octets)`);
       }
 
-      return response;
+      // Lecture bornée du flux sous protection du timeout (évite les OOM sur Transfer-Encoding: chunked)
+      const boundedBytes = await readBoundedStream(response, maxSizeBytes);
+      clearTimeout(timeoutId);
+
+      return new Response(boundedBytes, {
+        status: response.status,
+        statusText: response.statusText,
+        headers: response.headers
+      });
     } catch (err: unknown) {
       clearTimeout(timeoutId);
       if (err instanceof Error) {

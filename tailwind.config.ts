@@ -23,6 +23,15 @@ const config: Config = {
   content: ['./src/**/*.{ts,tsx}'],
   theme: {
     extend: {
+      screens: {
+        xs: '420px'
+      },
+      spacing: {
+        88: '22rem'
+      },
+      backdropBlur: {
+        xs: '2px'
+      },
       fontSize: {
         '2xs': ['0.6875rem', { lineHeight: '0.875rem' }],
         'xs-tight': ['0.75rem', { lineHeight: '1rem' }],
@@ -141,6 +150,14 @@ const config: Config = {
           '0%': { opacity: '0', transform: 'translateY(16px)' },
           '100%': { opacity: '1', transform: 'translateY(0)' }
         },
+        'slide-left': {
+          '0%': { opacity: '0', transform: 'translateX(16px)' },
+          '100%': { opacity: '1', transform: 'translateX(0)' }
+        },
+        'scale-in': {
+          '0%': { opacity: '0', transform: 'scale(0.95)' },
+          '100%': { opacity: '1', transform: 'scale(1)' }
+        },
         float: {
           '0%, 100%': { transform: 'translateY(0)' },
           '50%': { transform: 'translateY(-6px)' }
@@ -156,6 +173,8 @@ const config: Config = {
         'dot-pulse': 'dot-pulse 1.2s ease-in-out infinite',
         'fade-in': 'fade-in 0.2s ease-out both',
         'slide-up': 'slide-up 0.3s cubic-bezier(0.2, 0.8, 0.25, 1) both',
+        'slide-left': 'slide-left 0.25s cubic-bezier(0.2, 0.8, 0.25, 1) both',
+        'scale-in': 'scale-in 0.2s cubic-bezier(0.2, 0.8, 0.25, 1) both',
         float: 'float 5s ease-in-out infinite',
         shimmer: 'shimmer 2.5s infinite'
       }

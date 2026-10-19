@@ -1,9 +1,26 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { isPrivateOrReservedIp } from '@/lib/ssrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import type { Database, Json } from '@/lib/supabase/database.types';
 
 type SettingsUpdate = Database['public']['Tables']['bot_settings']['Update'];
+
+function normalizeStore(raw: unknown): Record<string, unknown> {
+  if (Array.isArray(raw)) {
+    return { initial_suggestions: raw };
+  }
+  if (raw && typeof raw === 'object') {
+    const copy = { ...(raw as Record<string, unknown>) };
+    // Nettoyer d'éventuelles clés numériques résiduelles ("0", "1", ...) issues d'un spread de tableau
+    for (const k of Object.keys(copy)) {
+      if (/^\d+$/.test(k)) delete copy[k];
+    }
+    return copy;
+  }
+  return {};
+}
 
 /** GET /api/admin/bot-settings — réglages du bot (singleton). */
 export async function GET() {
@@ -15,9 +32,11 @@ export async function GET() {
       return NextResponse.json({ error: 'Réglages introuvables — exécutez le seed.' }, { status: 404 });
     }
 
-    const rawStore = ((settings.suggestions as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const rawStore = normalizeStore(settings.suggestions);
     const companyInfo = (rawStore.company_info ?? {}) as Record<string, string>;
-    const suggestionsArray = (Array.isArray(settings.suggestions) ? settings.suggestions : rawStore.initial_suggestions ?? []) as string[];
+    const suggestionsArray = (
+      Array.isArray(settings.suggestions) ? settings.suggestions : rawStore.initial_suggestions ?? []
+    ) as string[];
 
     return NextResponse.json({
       settings: {
@@ -39,12 +58,15 @@ export async function GET() {
 /** PUT /api/admin/bot-settings — mise à jour validée des réglages. */
 export async function PUT(req: Request) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
     const db = supabaseAdmin();
 
     const { data: currentSettings } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-    const currentStore = ((currentSettings?.suggestions as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+    const currentStore = normalizeStore(currentSettings?.suggestions);
 
     const patch: SettingsUpdate = {};
     if (typeof body.bot_name === 'string') patch.bot_name = body.bot_name.trim().slice(0, 60) || 'Assistant';
@@ -87,10 +109,7 @@ export async function PUT(req: Request) {
     if (Number.isInteger(body.rag_top_k) && body.rag_top_k >= 1 && body.rag_top_k <= 10) {
       patch.rag_top_k = body.rag_top_k;
     }
-    // Politique de confidentialité, affichée dans le pied du widget. https
-    // exigé : un lien en http sur un site client déclencherait un avertissement
-    // de contenu mixte, et c'est un lien de conformité — il doit inspirer
-    // confiance.
+    // Politique de confidentialité, affichée dans le pied du widget.
     if (typeof body.privacy_url === 'string') {
       const raw = body.privacy_url.trim();
       if (!raw) {
@@ -113,8 +132,7 @@ export async function PUT(req: Request) {
     }
 
     // L'avatar est rendu dans une balise <img> servie sur TOUS les sites
-    // clients : un URL arbitraire y devient un pixel de traçage à l'échelle du
-    // parc. On impose donc https, et on écarte les hôtes internes (constat S-15).
+    // clients : on impose https et on écarte toutes les plages IP privées/locales (constat S-15).
     if (typeof body.avatar_url === 'string') {
       const raw = body.avatar_url.trim();
       if (!raw) {
@@ -126,12 +144,10 @@ export async function PUT(req: Request) {
           const host = parsed.hostname.toLowerCase();
           const isLocal =
             host === 'localhost' ||
-            host === '::1' ||
-            /^127\./.test(host) ||
-            /^10\./.test(host) ||
-            /^192\.168\./.test(host) ||
-            /^169\.254\./.test(host) ||
-            /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+            host.endsWith('.localhost') ||
+            host.endsWith('.local') ||
+            host.endsWith('.internal') ||
+            isPrivateOrReservedIp(host);
           if (parsed.protocol === 'https:' && !isLocal) accepted = parsed.toString();
         } catch {
           accepted = null;

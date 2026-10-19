@@ -1404,6 +1404,92 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               </div>
             )}
 
+            {selectedNode.type === 'condition' && (
+              <div className="space-y-2.5">
+                <div className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2.5 space-y-2">
+                  <label className="text-[11px] font-semibold text-rose-200 block">
+                    ☀️ Si Ouvert (Horaires d&apos;ouverture) :
+                  </label>
+                  <select
+                    value={
+                      workflow.edges.find(
+                        (ed) => ed.source === selectedNode.id && (ed.sourceHandle === 'open' || ed.sourceHandle === 'true')
+                      )?.target || ''
+                    }
+                    onChange={(e) => {
+                      const targetId = e.target.value;
+                      setWorkflow((prev) => {
+                        const filtered = prev.edges.filter(
+                          (ed) => !(ed.source === selectedNode.id && (ed.sourceHandle === 'open' || ed.sourceHandle === 'true'))
+                        );
+                        if (targetId) {
+                          filtered.push({
+                            id: `edge_${selectedNode.id}_open_${Date.now()}`,
+                            source: selectedNode.id,
+                            sourceHandle: 'open',
+                            label: '☀️ Ouvert',
+                            target: targetId
+                          });
+                        }
+                        return { ...prev, edges: filtered };
+                      });
+                    }}
+                    className="w-full rounded border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-emerald-300"
+                  >
+                    <option value="">-- Fin du flux / Non connecté --</option>
+                    {workflow.nodes
+                      .filter((n) => n.id !== selectedNode.id)
+                      .map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.title}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+
+                <div className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2.5 space-y-2">
+                  <label className="text-[11px] font-semibold text-rose-200 block">
+                    🌙 Si Fermé (Nuit / Week-end) :
+                  </label>
+                  <select
+                    value={
+                      workflow.edges.find(
+                        (ed) => ed.source === selectedNode.id && (ed.sourceHandle === 'closed' || ed.sourceHandle === 'false')
+                      )?.target || ''
+                    }
+                    onChange={(e) => {
+                      const targetId = e.target.value;
+                      setWorkflow((prev) => {
+                        const filtered = prev.edges.filter(
+                          (ed) => !(ed.source === selectedNode.id && (ed.sourceHandle === 'closed' || ed.sourceHandle === 'false'))
+                        );
+                        if (targetId) {
+                          filtered.push({
+                            id: `edge_${selectedNode.id}_closed_${Date.now()}`,
+                            source: selectedNode.id,
+                            sourceHandle: 'closed',
+                            label: '🌙 Fermé',
+                            target: targetId
+                          });
+                        }
+                        return { ...prev, edges: filtered };
+                      });
+                    }}
+                    className="w-full rounded border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-amber-300"
+                  >
+                    <option value="">-- Fin du flux / Non connecté --</option>
+                    {workflow.nodes
+                      .filter((n) => n.id !== selectedNode.id)
+                      .map((n) => (
+                        <option key={n.id} value={n.id}>
+                          {n.title}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
             {selectedNode.type === 'action' && (
               <div className="space-y-2">
                 <div>
@@ -1432,6 +1518,41 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                     className="w-full rounded-lg border border-white/15 bg-slate-800 px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
+              </div>
+            )}
+
+            {(selectedNode.type === 'trigger' || selectedNode.type === 'message' || selectedNode.type === 'action') && (
+              <div className="pt-2 border-t border-white/10">
+                <label className="text-[11px] font-semibold text-white/80 block mb-1">
+                  🔗 Étape suivante (Vers le bloc)
+                </label>
+                <select
+                  value={workflow.edges.find((ed) => ed.source === selectedNode.id)?.target || ''}
+                  onChange={(e) => {
+                    const targetId = e.target.value;
+                    setWorkflow((prev) => {
+                      const filtered = prev.edges.filter((ed) => ed.source !== selectedNode.id);
+                      if (targetId) {
+                        filtered.push({
+                          id: `edge_${selectedNode.id}_${targetId}_${Date.now()}`,
+                          source: selectedNode.id,
+                          target: targetId
+                        });
+                      }
+                      return { ...prev, edges: filtered };
+                    });
+                  }}
+                  className="w-full rounded-lg border border-white/15 bg-slate-800 px-2.5 py-1.5 text-xs text-sky-300 outline-none focus:border-lagoon-400"
+                >
+                  <option value="">-- Fin du scénario (Non connecté) --</option>
+                  {workflow.nodes
+                    .filter((n) => n.id !== selectedNode.id)
+                    .map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.title}
+                      </option>
+                    ))}
+                </select>
               </div>
             )}
           </div>

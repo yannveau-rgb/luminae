@@ -18,6 +18,7 @@ export const maxDuration = 300;
  * destructeur ouvert par défaut.
  */
 import { constantTimeCompare } from '@/lib/timing-safe';
+import { origineEtrangere } from '@/lib/csrf';
 
 async function autorise(req: Request): Promise<'admin' | 'cron' | null> {
   const secret = process.env.CRON_SECRET;
@@ -26,6 +27,7 @@ async function autorise(req: Request): Promise<'admin' | 'cron' | null> {
     const fourni = entete.startsWith('Bearer ') ? entete.slice(7) : '';
     if (constantTimeCompare(fourni, secret)) return 'cron';
   }
+  if (origineEtrangere(req)) return null;
   try {
     await requireAgent('admin');
     return 'admin';
@@ -41,18 +43,23 @@ async function autorise(req: Request): Promise<'admin' | 'cron' | null> {
  * simple navigation ni d'un préchargement de lien.
  */
 export async function GET(req: Request) {
-  const secret = process.env.CRON_SECRET;
-  const entete = req.headers.get('authorization') ?? '';
-  const fourni = entete.startsWith('Bearer ') ? entete.slice(7) : '';
-  if (!secret || !constantTimeCompare(fourni, secret)) {
-    return NextResponse.json({ error: 'Non autorisé.' }, { status: 401 });
+  try {
+    const secret = process.env.CRON_SECRET;
+    const entete = req.headers.get('authorization') ?? '';
+    const fourni = entete.startsWith('Bearer ') ? entete.slice(7) : '';
+    if (!secret || !constantTimeCompare(fourni, secret)) {
+      return NextResponse.json({ error: 'Non autorisé.' }, { status: 401 });
+    }
+    const rapport = await purgeExpired();
+    console.log(
+      `[admin/purge] tâche planifiée — ${rapport.conversations} conversation(s), ` +
+        `${rapport.visiteurs} visiteur(s), ${rapport.fichiers} fichier(s)`
+    );
+    return NextResponse.json(rapport);
+  } catch (err) {
+    console.error('[admin/purge] GET', err);
+    return NextResponse.json({ error: 'La purge planifiée a échoué.' }, { status: 500 });
   }
-  const rapport = await purgeExpired();
-  console.log(
-    `[admin/purge] tâche planifiée — ${rapport.conversations} conversation(s), ` +
-      `${rapport.visiteurs} visiteur(s), ${rapport.fichiers} fichier(s)`
-  );
-  return NextResponse.json(rapport);
 }
 
 export async function POST(req: Request) {

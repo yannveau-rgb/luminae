@@ -47,11 +47,11 @@ export async function POST(req: Request) {
       .limit(1)
       .maybeSingle();
 
-    if (lastMsg) {
-      const cleanComment = (comment ?? '').trim().slice(0, 500);
-      const feedbackValue = cleanComment ? `csat:${rating}:${cleanComment}` : `csat:${rating}`;
+    const cleanComment = (comment ?? '').trim().slice(0, 500);
+    const feedbackValue = cleanComment ? `csat:${rating}:${cleanComment}` : `csat:${rating}`;
 
-      await db.from('message_feedback').upsert(
+    if (lastMsg) {
+      const { error: fbErr } = await db.from('message_feedback').upsert(
         {
           message_id: lastMsg.id,
           visitor_id: visitor.id,
@@ -59,13 +59,33 @@ export async function POST(req: Request) {
         },
         { onConflict: 'message_id' }
       );
+      if (fbErr) {
+        console.warn('[widget/csat] contrainte message_feedback (migration 0015 requise) :', fbErr.message);
+      }
+    }
+
+    // Trace interne pour que le conseiller voie l'évaluation dans le fil de conversation
+    const stars = '⭐'.repeat(Math.round(rating));
+    const { data: csatNote } = await db
+      .from('messages')
+      .insert({
+        conversation_id: conversationId,
+        sender: 'system',
+        content: `${stars} Évaluation CSAT client : ${rating}/5${cleanComment ? ` — « ${cleanComment} »` : ''}`,
+        internal_note: true
+      })
+      .select('*')
+      .single();
+
+    if (csatNote) {
+      await broadcast(`conv:internal:${conversationId}`, 'note:new', csatNote);
     }
 
     // Diffusion temps réel aux conseillers et superviseurs connectés
     await broadcast('inbox:all', 'csat:new', {
       conversationId,
       rating,
-      comment: (comment ?? '').trim(),
+      comment: cleanComment,
       visitorName: visitor.display_name ?? 'Visiteur'
     });
 

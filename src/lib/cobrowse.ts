@@ -6,6 +6,17 @@
  * - Validation stricte des coordonnées et sélecteurs de pointage.
  */
 
+export interface CoBrowseElementSummary {
+  tag: string;
+  text?: string;
+  id?: string;
+  kind?: 'heading' | 'button' | 'input' | 'masked' | 'link' | 'card' | 'text';
+  top: number;
+  left: number;
+  width: number;
+  height: number;
+}
+
 export interface CoBrowseViewport {
   url: string;
   title: string;
@@ -15,15 +26,7 @@ export interface CoBrowseViewport {
   viewportHeight: number;
   docWidth: number;
   docHeight: number;
-  elementsSummary?: Array<{
-    tag: string;
-    text?: string;
-    id?: string;
-    top: number;
-    left: number;
-    width: number;
-    height: number;
-  }>;
+  elementsSummary?: CoBrowseElementSummary[];
 }
 
 export interface CoBrowseCursor {
@@ -79,6 +82,44 @@ export function maskSensitiveText(text: string): string {
 }
 
 /**
+ * Assainit et filtre la liste des éléments DOM capturés pour le mode Miroir DOM « Zero-Iframe ».
+ * Masque systématiquement tout champ sensible (RGPD) et borne la géométrie.
+ */
+export function sanitizeElementsSummary(raw: unknown): CoBrowseElementSummary[] {
+  if (!Array.isArray(raw)) return [];
+  const allowedKinds = new Set(['heading', 'button', 'input', 'masked', 'link', 'card', 'text']);
+  const out: CoBrowseElementSummary[] = [];
+
+  for (const item of raw.slice(0, 60)) {
+    if (!item || typeof item !== 'object') continue;
+    const el = item as Record<string, unknown>;
+    const tag = typeof el.tag === 'string' ? el.tag.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) : 'div';
+    const rawId = typeof el.id === 'string' ? el.id.slice(0, 60) : '';
+    const rawText = typeof el.text === 'string' ? el.text.slice(0, 120) : '';
+    const rawKind = typeof el.kind === 'string' && allowedKinds.has(el.kind) ? (el.kind as CoBrowseElementSummary['kind']) : 'text';
+
+    const sensitive = rawKind === 'masked' || isSensitiveField(rawId) || isSensitiveField(rawText);
+    const top = typeof el.top === 'number' && Number.isFinite(el.top) ? Math.max(-2000, Math.min(10000, Math.round(el.top))) : 0;
+    const left = typeof el.left === 'number' && Number.isFinite(el.left) ? Math.max(-2000, Math.min(10000, Math.round(el.left))) : 0;
+    const width = typeof el.width === 'number' && Number.isFinite(el.width) ? Math.max(4, Math.min(5000, Math.round(el.width))) : 40;
+    const height = typeof el.height === 'number' && Number.isFinite(el.height) ? Math.max(4, Math.min(5000, Math.round(el.height))) : 24;
+
+    out.push({
+      tag,
+      id: sensitive ? undefined : rawId || undefined,
+      kind: sensitive ? 'masked' : rawKind,
+      text: sensitive ? '🔒 Champ masqué (RGPD)' : maskSensitiveText(rawText),
+      top,
+      left,
+      width,
+      height
+    });
+  }
+
+  return out;
+}
+
+/**
  * Normalise et valide les coordonnées de pointage (doivent être comprises entre 0 et 100 %).
  */
 export function sanitizeNormalizedCoords(x: number, y: number): { x: number; y: number } {
@@ -101,4 +142,5 @@ export function formatAgentPublicName(fullName?: string | null): string {
   const lastInitial = parts[1][0]?.toUpperCase();
   return lastInitial ? `${firstName} ${lastInitial}.` : firstName;
 }
+
 

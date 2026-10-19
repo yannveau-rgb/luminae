@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
+import { origineEtrangere } from '@/lib/csrf';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { formatAgentPublicName } from '@/lib/cobrowse';
 import { signAttachments } from '@/lib/storage';
@@ -37,6 +38,9 @@ function htmlToText(html: string): string {
  */
 export async function POST(req: Request) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
     const { conversationId, content, contentHtml, internalNote, attachments } = body as {
@@ -51,8 +55,16 @@ export async function POST(req: Request) {
     const rawHtml = (contentHtml ?? '').toString();
     const safeHtml = rawHtml ? sanitizeHtml(rawHtml).slice(0, 8000) : '';
     const text = (safeHtml ? htmlToText(safeHtml) : (content ?? '').toString().trim()).slice(0, 4000);
+    const expectedPrefix = conversationId ? `conversations/${conversationId}/` : '';
     const files = (Array.isArray(attachments) ? attachments : [])
-      .filter((a) => a && typeof a.storage_path === 'string')
+      .filter(
+        (a) =>
+          a &&
+          typeof a.storage_path === 'string' &&
+          expectedPrefix !== '' &&
+          a.storage_path.startsWith(expectedPrefix) &&
+          !a.storage_path.includes('..')
+      )
       .slice(0, 10);
 
     // Un message doit avoir du texte OU au moins une pièce jointe.
@@ -114,7 +126,12 @@ export async function POST(req: Request) {
 
     const publicAgentName = formatAgentPublicName(agent.full_name);
     const enriched = { ...msg, agent_name: publicAgentName, attachments: signedFiles };
-    await broadcast(`conv:${conv.id}`, internalNote ? 'note:new' : 'message:new', enriched);
+    if (internalNote) {
+      // SEC-C01 : ne jamais diffuser une note interne sur `conv:{id}` auquel le visiteur est abonné.
+      await broadcast(`conv:internal:${conv.id}`, 'note:new', enriched);
+    } else {
+      await broadcast(`conv:${conv.id}`, 'message:new', enriched);
+    }
     await broadcast(`conv:${conv.id}`, 'conversation:update', {
       id: fresh.id,
       status: fresh.status,

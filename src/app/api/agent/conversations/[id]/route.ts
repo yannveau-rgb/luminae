@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
+import { origineEtrangere } from '@/lib/csrf';
 import { notifyAgents } from '@/lib/notify';
 import { chatCompletion } from '@/lib/mistral';
 import { buildSummaryMessages } from '@/lib/ai-prompts';
@@ -50,8 +51,8 @@ async function maybeSummarize(conv: Conversation): Promise<string | null> {
 
 /**
  * GET /api/agent/conversations/[id]
- * Détail d'une conversation : visiteur, messages (avec nom d'agent),
- * feedbacks sur les réponses du bot.
+ * Détail d'une conversation : visiteur (sans exposer son token secret),
+ * messages (avec nom d'agent), feedbacks sur les réponses du bot.
  */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
@@ -64,7 +65,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     }
 
     const [{ data: visitor }, { data: msgs }, { data: agents }, { data: assignee }] = await Promise.all([
-      db.from('visitors').select('*').eq('id', conv.visitor_id).maybeSingle(),
+      db.from('visitors').select('id, display_name, created_at, last_seen_at').eq('id', conv.visitor_id).maybeSingle(),
       db.from('messages').select('*').eq('conversation_id', conv.id).order('created_at', { ascending: true }),
       db.from('agents').select('id, full_name'),
       conv.assigned_agent_id
@@ -123,6 +124,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
     const { action, agent_id } = body as { action?: string; agent_id?: string };

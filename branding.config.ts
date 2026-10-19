@@ -34,7 +34,7 @@ export const branding = {
     tone: 'casual' as 'formal' | 'casual',
     replyLength: 'normal' as 'concise' | 'normal' | 'detailed',
     smallTalkEnabled: true,
-    accentColor: '#0E8C7D',
+    accentColor: '#0B7A6E',
     suggestions: [
       'Qu’est-ce que Luminae et comment ça marche ?',
       'Comment intégrer le widget sur Shopify ou WordPress ?',

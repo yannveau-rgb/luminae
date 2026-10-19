@@ -1,9 +1,39 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import type { Json } from '@/lib/supabase/database.types';
 
 export const dynamic = 'force-dynamic';
+
+const ALLOWED_SECTIONS = new Set([
+  'routing',
+  'triggers',
+  'prechat',
+  'webhooks',
+  'security',
+  'telephony',
+  'slack',
+  'shopify',
+  'stripe',
+  'integrations',
+  'workflows',
+  'visualWorkflows'
+]);
+
+function normalizeStore(raw: unknown): Record<string, unknown> {
+  if (Array.isArray(raw)) {
+    return { initial_suggestions: raw };
+  }
+  if (raw && typeof raw === 'object') {
+    const copy = { ...(raw as Record<string, unknown>) };
+    for (const k of Object.keys(copy)) {
+      if (/^\d+$/.test(k)) delete copy[k];
+    }
+    return copy;
+  }
+  return {};
+}
 
 /** GET /api/admin/advanced-settings — Récupère les configurations avancées (routing, triggers, prechat, webhooks, security). */
 export async function GET(request: Request) {
@@ -24,7 +54,7 @@ export async function GET(request: Request) {
     .eq('id', 1)
     .maybeSingle();
 
-  const store = ((settingsRow?.suggestions as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+  const store = normalizeStore(settingsRow?.suggestions);
 
   if (section === 'integrations') {
     return NextResponse.json({
@@ -43,7 +73,7 @@ export async function GET(request: Request) {
     });
   }
 
-  if (section && store[section]) {
+  if (section && ALLOWED_SECTIONS.has(section) && store[section]) {
     return NextResponse.json({ [section]: store[section] });
   }
 
@@ -63,6 +93,9 @@ export async function GET(request: Request) {
 
 /** PUT /api/admin/advanced-settings — Enregistre une section de configuration avancée. */
 export async function PUT(request: Request) {
+  if (origineEtrangere(request)) {
+    return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
+  }
   try {
     await requireAdmin();
   } catch (err: unknown) {
@@ -71,8 +104,9 @@ export async function PUT(request: Request) {
   }
 
   const body = await request.json().catch(() => null);
-  if (!body?.section || body.data === undefined) {
-    return NextResponse.json({ error: 'Section et données requises' }, { status: 400 });
+  const section = typeof body?.section === 'string' ? body.section.trim() : '';
+  if (!section || !ALLOWED_SECTIONS.has(section) || body?.data === undefined) {
+    return NextResponse.json({ error: 'Section valide et données requises' }, { status: 400 });
   }
 
   const db = supabaseAdmin();
@@ -82,10 +116,10 @@ export async function PUT(request: Request) {
     .eq('id', 1)
     .maybeSingle();
 
-  const currentStore = ((settingsRow?.suggestions as Record<string, unknown>) ?? {}) as Record<string, unknown>;
+  const currentStore = normalizeStore(settingsRow?.suggestions);
   const updatedStore = {
     ...currentStore,
-    [body.section]: body.data,
+    [section]: body.data,
     ...(body.visualWorkflows !== undefined ? { visualWorkflows: body.visualWorkflows } : {})
   };
 
@@ -98,12 +132,13 @@ export async function PUT(request: Request) {
     .eq('id', 1);
 
   if (updateErr) {
-    return NextResponse.json({ error: updateErr.message }, { status: 500 });
+    console.error('[admin/advanced-settings] PUT', updateErr);
+    return NextResponse.json({ error: 'Échec de la sauvegarde de la configuration.' }, { status: 500 });
   }
 
   return NextResponse.json({
     success: true,
-    [body.section]: body.data,
+    [section]: body.data,
     visualWorkflows: body.visualWorkflows ?? currentStore.visualWorkflows ?? null
   });
 }

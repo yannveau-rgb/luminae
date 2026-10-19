@@ -167,19 +167,11 @@ export async function purgeOrphanFiles(): Promise<number> {
 }
 
 /**
- * Droit à l'effacement : supprime le visiteur porteur de ce token et tout ce
- * qui s'y rattache. Irréversible.
+ * Supprime un visiteur (identifié par sa ligne `id` et `auth_user_id`), ses
+ * pièces jointes Storage, ses conversations/messages et son compte Auth.
  */
-export async function eraseVisitor(token: string): Promise<PurgeReport | null> {
+async function eraseVisitorRecord(visitor: { id: string; auth_user_id: string | null }): Promise<PurgeReport> {
   const db = supabaseAdmin();
-
-  const { data: visitor } = await db
-    .from('visitors')
-    .select('id, auth_user_id')
-    .eq('token', token)
-    .maybeSingle();
-  if (!visitor) return null;
-
   const { data: convs } = await db.from('conversations').select('id').eq('visitor_id', visitor.id);
   const ids = (convs ?? []).map((c) => c.id);
 
@@ -195,4 +187,37 @@ export async function eraseVisitor(token: string): Promise<PurgeReport | null> {
   }
 
   return { conversations: ids.length, visiteurs: 1, fichiers: chemins.length, orphelins: 0 };
+}
+
+/**
+ * Droit à l'effacement : supprime le visiteur porteur de ce token et tout ce
+ * qui s'y rattache. Irréversible.
+ */
+export async function eraseVisitor(token: string): Promise<PurgeReport | null> {
+  const db = supabaseAdmin();
+
+  const { data: visitor } = await db
+    .from('visitors')
+    .select('id, auth_user_id')
+    .eq('token', token)
+    .maybeSingle();
+  if (!visitor) return null;
+
+  return eraseVisitorRecord(visitor);
+}
+
+/**
+ * Droit à l'effacement déclenché côté administration par identifiant visiteur (`visitor.id`).
+ */
+export async function eraseVisitorById(visitorId: string): Promise<PurgeReport | null> {
+  const db = supabaseAdmin();
+
+  const { data: visitor } = await db
+    .from('visitors')
+    .select('id, auth_user_id')
+    .eq('id', visitorId)
+    .maybeSingle();
+  if (!visitor) return null;
+
+  return eraseVisitorRecord(visitor);
 }

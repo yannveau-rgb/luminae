@@ -20,7 +20,13 @@ import { isUuid } from '@/lib/utils';
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, name } = body as { token?: string; name?: string };
+    const { token, name, email, company, phone } = body as {
+      token?: string;
+      name?: string;
+      email?: string;
+      company?: string;
+      phone?: string;
+    };
     if (!isUuid(token)) {
       return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
     }
@@ -28,25 +34,38 @@ export async function POST(req: Request) {
     const limited = await enforce(WIDGET_RULES.identify, req, token);
     if (limited) return limited;
 
-    // Caractères de contrôle retirés : ce nom est affiché aux agents et injecté
-    // dans les réponses prédéfinies.
-    let clean = '';
-    for (const ch of (name ?? '').toString()) {
-      const code = ch.codePointAt(0) ?? 0;
-      if (code >= 32 && code !== 127) clean += ch;
-    }
-    clean = clean.trim().slice(0, 60);
-    if (clean.length < 1) {
+    const stripCtrl = (val: unknown, max: number) => {
+      let s = '';
+      for (const ch of (val ?? '').toString()) {
+        const code = ch.codePointAt(0) ?? 0;
+        if (code >= 32 && code !== 127) s += ch;
+      }
+      return s.trim().slice(0, max);
+    };
+
+    const cleanName = stripCtrl(name, 60);
+    const cleanEmail = stripCtrl(email, 80);
+    const cleanCompany = stripCtrl(company, 60);
+    const cleanPhone = stripCtrl(phone, 30);
+
+    const extras = [cleanCompany, cleanEmail, cleanPhone].filter(Boolean).join(' · ');
+    const fullDisplay = extras
+      ? `${cleanName || 'Visiteur'} (${extras})`.slice(0, 120)
+      : cleanName;
+
+    if (fullDisplay.length < 1) {
       return NextResponse.json({ error: 'Indiquez un prénom.' }, { status: 400 });
     }
 
     const db = supabaseAdmin();
     const { data: visitor, error } = await db
       .from('visitors')
-      .update({ display_name: clean })
-      .eq('token', token)
+      .upsert(
+        { token, display_name: fullDisplay, last_seen_at: new Date().toISOString() },
+        { onConflict: 'token' }
+      )
       .select('id, display_name')
-      .maybeSingle();
+      .single();
     if (error) throw new Error(error.message);
     if (!visitor) {
       return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 404 });

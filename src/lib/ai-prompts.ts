@@ -11,10 +11,10 @@ import type { RetrievedArticle } from './rag';
 
 export const NO_ANSWER = '[[NO_ANSWER]]';
 
-const DATA_TAG = 'donnees_non_fiables';
+export const DATA_TAG = 'donnees_non_fiables';
 
-function asData(content: string): string {
-  const escaped = content.replace(new RegExp(`</?${DATA_TAG}>`, 'gi'), '');
+export function asData(content: string): string {
+  const escaped = content.replace(new RegExp(`</?${DATA_TAG}\\b[^>]*>`, 'gi'), '');
   return `<${DATA_TAG}>\n${escaped}\n</${DATA_TAG}>`;
 }
 

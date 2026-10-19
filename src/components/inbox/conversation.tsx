@@ -8,7 +8,7 @@ import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb, TypingDots } from '@/components/widget/parts';
 import { cn, formatDay, formatTime, timeAgo } from '@/lib/utils';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
-import { formatAgentPublicName } from '@/lib/cobrowse';
+import { formatAgentPublicName, type CoBrowseElementSummary } from '@/lib/cobrowse';
 import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/types';
 import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
@@ -45,7 +45,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     viewportHeight: number;
     docWidth: number;
     docHeight: number;
+    elementsSummary?: CoBrowseElementSummary[];
   } | null>(null);
+  const [cobrowseMode, setCobrowseMode] = useState<'dom' | 'iframe'>('dom');
   const [cobrowseLaser, setCobrowseLaser] = useState<{ x: number; y: number } | null>(null);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
   const [cobrowseScreenOpen, setCobrowseScreenOpen] = useState(true);
@@ -120,6 +122,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   // Temps réel conversationnel
   useEffect(() => {
     let ch: ReturnType<typeof supabase.channel> | null = null;
+    let internalCh: ReturnType<typeof supabase.channel> | null = null;
     let disposed = false;
 
     const append = (payload: Message) => {
@@ -174,23 +177,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         .subscribe((status) => {
           if (status === 'SUBSCRIBED') setRealtimeDown(false);
         });
+
+      internalCh = supabase.channel(`conv:internal:${conversationId}`);
+      internalCh
+        .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
+        .subscribe();
     })();
 
     return () => {
       disposed = true;
       channelRef.current = null;
       if (ch) supabase.removeChannel(ch);
+      if (internalCh) supabase.removeChannel(internalCh);
     };
   }, [supabase, conversationId]);
 
-  // Synchronisation continue réactive : garantit la réception instantanée de tous les messages
-  // même en cas de coupure passagère ou de veille du navigateur.
+  // Synchronisation de secours : allégée quand WebSocket est actif ou l'onglet en arrière-plan.
   useEffect(() => {
+    const intervalMs = realtimeDown ? 4000 : 15000;
     const id = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       load();
-    }, 3500);
+    }, intervalMs);
     return () => clearInterval(id);
-  }, [load]);
+  }, [load, realtimeDown]);
 
   const visitorText = (messages || [])
     .filter((m) => m && m.sender === 'visitor')
@@ -216,7 +226,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       return {
         label: 'Frustration / Urgence',
         icon: '😠',
-        cls: 'bg-rose-100 text-rose-700 border-rose-300',
+        cls: 'bg-coral-50 text-coral-600 border-coral-300',
         advice: 'Adopter un ton empathique, s’excuser pour la gêne et apporter une solution concrète sans délai.'
       };
     }
@@ -232,7 +242,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       return {
         label: 'Satisfait',
         icon: '😊',
-        cls: 'bg-emerald-100 text-emerald-700 border-emerald-300',
+        cls: 'bg-lagoon-50 text-lagoon-700 border-lagoon-300',
         advice: 'Remercier chaleureusement et inviter à laisser une évaluation CSAT.'
       };
     }
@@ -347,6 +357,18 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     composerRef.current?.insertText(copilotText);
     composerRef.current?.focus();
     setCopilotOpen(false);
+  }
+
+  async function sendCopilotNow() {
+    if (!copilotText.trim() || sending) return;
+    setNoteMode(false);
+    setCopilotOpen(false);
+    const escaped = copilotText
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/\n/g, '<br/>');
+    await send({ contentHtml: `<p>${escaped}</p>`, attachments: [] });
   }
 
   // Transformer en article
@@ -534,7 +556,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   {conv.escalated_at ? ` · escaladée ${timeAgo(conv.escalated_at)}` : ''}
                 </span>
                 {(conv.os || conv.browser) && (
-                  <span className="rounded bg-mist-200 px-1.5 py-0.2 text-[10px] text-ink-600 font-mono">
+                  <span className="rounded bg-mist-200 px-1.5 py-0.5 text-[10px] text-ink-600 font-mono">
                     {conv.os} · {conv.browser}
                   </span>
                 )}
@@ -634,7 +656,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               className={cn(
                 'flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-sm transition disabled:opacity-50',
                 cobrowseStatus === 'active'
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                  ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
                   : cobrowseStatus === 'requested'
                   ? 'border-sun-500 bg-sun-50 text-sun-700 animate-pulse'
                   : 'border-lagoon-300 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100 hover:border-lagoon-400'
@@ -673,12 +695,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
         {/* Bannière Co-navigation active */}
         {cobrowseStatus === 'active' && (
-          <div className="border-b border-emerald-300 bg-emerald-50/90 px-5 py-2.5 flex items-center justify-between text-xs text-emerald-950">
+          <div className="border-b border-lagoon-300 bg-lagoon-50/90 px-5 py-2.5 flex items-center justify-between text-xs text-ink-900">
             <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-emerald-500 animate-pulse" />
+              <span className="h-2.5 w-2.5 rounded-full bg-lagoon-500 animate-pulse" />
               <span className="font-bold">Session d&apos;assistance interactive active</span>
               {cobrowseViewport?.url && (
-                <span className="text-[11px] font-mono text-emerald-700 truncate max-w-sm">
+                <span className="text-[11px] font-mono text-lagoon-700 truncate max-w-sm">
                   ({cobrowseViewport.url})
                 </span>
               )}
@@ -690,7 +712,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   setShowDrawer(true);
                   setCobrowseScreenOpen((v) => !v);
                 }}
-                className="font-medium text-emerald-800 underline hover:text-emerald-950"
+                className="font-medium text-lagoon-700 underline hover:text-ink"
               >
                 {cobrowseScreenOpen ? 'Réduire l’écran visiteur' : 'Agrandir l’écran visiteur'}
               </button>
@@ -760,7 +782,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         {!resolved && (
           <div className="border-t border-mist-300/80 bg-gradient-to-b from-mist-50 to-white px-4 py-2.5">
             {!copilotOpen ? (
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   onClick={runCopilot}
                   disabled={copilotBusy}
@@ -769,6 +791,14 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <span>✨</span>
                   <span>{copilotBusy ? 'Génération en cours…' : 'Suggérer une réponse Copilot IA'}</span>
                 </button>
+                {messages.length > 0 &&
+                  messages[messages.length - 1]?.sender === 'visitor' &&
+                  (conv.status === 'waiting' || conv.status === 'active') && (
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-aurora-100/70 px-2.5 py-1 text-[10.5px] font-semibold text-lagoon-700 border border-aurora-300">
+                      <span className="h-1.5 w-1.5 rounded-full bg-lagoon-500 animate-pulse" />
+                      Question client en attente · Copilot prêt
+                    </span>
+                  )}
               </div>
             ) : (
               <div className="animate-slide-up rounded-2xl border border-aurora-300/80 bg-white p-4 shadow-glow-sm">
@@ -778,7 +808,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       ✨
                     </span>
                     <span className="font-display text-xs font-bold uppercase tracking-wider text-lagoon-700">
-                      Copilot Luminae · Mistral AI
+                      Copilot Luminae · Mistral AI (RAG Hybride)
                     </span>
                   </div>
                   <button
@@ -814,13 +844,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       </div>
                     )}
 
-                    <div className="mt-3.5 flex items-center gap-2">
+                    <div className="mt-3.5 flex flex-wrap items-center gap-2">
                       <button
                         onClick={insertCopilot}
                         disabled={!copilotText}
                         className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-40"
                       >
                         Insérer dans l&apos;éditeur &rarr;
+                      </button>
+                      <button
+                        onClick={sendCopilotNow}
+                        disabled={!copilotText || sending}
+                        className="rounded-xl border border-lagoon-300 bg-lagoon-50 px-3.5 py-2 text-xs font-semibold text-lagoon-700 transition hover:bg-lagoon-100 disabled:opacity-40"
+                      >
+                        ⚡ Insérer &amp; Envoyer
                       </button>
                       <button
                         onClick={runCopilot}
@@ -946,7 +983,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <div className="mt-3.5 pt-3 border-t border-mist-100">
                   <div className="flex items-center justify-between text-[11px] mb-1">
                     <span className="text-ink-400 font-medium">Téléphone détecté</span>
-                    <span className="text-[10px] font-bold text-lagoon-700 bg-lagoon-50 px-1.5 py-0.2 rounded">Quicktalk</span>
+                    <span className="text-[10px] font-bold text-lagoon-700 bg-lagoon-50 px-1.5 py-0.5 rounded">Quicktalk</span>
                   </div>
                   <p className="font-mono text-xs font-bold text-ink">{detectedPhone}</p>
                   <a
@@ -964,14 +1001,14 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
             {/* Carte Co-navigation / Écran Visiteur en Direct */}
             {cobrowseStatus === 'active' && (
-              <div className="rounded-2xl border-2 border-emerald-500 bg-white p-4 shadow-panel space-y-3 animate-fade-in">
+              <div className="rounded-2xl border-2 border-lagoon-500 bg-white p-4 shadow-panel space-y-3 animate-fade-in">
                 <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5 text-xs font-bold text-emerald-900">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-ink-900">
+                    <span className="h-2 w-2 rounded-full bg-lagoon-500 animate-pulse" />
                     <span>Écran visiteur en direct</span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
+                    <span className="text-[10px] font-bold text-lagoon-700 bg-lagoon-50 px-2 py-0.5 rounded-full border border-lagoon-200">
                       RGPD actif
                     </span>
                     <button
@@ -998,17 +1035,32 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                 {cobrowseScreenOpen && (
                   <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5 text-xs space-y-2.5">
-                    {/* Détails de la page visitée et position de défilement */}
-                    <div className="flex items-center justify-between text-[11px] text-ink-600 pb-1 border-b border-mist-200">
+                    {/* Détails de la page visitée, mode de rendu et position de défilement */}
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 text-[11px] text-ink-600 pb-1.5 border-b border-mist-200">
                       <div className="flex items-center gap-1.5 min-w-0">
                         <span className="shrink-0 text-xs">🌐</span>
-                        <span className="font-semibold truncate max-w-[200px]" title={cobrowseViewport?.title || 'Page du visiteur'}>
+                        <span className="font-semibold truncate max-w-[160px]" title={cobrowseViewport?.title || 'Page du visiteur'}>
                           {cobrowseViewport?.title || 'Page du visiteur'}
                         </span>
                       </div>
-                      <span className="shrink-0 font-mono text-[10.5px] text-lagoon-700 font-semibold bg-white px-1.5 py-0.5 rounded border border-mist-200">
-                        Scroll {cobrowseViewport?.scrollY ?? 0}px
-                      </span>
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setCobrowseMode((m) => (m === 'dom' ? 'iframe' : 'dom'))}
+                          className={cn(
+                            'rounded px-1.5 py-0.5 text-[10px] font-bold border transition',
+                            cobrowseMode === 'dom'
+                              ? 'bg-lagoon-50 text-lagoon-700 border-lagoon-300'
+                              : 'bg-white text-ink-600 border-mist-300 hover:bg-mist-100'
+                          )}
+                          title="Basculer entre le miroir DOM RGPD (sans X-Frame-Options) et l'aperçu Web"
+                        >
+                          {cobrowseMode === 'dom' ? '🧬 DOM RGPD' : '🌐 Aperçu Web'}
+                        </button>
+                        <span className="shrink-0 font-mono text-[10px] text-lagoon-700 font-semibold bg-white px-1.5 py-0.5 rounded border border-mist-200">
+                          {cobrowseViewport?.scrollY ?? 0}px
+                        </span>
+                      </div>
                     </div>
 
                     {/* Canevas interactif haute fidélité avec vue sur la page du client */}
@@ -1090,15 +1142,24 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       className="group relative h-64 w-full cursor-crosshair overflow-hidden rounded-xl border border-mist-300 bg-white shadow-inner"
                       title="Cliquez ou survolez pour guider la souris et pointer un élément chez le visiteur"
                     >
-                      {/* Affichage de la page Web du visiteur */}
-                      {(cobrowseViewport?.url || conv.source_url) ? (
+                      {cobrowseMode === 'dom' && cobrowseViewport?.elementsSummary && cobrowseViewport.elementsSummary.length > 0 ? (
+                        <DomWireframeMirror elements={cobrowseViewport.elementsSummary} />
+                      ) : (cobrowseViewport?.url || conv.source_url) ? (
                         <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
-                          <iframe
-                            src={safeHref(cobrowseViewport?.url || conv.source_url)}
-                            title="Aperçu écran visiteur"
-                            sandbox="allow-same-origin allow-scripts"
-                            className="w-[200%] h-[200%] origin-top-left scale-50 border-0 pointer-events-none"
-                          />
+                          <div
+                            style={{
+                              transform: `translate(${-Math.round((cobrowseViewport?.scrollX ?? 0) * 0.5)}px, ${-Math.round((cobrowseViewport?.scrollY ?? 0) * 0.5)}px)`
+                            }}
+                            className="w-full h-full transition-transform duration-150"
+                          >
+                            <iframe
+                              src={safeHref(cobrowseViewport?.url || conv.source_url)}
+                              title="Aperçu écran visiteur"
+                              sandbox="allow-scripts"
+                              referrerPolicy="no-referrer"
+                              className="w-[200%] h-[400%] origin-top-left scale-50 border-0 pointer-events-none"
+                            />
+                          </div>
                         </div>
                       ) : (
                         <div className="absolute inset-0 flex flex-col items-center justify-center p-4 text-center bg-mist-50/80">
@@ -1124,7 +1185,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       {/* Badge flottant d'instruction */}
                       <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between rounded-lg bg-ink-950/80 px-2 py-1 text-[10px] text-white backdrop-blur-xs pointer-events-none">
                         <span>🎯 Cliquez ou survolez pour pointer chez le client</span>
-                        <span className="font-semibold text-emerald-400">Direct</span>
+                        <span className="font-semibold text-lagoon-300">Direct</span>
                       </div>
                     </div>
 
@@ -1165,7 +1226,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         Page en cours de visite
                       </span>
                       {nav && (
-                        <span className="rounded bg-white px-1.5 py-0.2 text-[9.5px] font-mono text-ink-600 border border-lagoon-200">
+                        <span className="rounded bg-white px-1.5 py-0.5 text-[9.5px] font-mono text-ink-600 border border-lagoon-200">
                           {nav.hostname}
                         </span>
                       )}
@@ -1279,8 +1340,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </div>
             )}
 
-            {/* Carte 5 : Conformité & RGPD */}
-            {visitor?.display_name && (
+            {/* Carte 5 : Conformité & RGPD (réservée aux administrateurs) */}
+            {agent.role === 'admin' && visitor?.display_name && (
               <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel">
                 <div className="flex items-center justify-between mb-2">
                   <span className="text-xs font-bold text-ink">Sécurité & RGPD</span>
@@ -1395,12 +1456,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           <div className="flex items-center justify-between pb-3 border-b border-white/10 text-white shrink-0">
             <div className="flex items-center gap-3 min-w-0">
               <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="h-2.5 w-2.5 rounded-full bg-lagoon-400 animate-pulse" />
                 <h3 id="cobrowse-fullscreen-title" className="font-display text-sm font-bold text-white tracking-wide">
                   Co-navigation en direct (Plein écran)
                 </h3>
               </div>
-              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-300 border border-emerald-500/30">
+              <span className="hidden sm:inline-flex items-center gap-1.5 rounded-full bg-lagoon-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-lagoon-300 border border-lagoon-500/30">
                 🔒 RGPD actif (champs sensibles masqués)
               </span>
               {(cobrowseViewport?.title || conv.source_url) && (
@@ -1411,8 +1472,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </div>
 
             <div className="flex items-center gap-2.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => setCobrowseMode((m) => (m === 'dom' ? 'iframe' : 'dom'))}
+                className={cn(
+                  'rounded-xl px-3 py-1.5 text-xs font-semibold border transition',
+                  cobrowseMode === 'dom'
+                    ? 'bg-lagoon-500/20 text-lagoon-200 border-lagoon-400/40'
+                    : 'bg-white/10 text-white border-white/20 hover:bg-white/20'
+                )}
+              >
+                {cobrowseMode === 'dom' ? '🧬 Miroir DOM RGPD' : '🌐 Aperçu Web'}
+              </button>
               {cobrowseViewport?.scrollY !== undefined && (
-                <span className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-mono text-emerald-300 border border-white/10">
+                <span className="rounded-lg bg-white/10 px-2.5 py-1 text-xs font-mono text-lagoon-300 border border-white/10">
                   Défilement : {cobrowseViewport.scrollY}px
                 </span>
               )}
@@ -1516,14 +1589,24 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               }}
               className="relative w-full h-full cursor-crosshair overflow-hidden select-none"
             >
-              {(cobrowseViewport?.url || conv.source_url) ? (
+              {cobrowseMode === 'dom' && cobrowseViewport?.elementsSummary && cobrowseViewport.elementsSummary.length > 0 ? (
+                <DomWireframeMirror elements={cobrowseViewport.elementsSummary} fullscreen />
+              ) : (cobrowseViewport?.url || conv.source_url) ? (
                 <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
-                  <iframe
-                    src={safeHref(cobrowseViewport?.url || conv.source_url)}
-                    title="Aperçu écran visiteur plein écran"
-                    sandbox="allow-same-origin allow-scripts"
-                    className="w-full h-full border-0 pointer-events-none"
-                  />
+                  <div
+                    style={{
+                      transform: `translate(${-Math.round(cobrowseViewport?.scrollX ?? 0)}px, ${-Math.round(cobrowseViewport?.scrollY ?? 0)}px)`
+                    }}
+                    className="w-full h-[300%] transition-transform duration-150"
+                  >
+                    <iframe
+                      src={safeHref(cobrowseViewport?.url || conv.source_url)}
+                      title="Aperçu écran visiteur plein écran"
+                      sandbox="allow-scripts"
+                      referrerPolicy="no-referrer"
+                      className="w-full h-full border-0 pointer-events-none"
+                    />
+                  </div>
                 </div>
               ) : (
                 <div className="absolute inset-0 flex flex-col items-center justify-center p-6 text-center bg-mist-50">
@@ -1548,7 +1631,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <div className="flex items-center gap-2">
                   <span>🎯 Survolez ou cliquez sur n&apos;importe quelle zone pour guider le visiteur en direct</span>
                 </div>
-                <div className="flex items-center gap-2 font-mono text-[11px] text-emerald-400">
+                <div className="flex items-center gap-2 font-mono text-[11px] text-lagoon-300">
                   <span>Latence ultra-faible WebSocket</span>
                   <span>•</span>
                   <span>Direct 60fps</span>
@@ -1558,6 +1641,56 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/**
+ * Miroir DOM RGPD zéro-iframe : reconstitue en direct la maquette proportionnelle
+ * des éléments visibles chez le visiteur (titres, boutons, liens, cartes, champs masqués)
+ * sans jamais être bloqué par X-Frame-Options ou CSP frame-ancestors.
+ */
+function DomWireframeMirror({
+  elements,
+  fullscreen = false
+}: {
+  elements: CoBrowseElementSummary[];
+  fullscreen?: boolean;
+}) {
+  return (
+    <div className="absolute inset-0 pointer-events-none select-none overflow-hidden bg-gradient-to-b from-mist-50 to-white">
+      {elements.map((el, idx) => {
+        const isButton = el.kind === 'button';
+        const isInput = el.kind === 'input';
+        const isMasked = el.kind === 'masked';
+        const isHeading = el.kind === 'heading';
+        const isLink = el.kind === 'link';
+
+        return (
+          <div
+            key={`${el.tag}-${idx}-${Math.round(el.x)}-${Math.round(el.y)}`}
+            style={{
+              left: `${el.x}%`,
+              top: `${el.y}%`,
+              width: `${el.w}%`,
+              height: `${el.h}%`
+            }}
+            className={cn(
+              'absolute overflow-hidden rounded transition-all duration-150 flex items-center px-1.5',
+              isButton && 'bg-lagoon-600/90 text-white font-semibold justify-center shadow-sm border border-lagoon-700',
+              isInput && 'bg-white text-ink-600 border border-mist-300 shadow-inner',
+              isMasked && 'bg-sun-50 text-ink-500 border border-dashed border-sun-300 font-mono',
+              isHeading && 'bg-transparent text-ink-900 font-display font-bold',
+              isLink && 'bg-lagoon-50/70 text-lagoon-700 underline border border-lagoon-200/60',
+              !isButton && !isInput && !isMasked && !isHeading && !isLink && 'bg-mist-100/70 text-ink-700 border border-mist-200/80'
+            )}
+          >
+            <span className={cn('truncate leading-tight', fullscreen ? 'text-xs' : 'text-[9.5px]')}>
+              {isMasked ? '🔒 •••••••• (RGPD)' : el.label || el.tag}
+            </span>
+          </div>
+        );
+      })}
     </div>
   );
 }
@@ -1705,7 +1838,7 @@ function MessageRow({
             </div>
             <div className="flex items-center gap-1.5 text-[10.5px] font-mono text-sun-600">
               <span>{formatTime(m.created_at)}</span>
-              <span className="rounded bg-sun-100 px-1.5 py-0.2 text-[9.5px] font-bold border border-sun-300/60">ÉQUIPE SEULEMENT</span>
+              <span className="rounded bg-sun-100 px-1.5 py-0.5 text-[9.5px] font-bold border border-sun-300/60">ÉQUIPE SEULEMENT</span>
             </div>
           </div>
 
@@ -1784,7 +1917,7 @@ function MessageRow({
           {isAgent && onMakeArticle && (
             <button
               onClick={() => onMakeArticle(m)}
-              className="ml-auto opacity-0 group-hover:opacity-100 text-white/90 underline-offset-2 transition hover:text-white hover:underline"
+              className="ml-auto opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/90 underline-offset-2 transition hover:text-white hover:underline"
               title="Enregistrer cette solution dans la base de connaissances"
             >
               + En faire un article
@@ -1795,7 +1928,7 @@ function MessageRow({
             <button
               onClick={handleTranslate}
               disabled={translating}
-              className="ml-auto opacity-0 group-hover:opacity-100 text-[10px] text-lagoon-600 hover:underline transition flex items-center gap-1"
+              className="ml-auto opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-[10px] text-lagoon-600 hover:underline transition flex items-center gap-1"
               title="Traduire ce message en français avec l'IA"
             >
               <span>🌐</span>

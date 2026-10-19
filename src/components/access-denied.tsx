@@ -25,29 +25,29 @@ export function AccessDenied({ email, message }: { email?: string | null; messag
   }
 
   return (
-    <main className="flex min-h-[100dvh] items-center justify-center bg-gradient-to-b from-ink-900 via-ink to-ink-800 px-6">
+    <main className="aurora-dark-bg flex min-h-[100dvh] items-center justify-center px-6">
       <div className="w-full max-w-md animate-slide-up">
         <div className="mb-6 flex items-center justify-center gap-2.5">
-          <BotOrb size={34} glow />
-          <span className="font-display text-xl font-semibold tracking-tight text-white">Luminae</span>
+          <BotOrb size={36} glow />
+          <span className="font-display text-xl font-bold tracking-tight text-white">Luminae</span>
         </div>
 
-        <div className="rounded-2xl bg-white p-7 shadow-panel">
-          <h1 className="font-display text-lg font-semibold">Accès non autorisé</h1>
-          <p className="mt-2 text-sm leading-relaxed text-ink-600">{message}</p>
+        <div className="glass-dark rounded-3xl p-7 text-white shadow-card-dark">
+          <h1 className="font-display text-lg font-bold text-white">Accès non autorisé</h1>
+          <p className="mt-2 text-sm leading-relaxed text-ink-300">{message}</p>
           {email && (
-            <p className="mt-3 rounded-lg bg-mist px-3 py-2 text-xs text-ink-600">
-              Connecté en tant que <span className="font-medium">{email}</span>
+            <p className="mt-3 rounded-xl border border-white/10 bg-white/5 px-3.5 py-2.5 text-xs text-ink-300">
+              Connecté en tant que <span className="font-semibold text-white">{email}</span>
             </p>
           )}
-          <p className="mt-3 text-sm leading-relaxed text-ink-500">
+          <p className="mt-3 text-xs leading-relaxed text-ink-300/80">
             Un administrateur doit ajouter ce compte à l’équipe depuis le back-office. Vous pouvez
             aussi vous reconnecter avec une autre adresse.
           </p>
 
           <button
             onClick={logout}
-            className="mt-5 w-full rounded-xl bg-lagoon-600 py-2.5 text-sm font-semibold text-white transition hover:bg-lagoon-700"
+            className="mt-6 w-full rounded-xl bg-gradient-to-r from-lagoon-600 to-lagoon-500 py-2.5 text-sm font-semibold text-white shadow-glow-sm transition hover:opacity-95"
           >
             Se déconnecter
           </button>

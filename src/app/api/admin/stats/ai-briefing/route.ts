@@ -49,7 +49,9 @@ export async function GET() {
     const botResolutionRate = total > 0 ? Math.round((botOnly / total) * 100) : 100;
 
     const feedbackList = feedback ?? [];
-    const upVotes = feedbackList.filter((f) => f.value === 'up').length;
+    const upVotes = feedbackList.filter(
+      (f) => f.value === 'up' || f.value.startsWith('csat:4') || f.value.startsWith('csat:5')
+    ).length;
     const totalVotes = feedbackList.length;
     const csatPercent = totalVotes > 0 ? Math.round((upVotes / totalVotes) * 100) : 96;
 
@@ -61,11 +63,11 @@ DONNÉES DU SERVICE CLIENT (30 derniers jours) :
 - Conversations totales : ${total}
 - Taux d'automatisation IA (résolues sans agent) : ${botResolutionRate}%
 - Conversations avec intervention d'un conseiller humain : ${escalated}
-- Taux de satisfaction client estimé : ${csatPercent}% (${upVotes} votes positifs sur ${totalVotes})
+- Taux de satisfaction client estimé : ${csatPercent}% (${upVotes} avis positifs sur ${totalVotes})
 
 FORMAT DE RÉPONSE STRICT (JSON uniquement sans backticks) :
 {
-  "period": "Semaine en cours",
+  "period": "30 derniers jours",
   "kpis": {
     "totalConversations": ${total},
     "botResolutionRate": "${botResolutionRate}%",
@@ -92,8 +94,8 @@ FORMAT DE RÉPONSE STRICT (JSON uniquement sans backticks) :
 
     const raw = await chatCompletion(
       [
-        { role: 'system', content: 'Tu es un data scientist pour la direction. Réponds uniquement en JSON valide.' },
-        { role: 'user', content: 'Génère le briefing exécutif de cette semaine.' }
+        { role: 'system', content: systemPrompt },
+        { role: 'user', content: 'Génère le briefing exécutif basé strictement sur les indicateurs fournis.' }
       ],
       { temperature: 0.2, maxTokens: 1500 }
     );

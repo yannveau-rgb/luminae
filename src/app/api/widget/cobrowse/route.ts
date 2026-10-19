@@ -2,18 +2,19 @@ import { NextResponse } from 'next/server';
 import { broadcast } from '@/lib/broadcast';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
+import { parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
-import { maskSensitiveText } from '@/lib/cobrowse';
+import { maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 
 /**
  * POST /api/widget/cobrowse
  * Permet au visiteur de répondre à une demande de co-navigation (accept / reject / stop)
- * et de synchroniser son défilement (viewport) en direct avec l'agent.
+ * et de synchroniser son défilement (viewport + résumé DOM RGPD) en direct avec l'agent.
  *
  * Sécurité & RGPD :
  * - Vérification de token visiteur & propriété de la conversation (anti-IDOR).
  * - Rate limiting strict.
- * - Masquage et assainissement des résumés d'éléments.
+ * - Masquage et assainissement des résumés d'éléments et validation d'URL HTTP(S).
  */
 export async function POST(req: Request) {
   try {
@@ -31,6 +32,7 @@ export async function POST(req: Request) {
         viewportHeight?: number;
         docWidth?: number;
         docHeight?: number;
+        elementsSummary?: unknown;
       };
     };
 
@@ -79,16 +81,18 @@ export async function POST(req: Request) {
     }
 
     if (action === 'sync' && viewport) {
-      // Nettoyage et sécurisation RGPD du viewport
+      const safeUrl = typeof viewport.url === 'string' ? parseHttpUrl(viewport.url)?.toString() ?? '' : '';
+      // Nettoyage et sécurisation RGPD du viewport + éléments DOM Wireframe
       const sanitizedViewport = {
-        url: typeof viewport.url === 'string' ? viewport.url.slice(0, 500) : '',
+        url: safeUrl.slice(0, 500),
         title: typeof viewport.title === 'string' ? maskSensitiveText(viewport.title.slice(0, 150)) : '',
-        scrollX: typeof viewport.scrollX === 'number' ? Math.round(viewport.scrollX) : 0,
-        scrollY: typeof viewport.scrollY === 'number' ? Math.round(viewport.scrollY) : 0,
-        viewportWidth: typeof viewport.viewportWidth === 'number' ? Math.round(viewport.viewportWidth) : 0,
-        viewportHeight: typeof viewport.viewportHeight === 'number' ? Math.round(viewport.viewportHeight) : 0,
-        docWidth: typeof viewport.docWidth === 'number' ? Math.round(viewport.docWidth) : 0,
-        docHeight: typeof viewport.docHeight === 'number' ? Math.round(viewport.docHeight) : 0
+        scrollX: typeof viewport.scrollX === 'number' ? Math.max(0, Math.round(viewport.scrollX)) : 0,
+        scrollY: typeof viewport.scrollY === 'number' ? Math.max(0, Math.round(viewport.scrollY)) : 0,
+        viewportWidth: typeof viewport.viewportWidth === 'number' ? Math.max(0, Math.round(viewport.viewportWidth)) : 0,
+        viewportHeight: typeof viewport.viewportHeight === 'number' ? Math.max(0, Math.round(viewport.viewportHeight)) : 0,
+        docWidth: typeof viewport.docWidth === 'number' ? Math.max(0, Math.round(viewport.docWidth)) : 0,
+        docHeight: typeof viewport.docHeight === 'number' ? Math.max(0, Math.round(viewport.docHeight)) : 0,
+        elementsSummary: sanitizeElementsSummary(viewport.elementsSummary)
       };
 
       await broadcast(`conv:${conversationId}`, 'cobrowse:viewport', sanitizedViewport);

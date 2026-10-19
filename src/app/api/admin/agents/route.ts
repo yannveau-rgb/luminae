@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import type { Database, Json } from '@/lib/supabase/database.types';
 
@@ -23,6 +24,9 @@ export async function GET() {
 /** POST /api/admin/agents — création d'un membre (agent ou admin). */
 export async function POST(req: Request) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
     const { email, password, full_name, role } = body as {
@@ -43,6 +47,17 @@ export async function POST(req: Request) {
     const cleanName = full_name?.trim().slice(0, 80) || null;
 
     const adminClient = supabaseAdmin();
+
+    // Vérifier d'abord que l'agent n'existe pas déjà dans public.agents
+    const { data: existingAgent } = await adminClient
+      .from('agents')
+      .select('id')
+      .eq('email', cleanEmail)
+      .maybeSingle();
+    if (existingAgent) {
+      return NextResponse.json({ error: 'Un agent avec cette adresse e-mail existe déjà.' }, { status: 409 });
+    }
+
     let authUserId: string | null = null;
 
     const { data: createdAuth, error: createAuthErr } = await adminClient.auth.admin.createUser({
@@ -53,12 +68,22 @@ export async function POST(req: Request) {
     });
 
     if (createAuthErr) {
-      // Si le compte auth existe déjà, on récupère son identifiant et on met à jour son mot de passe
-      const { data: userList } = await adminClient.auth.admin.listUsers();
-      const existing = userList?.users?.find((u) => u.email?.toLowerCase() === cleanEmail);
-      if (existing) {
-        authUserId = existing.id;
-        await adminClient.auth.admin.updateUserById(existing.id, {
+      // Si le compte auth existe déjà, parcours paginé (car les sessions anonymes visiteurs créent des lignes dans auth.users)
+      let foundId: string | null = null;
+      for (let page = 1; page <= 10; page++) {
+        const { data: userList } = await adminClient.auth.admin.listUsers({ page, perPage: 500 });
+        const users = userList?.users ?? [];
+        const match = users.find((u) => u.email?.toLowerCase() === cleanEmail);
+        if (match) {
+          foundId = match.id;
+          break;
+        }
+        if (users.length < 500) break;
+      }
+
+      if (foundId) {
+        authUserId = foundId;
+        await adminClient.auth.admin.updateUserById(foundId, {
           password,
           email_confirm: true,
           user_metadata: { full_name: cleanName }
@@ -102,6 +127,9 @@ export async function POST(req: Request) {
  */
 export async function PATCH(req: Request) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     const admin = await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
     const { id, full_name, silent_mode, notification_prefs, role } = body as {
@@ -148,6 +176,9 @@ export async function PATCH(req: Request) {
 /** DELETE /api/admin/agents — suppression d'un membre de l'équipe et de son compte. */
 export async function DELETE(req: Request) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     const admin = await requireAgent('admin');
     const { searchParams } = new URL(req.url);
     const body = await req.json().catch(() => ({}));
