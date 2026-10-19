@@ -505,7 +505,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       {/* ── Section Centrale : Fil de discussion & Composeur ───────────────── */}
       <section className="flex min-w-0 flex-1 flex-col bg-mist">
         {/* En-tête de commande compact (1 seule ligne, sans écrasement) */}
-        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-mist-300/80 bg-white px-3.5 py-2 md:px-5 shadow-2xs">
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-mist-300/80 bg-white px-3.5 py-2 md:px-5 shadow-sm">
           <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <Link
               href="/inbox"
@@ -577,7 +577,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             {canTake && (
               <button
                 onClick={() => doAction('take')}
-                className="flex items-center gap-1 rounded-lg bg-lagoon-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-lagoon-500"
+                className="flex items-center gap-1 rounded-lg bg-lagoon-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-lagoon-500"
               >
                 <span>⚡</span>
                 <span>Prendre</span>
@@ -917,7 +917,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </div>
 
             {/* Carte 1 : Identité Principale (compacte horizontale) */}
-            <div className="rounded-xl border border-mist-300/80 bg-white p-3 shadow-2xs">
+            <div className="rounded-xl border border-mist-300/80 bg-white p-3 shadow-sm">
               <div className="flex items-center gap-2.5">
                 <Avatar name={visitor?.display_name ?? 'Visiteur'} size={36} className="shrink-0" />
                 <div className="min-w-0 flex-1">

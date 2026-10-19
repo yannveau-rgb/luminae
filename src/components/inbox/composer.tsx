@@ -389,7 +389,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 onClick={() => onToggleNoteMode(false)}
                 className={cn(
                   'rounded-md px-2 py-0.5 text-[11px] font-semibold transition',
-                  !noteMode ? 'bg-ink text-white shadow-2xs' : 'text-ink-500 hover:text-ink'
+                  !noteMode ? 'bg-ink text-white shadow-sm' : 'text-ink-500 hover:text-ink'
                 )}
               >
                 Répondre
@@ -399,7 +399,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 onClick={() => onToggleNoteMode(true)}
                 className={cn(
                   'flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition',
-                  noteMode ? 'bg-sun-600 text-white shadow-2xs' : 'text-ink-500 hover:text-ink'
+                  noteMode ? 'bg-sun-600 text-white shadow-sm' : 'text-ink-500 hover:text-ink'
                 )}
                 title="Note privée interne visible uniquement par l'équipe"
               >
@@ -529,7 +529,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           {attachments.map((a, i) => (
             <div
               key={a.storage_path}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-2 py-1 text-xs shadow-2xs"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-2 py-1 text-xs shadow-sm"
             >
               <span>{a.mime_type.startsWith('image/') ? '🖼️' : '📄'}</span>
               <span className="font-medium text-ink max-w-[140px] truncate">{a.file_name}</span>
