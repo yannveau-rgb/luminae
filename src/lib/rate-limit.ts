@@ -42,8 +42,17 @@ export const WIDGET_RULES = {
   navigation: { action: 'nav', limit: 60, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
+/** Quotas appliqués aux routes agent (back-office). */
+export const AGENT_RULES = {
+  /**
+   * Dictée vocale : l'enregistrement part chez Mistral (transcription Voxtral
+   * puis nettoyage LLM). Généreux pour un usage courant, mais borné.
+   */
+  transcribe: { action: 'agent_transcribe', limit: 60, windowSeconds: 600 }
+} as const satisfies Record<string, RateRule>;
+
 /** Actions critiques et coûteuses (IA Mistral, effacement irréversible) : fail-closed en cas de panne de base. */
-const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req']);
+const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req', 'agent_transcribe']);
 
 /**
  * Adresse de l'appelant.

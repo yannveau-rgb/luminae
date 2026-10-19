@@ -29,7 +29,7 @@ désynchroniser `package-lock.json`.
 
 ## Environnement
 
-`.env.example` liste les variables. Trois points non évidents :
+`.env.example` liste les variables. Points non évidents :
 
 - `WIDGET_ALLOWED_ORIGINS` — domaines autorisés à intégrer le widget en iframe,
   séparés par des virgules. **Non renseignée, l'intégration reste ouverte à tous
@@ -46,6 +46,9 @@ désynchroniser `package-lock.json`.
 - `CRON_SECRET` — sans lui, la purge de conservation n'est déclenchable que
   manuellement par un admin. Vercel le joint automatiquement aux requêtes de
   tâche planifiée (`vercel.json`, quotidienne à 4 h).
+- `MISTRAL_TRANSCRIBE_MODEL` — modèle de transcription de la dictée vocale
+  (`/api/agent/transcribe`). Facultatif : par défaut `voxtral-mini-latest`
+  (Voxtral, données traitées en UE, audio jamais conservé).
 
 ## Architecture
 

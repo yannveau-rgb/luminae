@@ -2,12 +2,16 @@
  * Client API Mistral (La Plateforme) — données traitées en Union Européenne.
  * - Chat : génération des réponses du bot, résumés, suggestions Copilot.
  * - Embeddings : indexation de la base de connaissances (RAG).
+ * - Audio : transcription (Voxtral) pour la dictée vocale.
  */
 
 const API_BASE = 'https://api.mistral.ai/v1';
 const EMBED_MODEL = 'mistral-embed'; // 1024 dimensions
 
 export const CHAT_MODEL = process.env.MISTRAL_CHAT_MODEL || 'mistral-small-latest';
+
+/** Modèle de transcription audio (Voxtral). */
+export const TRANSCRIBE_MODEL = process.env.MISTRAL_TRANSCRIBE_MODEL || 'voxtral-mini-latest';
 
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant';
@@ -126,6 +130,31 @@ export async function chatCompletionStream(
   }
 
   return fullText.trim();
+}
+
+/**
+ * Transcription audio → texte (Voxtral, batch). `audio` provient de
+ * l'enregistrement navigateur (webm/opus, ou mp4/aac selon le navigateur).
+ * Multipart/form-data : ce n'est pas du JSON, d'où un appel réseau dédié.
+ * L'audio n'est ni journalisé ni conservé côté Luminae.
+ */
+export async function transcribeAudio(audio: Blob, filename = 'dictee.webm'): Promise<string> {
+  const form = new FormData();
+  form.append('model', TRANSCRIBE_MODEL);
+  form.append('file', audio, filename);
+
+  const res = await fetch(`${API_BASE}/audio/transcriptions`, {
+    method: 'POST',
+    // Pas de Content-Type manuel : fetch pose lui-même la frontière multipart.
+    headers: { Authorization: `Bearer ${apiKey()}` },
+    body: form
+  });
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Mistral transcriptions ${res.status} : ${text.slice(0, 300)}`);
+  }
+  const data = await res.json().catch(() => null);
+  return (data?.text ?? '').toString().trim();
 }
 
 /** Génération d'un embedding (1024 dimensions) pour un texte. */

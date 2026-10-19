@@ -86,10 +86,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [charCount, setCharCount] = useState(0);
 
-  // Saisie vocale native (Web Speech API)
-  const [speechSupported, setSpeechSupported] = useState(false);
-  const [isListening, setIsListening] = useState(false);
-  const speechRecRef = useRef<any>(null);
+  // Dictée vocale « gérée par IA » : enregistrement → transcription Mistral
+  // (Voxtral, UE) + nettoyage LLM. L'audio n'est jamais conservé.
+  const [isRecording, setIsRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     fetch('/api/agent/canned', { cache: 'no-store' })
@@ -98,22 +102,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       .catch(() => {});
   }, []);
 
+  // Libère le micro et le MediaRecorder si le composant est démonté en cours d'enregistrement.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const SpeechRec =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRec) {
-        setSpeechSupported(true);
-      }
-    }
     return () => {
-      try {
-        speechRecRef.current?.stop?.();
-      } catch {}
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {}
+      }
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      if (maxRecordTimerRef.current) clearTimeout(maxRecordTimerRef.current);
     };
   }, []);
-
-  const [interimSpeech, setInterimSpeech] = useState('');
 
   const syncEmpty = useCallback(() => {
     const el = editorRef.current;
@@ -153,97 +154,96 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     [syncEmpty]
   );
 
+  const stopRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
+      try {
+        rec.stop();
+      } catch {}
+    }
+  }, []);
+
+  async function transcribeBlob(blob: Blob) {
+    setTranscribing(true);
+    try {
+      const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+      const fd = new FormData();
+      fd.append('audio', blob, `dictee.${ext}`);
+      const res = await fetch('/api/agent/transcribe', { method: 'POST', body: fd });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setUploadError(j.error ?? 'La transcription a échoué.');
+        return;
+      }
+      const text = (j.text ?? '').trim();
+      if (text) {
+        const current = (editorRef.current?.textContent ?? '').trim();
+        insertTextAtCursor(`${current.length > 0 ? ' ' : ''}${text}`);
+        onTyping(true);
+      }
+    } catch {
+      setUploadError('La transcription a échoué.');
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
   async function toggleVoiceDictation() {
     if (typeof window === 'undefined') return;
-    if (isListening) {
-      try {
-        speechRecRef.current?.stop?.();
-      } catch {}
-      setIsListening(false);
-      setInterimSpeech('');
+    if (isRecording) {
+      stopRecording();
       return;
     }
+    if (transcribing) return;
 
-    const SpeechRec =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) {
-      setUploadError(
-        'La dictée vocale native nécessite Google Chrome, Microsoft Edge ou Safari.'
-      );
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setUploadError('La dictée vocale n’est pas prise en charge par ce navigateur.');
       return;
     }
 
     setUploadError(null);
 
-    // Demander explicitement l'accès au micro pour débloquer la permission navigateur si nécessaire
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        stream.getTracks().forEach((t) => t.stop());
-      } catch {
-        setUploadError(
-          'Accès au microphone refusé. Veuillez autoriser le microphone dans la barre d’adresse du navigateur.'
-        );
-        return;
-      }
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setUploadError(
+        'Accès au microphone refusé. Autorisez le microphone dans la barre d’adresse du navigateur.'
+      );
+      return;
     }
 
-    try {
-      const rec = new SpeechRec();
-      rec.lang = 'fr-FR';
-      rec.continuous = true;
-      rec.interimResults = true;
-      rec.onstart = () => {
-        setIsListening(true);
-        setInterimSpeech('');
-      };
-      rec.onresult = (event: any) => {
-        let finalChunk = '';
-        let interimChunk = '';
-        const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0;
-        for (let i = startIdx; i < (event.results?.length ?? 0); i++) {
-          const res = event.results[i];
-          const t = (res?.[0]?.transcript || '').trim();
-          if (!t) continue;
-          if (res.isFinal) {
-            finalChunk += (finalChunk ? ' ' : '') + t;
-          } else {
-            interimChunk += (interimChunk ? ' ' : '') + t;
-          }
-        }
-        setInterimSpeech(interimChunk);
-        if (finalChunk) {
-          const el = editorRef.current;
-          const currentText = (el?.textContent ?? '').trim();
-          const prefix = currentText.length > 0 ? ' ' : '';
-          insertTextAtCursor(`${prefix}${finalChunk}`);
-          setInterimSpeech('');
-          onTyping(true);
-        }
-      };
-      rec.onerror = (e: any) => {
-        const code = e?.error || '';
-        if (code === 'not-allowed' || code === 'service-not-allowed') {
-          setUploadError(
-            'Microphone bloqué par le navigateur. Autorisez l’accès au micro à gauche de l’URL.'
-          );
-        } else if (code && code !== 'no-speech' && code !== 'aborted') {
-          setUploadError(`Erreur de dictée vocale (${code}).`);
-        }
-        setIsListening(false);
-        setInterimSpeech('');
-      };
-      rec.onend = () => {
-        setIsListening(false);
-        setInterimSpeech('');
-      };
-      speechRecRef.current = rec;
-      rec.start();
-    } catch {
-      setUploadError('Impossible de démarrer la reconnaissance vocale sur ce navigateur.');
-      setIsListening(false);
-      setInterimSpeech('');
-    }
+    micStreamRef.current = stream;
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+    const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
+    const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    mediaRecorderRef.current = rec;
+    audioChunksRef.current = [];
+
+    rec.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+    };
+    rec.onstop = () => {
+      if (maxRecordTimerRef.current) {
+        clearTimeout(maxRecordTimerRef.current);
+        maxRecordTimerRef.current = null;
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+      setIsRecording(false);
+      const blob = new Blob(audioChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+      audioChunksRef.current = [];
+      if (blob.size > 0) void transcribeBlob(blob);
+    };
+    rec.onerror = () => {
+      setIsRecording(false);
+      setUploadError('L’enregistrement a échoué.');
+    };
+
+    rec.start();
+    setIsRecording(true);
+    // Borne la durée : coût Mistral et taille de l'envoi.
+    maxRecordTimerRef.current = setTimeout(stopRecording, 120_000);
   }
 
   useImperativeHandle(ref, () => ({
@@ -509,11 +509,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             type="button"
             onMouseDown={(e) => e.preventDefault()}
             onClick={toggleVoiceDictation}
-            title={isListening ? 'Écoute vocale active… Cliquez pour arrêter' : 'Dicter la réponse à la voix'}
-            aria-label={isListening ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
+            disabled={transcribing}
+            title={
+              isRecording
+                ? 'Enregistrement en cours… Cliquez pour arrêter et transcrire'
+                : 'Dicter la réponse à la voix (transcription IA)'
+            }
+            aria-label={isRecording ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
             className={cn(
-              'flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition',
-              isListening
+              'flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition disabled:opacity-50',
+              isRecording
                 ? 'bg-coral-50 text-coral-600 border border-coral-300 animate-pulse'
                 : 'text-ink-600 hover:bg-mist hover:text-ink'
             )}
@@ -524,7 +529,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <line x1="12" y1="19" x2="12" y2="23" />
               <line x1="8" y1="23" x2="16" y2="23" />
             </svg>
-            <span className="hidden md:inline">{isListening ? 'Écoute…' : 'Dicter'}</span>
+            <span className="hidden md:inline">
+              {transcribing ? 'Transcription…' : isRecording ? 'Arrêter' : 'Dicter'}
+            </span>
           </button>
           {uploading && <span className="ml-1 text-[11px] text-lagoon-600 font-semibold animate-pulse">Envoi…</span>}
         </div>
@@ -581,22 +588,30 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       </div>
 
-      {/* Indicateur d'écoute vocale en direct */}
-      {isListening && (
+      {/* Enregistrement vocal en cours */}
+      {isRecording && (
         <div className="mb-1.5 flex items-center justify-between rounded-xl border border-coral-300 bg-coral-50 px-3 py-1 text-xs text-coral-600">
           <div className="flex items-center gap-2 min-w-0">
             <span className="h-2 w-2 shrink-0 rounded-full bg-coral-500 animate-ping" />
             <span className="font-semibold truncate">
-              {interimSpeech ? `« ${interimSpeech}… »` : 'Parlez maintenant, votre voix est transcrite en direct…'}
+              Enregistrement en cours… parlez, puis cliquez sur « Arrêter » pour transcrire.
             </span>
           </div>
           <button
             type="button"
-            onClick={toggleVoiceDictation}
+            onClick={stopRecording}
             className="ml-2 shrink-0 rounded bg-white px-2 py-0.5 text-[10.5px] font-bold text-coral-600 border border-coral-300 hover:bg-coral-100"
           >
             Arrêter
           </button>
+        </div>
+      )}
+
+      {/* Transcription IA en cours */}
+      {transcribing && (
+        <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-aurora-300 bg-aurora-100/50 px-3 py-1 text-xs text-lagoon-700">
+          <span className="h-2 w-2 shrink-0 rounded-full bg-lagoon-500 animate-pulse" />
+          <span className="font-semibold">Transcription IA en cours…</span>
         </div>
       )}
 
