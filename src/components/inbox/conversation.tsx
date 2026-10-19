@@ -1145,8 +1145,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       {cobrowseMode === 'dom' && cobrowseViewport?.elementsSummary && cobrowseViewport.elementsSummary.length > 0 ? (
                         <DomWireframeMirror
                           elements={cobrowseViewport.elementsSummary}
-                          viewportWidth={cobrowseViewport.width}
-                          viewportHeight={cobrowseViewport.height}
+                          viewportWidth={cobrowseViewport.viewportWidth}
+                          viewportHeight={cobrowseViewport.viewportHeight}
                         />
                       ) : (cobrowseViewport?.url || conv.source_url) ? (
                         <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
@@ -1596,8 +1596,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               {cobrowseMode === 'dom' && cobrowseViewport?.elementsSummary && cobrowseViewport.elementsSummary.length > 0 ? (
                 <DomWireframeMirror
                   elements={cobrowseViewport.elementsSummary}
-                  viewportWidth={cobrowseViewport.width}
-                  viewportHeight={cobrowseViewport.height}
+                  viewportWidth={cobrowseViewport.viewportWidth}
+                  viewportHeight={cobrowseViewport.viewportHeight}
                   fullscreen
                 />
               ) : (cobrowseViewport?.url || conv.source_url) ? (
