@@ -33,6 +33,7 @@ export async function GET(req: Request) {
         .from('messages')
         .select('conversation_id, content, content_html, sender, internal_note, created_at')
         .in('conversation_id', convIds)
+        .is('deleted_at', null)
         .neq('internal_note', true)
         .order('created_at', { ascending: false })
         .limit(1000)

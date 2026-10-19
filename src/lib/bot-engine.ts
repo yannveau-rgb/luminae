@@ -80,6 +80,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
     .from('messages')
     .select('sender, content')
     .eq('conversation_id', conversationId)
+    .is('deleted_at', null)
     .order('created_at', { ascending: true })
     .limit(30);
 
@@ -333,6 +334,7 @@ async function generateProactiveSummary(conversationId: string): Promise<void> {
     .from('messages')
     .select('sender, content, internal_note')
     .eq('conversation_id', conversationId)
+    .is('deleted_at', null)
     .order('created_at', { ascending: true })
     .limit(25);
 
@@ -360,6 +362,7 @@ async function lastVisitorText(conversationId: string): Promise<string | undefin
     .from('messages')
     .select('content')
     .eq('conversation_id', conversationId)
+    .is('deleted_at', null)
     .eq('sender', 'visitor')
     .order('created_at', { ascending: false })
     .limit(1)

@@ -134,6 +134,9 @@ export type Database = {
           content_html: string | null;
           internal_note: boolean;
           created_at: string;
+          edited_at: string | null;
+          deleted_at: string | null;
+          deleted_by: string | null;
         };
         Insert: {
           id?: string;
@@ -144,6 +147,9 @@ export type Database = {
           content_html?: string | null;
           internal_note?: boolean;
           created_at?: string;
+          edited_at?: string | null;
+          deleted_at?: string | null;
+          deleted_by?: string | null;
         };
         Update: {
           id?: string;
@@ -154,6 +160,9 @@ export type Database = {
           content_html?: string | null;
           internal_note?: boolean;
           created_at?: string;
+          edited_at?: string | null;
+          deleted_at?: string | null;
+          deleted_by?: string | null;
         };
         Relationships: [];
       };

@@ -37,6 +37,7 @@ interface UiMessage {
   content_html?: string | null;
   created_at: string;
   agent_name?: string | null;
+  edited_at?: string | null;
   attachments?: UiAttachment[];
   temp?: boolean;
   failed?: boolean;
@@ -487,6 +488,18 @@ export default function WidgetPage() {
           });
           setTypingFrom(null);
           scrollBottom();
+        })
+        .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: any }) => {
+          // Un message d'agent corrigé par le conseiller : on met à jour la bulle
+          // sur place (jamais un nouveau message, aucune notification sonore).
+          if (!payload?.id || payload.internal_note) return;
+          const msg = payload as UiMessage;
+          setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, ...msg } : m)));
+        })
+        .on('broadcast', { event: 'message:delete' }, ({ payload }: { payload: any }) => {
+          const id = payload?.id;
+          if (!id) return;
+          setMessages((prev) => prev.filter((m) => m.id !== id));
         })
         .on('broadcast', { event: 'message:stream' }, ({ payload }: { payload: any }) => {
           if (payload?.done) {
@@ -1243,6 +1256,14 @@ export default function WidgetPage() {
                         </>
                       )}
                     </div>
+                  </div>
+                )}
+                {m.sender === 'agent' && m.edited_at && (
+                  <div
+                    className="mt-1.5 text-[10px] italic text-ink-400"
+                    title={`Modifié le ${new Date(m.edited_at).toLocaleString('fr-FR')}`}
+                  >
+                    Message modifié par le conseiller
                   </div>
                 )}
               </MessageRow>

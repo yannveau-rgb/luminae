@@ -104,6 +104,7 @@ export async function POST(req: Request) {
         .from('messages')
         .select('*')
         .eq('conversation_id', active.id)
+        .is('deleted_at', null)
         .neq('internal_note', true)
         .order('created_at', { ascending: true });
       messages = msgs ?? [];

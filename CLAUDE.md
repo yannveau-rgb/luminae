@@ -110,6 +110,13 @@ le lien de confidentialité n'apparaît jamais dans le widget (la valeur ressort
 `undefined` puis `null`), et enregistrer ce champ depuis le back-office échoue.
 À passer avant de considérer S-11 comme livré.
 
+`0016_message_edits.sql` ajoute `messages.edited_at` (mention « modifié » lors
+de l'édition), `messages.deleted_at` et `messages.deleted_by` (suppression
+logique d'un message d'agent, traçable : qui / quand / quel contenu, conservé
+jusqu'à la purge). **Migration requise avant déploiement** : la lecture des
+messages (widget, boîte de réception, contexte IA, statistiques) filtre
+désormais sur `deleted_at is null` ; sans la colonne, ces lectures échouent.
+
 ### Variables d'environnement à poser sur Vercel
 
 `.env.local` ne part pas sur Vercel. Deux manquantes :

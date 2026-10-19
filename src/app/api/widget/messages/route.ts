@@ -271,6 +271,7 @@ export async function POST(req: Request) {
       .from('messages')
       .select('*')
       .eq('conversation_id', conv.id)
+      .is('deleted_at', null)
       .neq('internal_note', true)
       .order('created_at', { ascending: false })
       .limit(200);

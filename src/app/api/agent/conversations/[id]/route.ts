@@ -27,6 +27,7 @@ async function maybeSummarize(conv: Conversation): Promise<string | null> {
     .from('messages')
     .select('sender, content, internal_note')
     .eq('conversation_id', conv.id)
+    .is('deleted_at', null)
     .order('created_at', { ascending: true });
   const relevant = (msgs ?? []).filter((m) => !m.internal_note && (m.sender === 'visitor' || m.sender === 'bot'));
   if (relevant.length < SUMMARY_MIN_MESSAGES) return null;
@@ -66,7 +67,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
     const [{ data: visitor }, { data: msgs }, { data: agents }, { data: assignee }] = await Promise.all([
       db.from('visitors').select('id, display_name, created_at, last_seen_at').eq('id', conv.visitor_id).maybeSingle(),
-      db.from('messages').select('*').eq('conversation_id', conv.id).order('created_at', { ascending: true }),
+      db.from('messages').select('*').eq('conversation_id', conv.id).is('deleted_at', null).order('created_at', { ascending: true }),
       db.from('agents').select('id, full_name'),
       conv.assigned_agent_id
         ? db.from('agents').select('id, full_name').eq('id', conv.assigned_agent_id).maybeSingle()

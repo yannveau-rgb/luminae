@@ -145,7 +145,197 @@ export async function POST(req: Request) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
-    console.error('[agent/messages]', err);
+    console.error('[agent/messages POST]', err);
     return NextResponse.json({ error: 'Le message n’a pas pu être envoyé.' }, { status: 500 });
+  }
+}
+
+/**
+ * PATCH /api/agent/messages
+ * Édition en temps réel d'un message envoyé (ou d'une note interne) :
+ * met à jour le message en base et diffuse `message:update` au correspondant.
+ */
+export async function PATCH(req: Request) {
+  try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
+    const agent = await requireAgent();
+    const body = await req.json().catch(() => ({}));
+    const { messageId, content, contentHtml } = body as {
+      messageId?: string;
+      content?: string;
+      contentHtml?: string;
+    };
+
+    if (!messageId || typeof messageId !== 'string') {
+      return NextResponse.json({ error: 'Identifiant du message manquant.' }, { status: 400 });
+    }
+
+    const rawHtml = (contentHtml ?? '').toString();
+    const safeHtml = rawHtml ? sanitizeHtml(rawHtml).slice(0, 8000) : '';
+    const text = (safeHtml ? htmlToText(safeHtml) : (content ?? '').toString().trim()).slice(0, 4000);
+    if (!text) {
+      return NextResponse.json({ error: 'Le message ne peut pas être vide.' }, { status: 400 });
+    }
+
+    const db = supabaseAdmin();
+    const { data: existing } = await db
+      .from('messages')
+      .select('*')
+      .eq('id', messageId)
+      .maybeSingle();
+
+    if (!existing) {
+      return NextResponse.json({ error: 'Message introuvable.' }, { status: 404 });
+    }
+    // Seuls les messages d'agent sont modifiables : l'auteur, ou un admin (modération).
+    if (existing.sender !== 'agent' || (existing.agent_id !== agent.id && agent.role !== 'admin')) {
+      return NextResponse.json({ error: 'Vous ne pouvez modifier que vos propres messages.' }, { status: 403 });
+    }
+    if (existing.deleted_at) {
+      return NextResponse.json({ error: 'Ce message a été supprimé.' }, { status: 410 });
+    }
+
+    // Contenu édité (texte + rendu riche éventuel).
+    const patch = {
+      content: text,
+      content_html: safeHtml && safeHtml !== text ? safeHtml : null
+    };
+
+    // `edited_at` alimente la mention « modifié » chez le correspondant.
+    const { data: updated, error: upErr } = await db
+      .from('messages')
+      .update({ ...patch, edited_at: new Date().toISOString() })
+      .eq('id', messageId)
+      .select('*')
+      .single();
+
+    if (upErr || !updated) {
+      throw new Error(upErr?.message ?? 'Échec de la modification.');
+    }
+
+    const { data: rawFiles } = await db
+      .from('attachments')
+      .select('*')
+      .eq('message_id', updated.id);
+    const signedFiles = await signAttachments((rawFiles ?? []) as Attachment[]);
+
+    let authorName = agent.full_name;
+    if (updated.agent_id && updated.agent_id !== agent.id) {
+      const { data: author } = await db.from('agents').select('full_name').eq('id', updated.agent_id).maybeSingle();
+      authorName = author?.full_name ?? null;
+    }
+    const enriched = {
+      ...updated,
+      agent_name: formatAgentPublicName(authorName),
+      attachments: signedFiles
+    };
+
+    // L'édition ne change pas l'ordre des messages, mais elle doit rafraîchir
+    // l'horodatage de la conversation — sinon la boîte de réception ne remonte
+    // pas la conversation modifiée (bulle « dernier message » figée).
+    const now = new Date().toISOString();
+    await db.from('conversations').update({ updated_at: now }).eq('id', updated.conversation_id);
+
+    if (updated.internal_note) {
+      await broadcast(`conv:internal:${updated.conversation_id}`, 'message:update', enriched);
+    } else {
+      await broadcast(`conv:${updated.conversation_id}`, 'message:update', enriched);
+    }
+    await broadcast(`conv:${updated.conversation_id}`, 'conversation:update', {
+      id: updated.conversation_id,
+      updated_at: now
+    });
+    await broadcast('inbox:all', 'inbox:update', { conversation_id: updated.conversation_id });
+
+    return NextResponse.json({ message: enriched });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    console.error('[agent/messages PATCH]', err);
+    return NextResponse.json({ error: 'Impossible de modifier ce message.' }, { status: 500 });
+  }
+}
+
+/**
+ * DELETE /api/agent/messages
+ * Suppression en temps réel d'un message (ou d'une note interne).
+ *
+ * Suppression LOGIQUE (`deleted_at` / `deleted_by`) : la ligne est conservée
+ * pour la traçabilité (qui, quand, quel contenu) et simplement écartée des
+ * listes par un filtre `deleted_at is null`. Elle est effacée définitivement
+ * lors de la purge de conservation, en cascade avec la conversation. Diffuse
+ * `message:delete` pour que le message s'efface immédiatement chez le
+ * correspondant.
+ */
+export async function DELETE(req: Request) {
+  try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
+    const agent = await requireAgent();
+    const url = new URL(req.url);
+    let messageId = url.searchParams.get('id') ?? '';
+    if (!messageId) {
+      const body = await req.json().catch(() => ({}));
+      messageId = typeof body.messageId === 'string' ? body.messageId : '';
+    }
+
+    if (!messageId) {
+      return NextResponse.json({ error: 'Identifiant du message manquant.' }, { status: 400 });
+    }
+
+    const db = supabaseAdmin();
+    const { data: existing } = await db
+      .from('messages')
+      .select('id, conversation_id, internal_note, sender, agent_id, deleted_at')
+      .eq('id', messageId)
+      .maybeSingle();
+
+    if (!existing) {
+      return NextResponse.json({ error: 'Message introuvable.' }, { status: 404 });
+    }
+    if (existing.sender !== 'agent' || (existing.agent_id !== agent.id && agent.role !== 'admin')) {
+      return NextResponse.json({ error: 'Vous ne pouvez supprimer que vos propres messages.' }, { status: 403 });
+    }
+    // Idempotent : rejouer une suppression déjà faite n'est pas une erreur.
+    if (existing.deleted_at) {
+      return NextResponse.json({ ok: true, id: existing.id });
+    }
+
+    const now = new Date().toISOString();
+    const { error: delErr } = await db
+      .from('messages')
+      .update({ deleted_at: now, deleted_by: agent.id })
+      .eq('id', existing.id);
+    if (delErr) {
+      throw new Error(delErr.message);
+    }
+
+    // La suppression ne change pas l'ordre des messages mais doit rafraîchir
+    // l'horodatage de la conversation (aperçu « dernier message » de la boîte).
+    await db.from('conversations').update({ updated_at: now }).eq('id', existing.conversation_id);
+
+    const deletePayload = { id: existing.id, conversation_id: existing.conversation_id };
+    if (existing.internal_note) {
+      await broadcast(`conv:internal:${existing.conversation_id}`, 'message:delete', deletePayload);
+    } else {
+      await broadcast(`conv:${existing.conversation_id}`, 'message:delete', deletePayload);
+    }
+    await broadcast(`conv:${existing.conversation_id}`, 'conversation:update', {
+      id: existing.conversation_id,
+      updated_at: now
+    });
+    await broadcast('inbox:all', 'inbox:update', { conversation_id: existing.conversation_id });
+
+    return NextResponse.json({ ok: true, id: existing.id });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    console.error('[agent/messages DELETE]', err);
+    return NextResponse.json({ error: 'Impossible de supprimer ce message.' }, { status: 500 });
   }
 }

@@ -2,7 +2,7 @@
 
 /** Espace de travail de conversation haute performance : fil, actions intelligentes, Copilot RAG et tiroir contexte. */
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import Link from 'next/link';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb, TypingDots } from '@/components/widget/parts';
@@ -20,6 +20,24 @@ interface TeamMember {
   role: string;
 }
 
+/** Convertit un texte brut en HTML sûr (échappement + sauts de ligne). */
+function texteVersHtml(text: string): string {
+  return text
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/\n/g, '<br/>');
+}
+
+/** Texte exploitable d'un HTML — sert à refuser un message vide (balises seules). */
+function htmlEnTexte(html: string): string {
+  return html
+    .replace(/<[^>]*>/g, '')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .trim();
+}
+
 export function ConversationView({ conversationId, agent }: { conversationId: string; agent: Agent }) {
   const supabase = supabaseBrowser();
   const [conv, setConv] = useState<Conversation | null>(null);
@@ -33,6 +51,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDrawer, setShowDrawer] = useState(true);
+
+  // Édition / suppression d'un message d'agent (répercutée en temps réel chez le visiteur).
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState('');
+  const [busyMessageId, setBusyMessageId] = useState<string | null>(null);
 
   // Co-navigation en direct (DOM Co-browsing RGPD)
   const [cobrowseStatus, setCobrowseStatus] = useState<'idle' | 'requested' | 'active' | 'rejected'>('idle');
@@ -174,6 +197,15 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         append(payload);
       })
         .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
+        .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
+          // Les notes internes transitent par `conv:internal:` (fuite RGPD sinon).
+          if (payload?.internal_note || !payload?.id) return;
+          setMessages((ms) => ms.map((m) => (m.id === payload.id ? { ...m, ...payload } : m)));
+        })
+        .on('broadcast', { event: 'message:delete' }, ({ payload }: { payload: { id?: string } }) => {
+          if (!payload?.id) return;
+          setMessages((ms) => ms.filter((m) => m.id !== payload.id));
+        })
         .on('broadcast', { event: 'conversation:update' }, ({ payload }: { payload: Partial<Conversation> }) => {
           setConv((c) => (c ? { ...c, ...payload } : c));
         })
@@ -205,6 +237,14 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       internalCh = supabase.channel(`conv:internal:${conversationId}`);
       internalCh
         .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
+        .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
+          if (!payload?.id) return;
+          setMessages((ms) => ms.map((m) => (m.id === payload.id ? { ...m, ...payload } : m)));
+        })
+        .on('broadcast', { event: 'message:delete' }, ({ payload }: { payload: { id?: string } }) => {
+          if (!payload?.id) return;
+          setMessages((ms) => ms.filter((m) => m.id !== payload.id));
+        })
         .subscribe();
     })();
 
@@ -362,6 +402,76 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       if (j.conversation) setConv(j.conversation);
     }
     setSending(false);
+  }
+
+  // ── Édition / suppression d'un message déjà envoyé ────────────────────────
+  function startEdit(m: Message) {
+    setError(null);
+    setEditingId(m.id);
+    // On repart du HTML existant pour préserver gras / listes / liens ;
+    // à défaut, on convertit le texte brut en HTML sûr.
+    setEditDraft(m.content_html ?? texteVersHtml(m.content ?? ''));
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setEditDraft('');
+  }
+
+  async function saveEdit(messageId: string) {
+    const hasText = htmlEnTexte(editDraft).length > 0;
+    if (!hasText || busyMessageId) return;
+    setBusyMessageId(messageId);
+    setError(null);
+    try {
+      const res = await fetch('/api/agent/messages', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messageId, contentHtml: editDraft })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(j.error ?? 'Impossible de modifier ce message.');
+        return;
+      }
+      if (j.message) {
+        setMessages((ms) => ms.map((m) => (m.id === messageId ? { ...m, ...j.message } : m)));
+      }
+      setEditingId(null);
+      setEditDraft('');
+    } catch {
+      setError('Impossible de modifier ce message.');
+    } finally {
+      setBusyMessageId(null);
+    }
+  }
+
+  async function deleteMessage(m: Message) {
+    if (busyMessageId) return;
+    const label = m.internal_note ? 'cette note interne' : 'ce message';
+    if (
+      !window.confirm(
+        `Supprimer ${label} ? Il disparaîtra aussi chez le correspondant. La suppression est tracée (auteur et date) et le contenu reste conservé pour l'audit jusqu'à la purge.`
+      )
+    ) {
+      return;
+    }
+    setBusyMessageId(m.id);
+    setError(null);
+    try {
+      const res = await fetch(`/api/agent/messages?id=${encodeURIComponent(m.id)}`, { method: 'DELETE' });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(j.error ?? 'Impossible de supprimer ce message.');
+        return;
+      }
+      setMessages((ms) => ms.filter((x) => x.id !== m.id));
+      if (editingId === m.id) cancelEdit();
+    } catch {
+      setError('Impossible de supprimer ce message.');
+    } finally {
+      setBusyMessageId(null);
+    }
   }
 
   // Copilot IA
@@ -784,7 +894,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             return (
               <div key={m.id} className="animate-msg-in">
                 {newDay && m.created_at && <DayDivider iso={m.created_at} />}
-                <MessageRow m={m} feedback={feedback?.[m.id]} onMakeArticle={openArticleDraft} />
+                <MessageRow
+                  m={m}
+                  feedback={feedback?.[m.id]}
+                  onMakeArticle={openArticleDraft}
+                  canManage={m.sender === 'agent' && (m.agent_id === agent.id || agent.role === 'admin')}
+                  editing={editingId === m.id}
+                  editDraft={editDraft}
+                  onChangeDraft={setEditDraft}
+                  onStartEdit={startEdit}
+                  onCancelEdit={cancelEdit}
+                  onSaveEdit={saveEdit}
+                  onDelete={deleteMessage}
+                  busy={busyMessageId === m.id}
+                />
               </div>
             );
           })}
@@ -1699,11 +1822,29 @@ function DomWireframeMirror({
 function MessageRow({
   m,
   feedback,
-  onMakeArticle
+  onMakeArticle,
+  canManage = false,
+  editing = false,
+  editDraft = '',
+  onChangeDraft,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
+  onDelete,
+  busy = false
 }: {
   m: Message;
   feedback?: string;
   onMakeArticle?: (m: Message) => void;
+  canManage?: boolean;
+  editing?: boolean;
+  editDraft?: string;
+  onChangeDraft?: (value: string) => void;
+  onStartEdit?: (m: Message) => void;
+  onCancelEdit?: () => void;
+  onSaveEdit?: (id: string) => void;
+  onDelete?: (m: Message) => void;
+  busy?: boolean;
 }) {
   const [translatedText, setTranslatedText] = useState<string | null>(null);
   const [detectedLang, setDetectedLang] = useState<string>('Auto');
@@ -1837,21 +1978,53 @@ function MessageRow({
               )}
             </div>
             <div className="flex items-center gap-1.5 text-[10.5px] font-mono text-sun-600">
+              {m.edited_at && (
+                <span
+                  className="italic"
+                  title={`Modifiée le ${new Date(m.edited_at).toLocaleString('fr-FR')}`}
+                >
+                  (modifiée)
+                </span>
+              )}
               <span>{formatTime(m.created_at)}</span>
               <span className="rounded bg-sun-100 px-1.5 py-0.5 text-[9.5px] font-bold border border-sun-300/60">ÉQUIPE SEULEMENT</span>
             </div>
           </div>
 
-          <div className="text-xs leading-relaxed text-ink font-sans">
-            {m.content_html ? (
-              <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
-            ) : m.content ? (
-              <p className="whitespace-pre-wrap">{m.content}</p>
-            ) : null}
-          </div>
+          {editing ? (
+            <MessageEditBox
+              initialHtml={editDraft}
+              onChange={onChangeDraft}
+              onSave={() => onSaveEdit?.(m.id)}
+              onCancel={onCancelEdit}
+              busy={busy}
+            />
+          ) : (
+            <>
+              <div className="text-xs leading-relaxed text-ink font-sans">
+                {m.content_html ? (
+                  <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
+                ) : m.content ? (
+                  <p className="whitespace-pre-wrap">{m.content}</p>
+                ) : null}
+              </div>
 
-          {m.attachments && m.attachments.length > 0 && (
-            <AttachmentList attachments={m.attachments} light={false} />
+              {m.attachments && m.attachments.length > 0 && (
+                <AttachmentList attachments={m.attachments} light={false} />
+              )}
+
+              {canManage && (
+                <div className="mt-2 flex items-center justify-end gap-2 border-t border-sun-300/60 pt-1.5 text-[10.5px]">
+                  <MessageActions
+                    m={m}
+                    onStartEdit={onStartEdit}
+                    onDelete={onDelete}
+                    busy={busy}
+                    dark={false}
+                  />
+                </div>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -1886,14 +2059,26 @@ function MessageRow({
           </div>
         )}
 
-        {m.content_html ? (
-          <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
-        ) : m.content ? (
-          <p className="whitespace-pre-wrap">{m.content}</p>
-        ) : null}
+        {editing ? (
+          <MessageEditBox
+            initialHtml={editDraft}
+            onChange={onChangeDraft}
+            onSave={() => onSaveEdit?.(m.id)}
+            onCancel={onCancelEdit}
+            busy={busy}
+          />
+        ) : (
+          <>
+            {m.content_html ? (
+              <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
+            ) : m.content ? (
+              <p className="whitespace-pre-wrap">{m.content}</p>
+            ) : null}
 
-        {m.attachments && m.attachments.length > 0 && (
-          <AttachmentList attachments={m.attachments} light={isAgent} />
+            {m.attachments && m.attachments.length > 0 && (
+              <AttachmentList attachments={m.attachments} light={isAgent} />
+            )}
+          </>
         )}
 
         <div
@@ -1914,14 +2099,37 @@ function MessageRow({
             </span>
           )}
 
-          {isAgent && onMakeArticle && (
-            <button
-              onClick={() => onMakeArticle(m)}
-              className="ml-auto opacity-0 group-hover:opacity-100 focus-visible:opacity-100 text-white/90 underline-offset-2 transition hover:text-white hover:underline"
-              title="Enregistrer cette solution dans la base de connaissances"
-            >
-              + En faire un article
-            </button>
+          {isAgent && (
+            <div className="ml-auto flex items-center gap-2">
+              {m.edited_at && (
+                <span
+                  className="italic text-white/70"
+                  title={`Modifié le ${new Date(m.edited_at).toLocaleString('fr-FR')}`}
+                >
+                  (modifié)
+                </span>
+              )}
+              <div className="flex items-center gap-2 opacity-0 transition group-hover:opacity-100 focus-within:opacity-100">
+                {canManage && !editing && (
+                  <MessageActions
+                    m={m}
+                    onStartEdit={onStartEdit}
+                    onDelete={onDelete}
+                    busy={busy}
+                    dark
+                  />
+                )}
+                {onMakeArticle && (
+                  <button
+                    onClick={() => onMakeArticle(m)}
+                    className="text-white/90 underline-offset-2 transition hover:text-white hover:underline"
+                    title="Enregistrer cette solution dans la base de connaissances"
+                  >
+                    + En faire un article
+                  </button>
+                )}
+              </div>
+            </div>
           )}
 
           {m.sender === 'visitor' && (
@@ -1958,6 +2166,178 @@ function MessageRow({
         )}
       </div>
     </div>
+  );
+}
+
+/** Édition en ligne d'un message d'agent : éditeur riche (HTML préservé). */
+function MessageEditBox({
+  initialHtml,
+  onChange,
+  onSave,
+  onCancel,
+  busy
+}: {
+  initialHtml: string;
+  onChange?: (value: string) => void;
+  onSave: () => void;
+  onCancel?: () => void;
+  busy: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  // Initialisé une seule fois : la valeur initiale ne doit pas réécraser la saisie.
+  const [empty, setEmpty] = useState(() => htmlEnTexte(initialHtml).length === 0);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    el.innerHTML = initialHtml;
+    el.focus();
+    // Place le curseur en fin de contenu (comme une reprise d'édition).
+    const selection = window.getSelection();
+    if (selection) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  function sync() {
+    const html = ref.current?.innerHTML ?? '';
+    onChange?.(html);
+    setEmpty(htmlEnTexte(html).length === 0);
+  }
+
+  function exec(command: string) {
+    ref.current?.focus();
+    document.execCommand(command, false);
+    sync();
+  }
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-1">
+        <EditToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
+          <span className="text-xs font-bold">B</span>
+        </EditToolButton>
+        <EditToolButton label="Italique (Ctrl+I)" onClick={() => exec('italic')}>
+          <span className="font-serif text-xs italic">I</span>
+        </EditToolButton>
+        <EditToolButton label="Liste à puces" onClick={() => exec('insertUnorderedList')}>
+          <span className="text-xs">•</span>
+        </EditToolButton>
+        <EditToolButton label="Liste numérotée" onClick={() => exec('insertOrderedList')}>
+          <span className="text-xs">1.</span>
+        </EditToolButton>
+      </div>
+      <div
+        ref={ref}
+        contentEditable
+        role="textbox"
+        aria-multiline="true"
+        aria-label="Modifier le message"
+        suppressContentEditableWarning
+        onInput={sync}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape') onCancel?.();
+          if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) {
+            e.preventDefault();
+            onSave();
+          }
+        }}
+        className="rich-content min-h-[64px] w-full overflow-y-auto rounded-xl border border-mist-300 bg-white px-3 py-2 text-xs leading-relaxed text-ink outline-none focus:border-lagoon-400"
+      />
+      <div className="flex items-center justify-end gap-2">
+        <span className="mr-auto text-[10px] text-ink-400">
+          Ctrl/Cmd + Entrée pour enregistrer · Échap pour annuler
+        </span>
+        <button
+          type="button"
+          onClick={onCancel}
+          className="rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-ink-600 transition hover:bg-mist"
+        >
+          Annuler
+        </button>
+        <button
+          type="button"
+          onClick={onSave}
+          disabled={busy || empty}
+          className="rounded-lg bg-lagoon-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-40"
+        >
+          {busy ? 'Enregistrement…' : 'Enregistrer'}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** Bouton de mise en forme de l'éditeur : n'arrache pas la sélection au clic. */
+function EditToolButton({
+  label,
+  onClick,
+  children
+}: {
+  label: string;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      onMouseDown={(e) => e.preventDefault()}
+      onClick={onClick}
+      className="flex h-6 min-w-6 items-center justify-center rounded-md px-1 text-[11px] text-ink-600 transition hover:bg-mist hover:text-ink"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** Micro-actions d'un message : modifier / supprimer (répercutées chez le correspondant). */
+function MessageActions({
+  m,
+  onStartEdit,
+  onDelete,
+  busy,
+  dark
+}: {
+  m: Message;
+  onStartEdit?: (m: Message) => void;
+  onDelete?: (m: Message) => void;
+  busy: boolean;
+  dark: boolean;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onStartEdit?.(m)}
+        className={cn(
+          'font-semibold underline-offset-2 transition hover:underline disabled:opacity-40',
+          dark ? 'text-white/85 hover:text-white' : 'text-lagoon-600 hover:text-lagoon-700'
+        )}
+        title="Modifier ce message : la correction est répercutée chez le correspondant"
+      >
+        Modifier
+      </button>
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onDelete?.(m)}
+        className={cn(
+          'font-semibold underline-offset-2 transition hover:underline disabled:opacity-40',
+          dark ? 'text-white/85 hover:text-coral-300' : 'text-coral-600'
+        )}
+        title="Supprimer ce message : il disparaît aussi chez le correspondant"
+      >
+        Supprimer
+      </button>
+    </>
   );
 }
 

@@ -42,6 +42,7 @@ export async function GET(req: Request) {
       db
         .from('messages')
         .select('conversation_id, content, sender, created_at')
+        .is('deleted_at', null)
         .eq('sender', 'visitor')
         .gte('created_at', from.toISOString())
         .order('created_at', { ascending: true })

@@ -33,6 +33,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       .from('messages')
       .select('sender, content, internal_note, created_at')
       .eq('conversation_id', conv.id)
+      .is('deleted_at', null)
       .order('created_at', { ascending: false })
       .limit(30);
     const messages = ((msgsDesc ?? []).reverse()) as Pick<Message, 'sender' | 'content' | 'internal_note'>[];

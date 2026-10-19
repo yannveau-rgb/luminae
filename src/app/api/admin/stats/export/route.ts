@@ -41,6 +41,7 @@ export async function GET(req: Request) {
       db
         .from('messages')
         .select('id, conversation_id, content, sender, created_at')
+        .is('deleted_at', null)
         .gte('created_at', from.toISOString())
         .order('created_at', { ascending: true }),
       db.from('message_feedback').select('message_id, value').gte('created_at', from.toISOString())

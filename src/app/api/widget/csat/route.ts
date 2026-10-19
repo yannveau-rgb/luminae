@@ -43,6 +43,7 @@ export async function POST(req: Request) {
       .from('messages')
       .select('id')
       .eq('conversation_id', conversationId)
+      .is('deleted_at', null)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();

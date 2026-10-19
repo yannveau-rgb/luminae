@@ -69,6 +69,12 @@ export interface Message {
   content_html: string | null;
   internal_note: boolean;
   created_at: string;
+  /** Horodatage de la dernière édition par l'agent (mention « modifié »). */
+  edited_at?: string | null;
+  /** Suppression logique : la ligne reste en base mais est écartée des listes. */
+  deleted_at?: string | null;
+  /** Agent ayant procédé à la suppression (traçabilité). */
+  deleted_by?: string | null;
   attachments?: Attachment[];
   agent_name?: string | null;
 }
