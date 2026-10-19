@@ -113,6 +113,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     };
   }, []);
 
+  const [interimSpeech, setInterimSpeech] = useState('');
+
   const syncEmpty = useCallback(() => {
     const el = editorRef.current;
     const text = el?.textContent ?? '';
@@ -121,54 +123,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setEmpty(!el || len === 0);
   }, []);
 
-  function toggleVoiceDictation() {
-    if (typeof window === 'undefined') return;
-    if (isListening) {
-      try {
-        speechRecRef.current?.stop?.();
-      } catch {}
-      setIsListening(false);
-      return;
-    }
-    const SpeechRec =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) return;
-
-    try {
-      const rec = new SpeechRec();
-      rec.lang = (typeof navigator !== 'undefined' && navigator.language) || 'fr-FR';
-      rec.continuous = false;
-      rec.interimResults = false;
-      rec.onstart = () => setIsListening(true);
-      rec.onresult = (event: any) => {
-        const transcript = Array.from(event.results || [])
-          .map((r: any) => r?.[0]?.transcript || '')
-          .join(' ')
-          .trim();
-        if (transcript) {
-          const el = editorRef.current;
-          if (el) {
-            el.focus();
-            const prefix = (el.textContent ?? '').trim().length > 0 ? ' ' : '';
-            document.execCommand('insertText', false, `${prefix}${transcript}`);
-            syncEmpty();
-            onTyping(true);
-          }
-        }
-      };
-      rec.onerror = () => setIsListening(false);
-      rec.onend = () => setIsListening(false);
-      speechRecRef.current = rec;
-      rec.start();
-    } catch {
-      setIsListening(false);
-    }
-  }
-
-  useImperativeHandle(ref, () => ({
-    insertText(text: string) {
+  const insertTextAtCursor = useCallback(
+    (textToInsert: string) => {
       const el = editorRef.current;
-      if (!el) return;
+      if (!el || !textToInsert) return;
       el.focus();
       const sel = window.getSelection();
       if (sel && (sel.rangeCount === 0 || !el.contains(sel.getRangeAt(0).startContainer))) {
@@ -178,8 +136,119 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         sel.removeAllRanges();
         sel.addRange(range);
       }
-      document.execCommand('insertText', false, text);
+      const before = el.textContent ?? '';
+      const ok = document.execCommand('insertText', false, textToInsert);
+      if (!ok || (el.textContent ?? '') === before) {
+        el.appendChild(document.createTextNode(textToInsert));
+        if (sel) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          range.collapse(false);
+          sel.removeAllRanges();
+          sel.addRange(range);
+        }
+      }
       syncEmpty();
+    },
+    [syncEmpty]
+  );
+
+  async function toggleVoiceDictation() {
+    if (typeof window === 'undefined') return;
+    if (isListening) {
+      try {
+        speechRecRef.current?.stop?.();
+      } catch {}
+      setIsListening(false);
+      setInterimSpeech('');
+      return;
+    }
+
+    const SpeechRec =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setUploadError(
+        'La dictée vocale native nécessite Google Chrome, Microsoft Edge ou Safari.'
+      );
+      return;
+    }
+
+    setUploadError(null);
+
+    // Demander explicitement l'accès au micro pour débloquer la permission navigateur si nécessaire
+    if (navigator.mediaDevices?.getUserMedia) {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        stream.getTracks().forEach((t) => t.stop());
+      } catch {
+        setUploadError(
+          'Accès au microphone refusé. Veuillez autoriser le microphone dans la barre d’adresse du navigateur.'
+        );
+        return;
+      }
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'fr-FR';
+      rec.continuous = true;
+      rec.interimResults = true;
+      rec.onstart = () => {
+        setIsListening(true);
+        setInterimSpeech('');
+      };
+      rec.onresult = (event: any) => {
+        let finalChunk = '';
+        let interimChunk = '';
+        const startIdx = typeof event.resultIndex === 'number' ? event.resultIndex : 0;
+        for (let i = startIdx; i < (event.results?.length ?? 0); i++) {
+          const res = event.results[i];
+          const t = (res?.[0]?.transcript || '').trim();
+          if (!t) continue;
+          if (res.isFinal) {
+            finalChunk += (finalChunk ? ' ' : '') + t;
+          } else {
+            interimChunk += (interimChunk ? ' ' : '') + t;
+          }
+        }
+        setInterimSpeech(interimChunk);
+        if (finalChunk) {
+          const el = editorRef.current;
+          const currentText = (el?.textContent ?? '').trim();
+          const prefix = currentText.length > 0 ? ' ' : '';
+          insertTextAtCursor(`${prefix}${finalChunk}`);
+          setInterimSpeech('');
+          onTyping(true);
+        }
+      };
+      rec.onerror = (e: any) => {
+        const code = e?.error || '';
+        if (code === 'not-allowed' || code === 'service-not-allowed') {
+          setUploadError(
+            'Microphone bloqué par le navigateur. Autorisez l’accès au micro à gauche de l’URL.'
+          );
+        } else if (code && code !== 'no-speech' && code !== 'aborted') {
+          setUploadError(`Erreur de dictée vocale (${code}).`);
+        }
+        setIsListening(false);
+        setInterimSpeech('');
+      };
+      rec.onend = () => {
+        setIsListening(false);
+        setInterimSpeech('');
+      };
+      speechRecRef.current = rec;
+      rec.start();
+    } catch {
+      setUploadError('Impossible de démarrer la reconnaissance vocale sur ce navigateur.');
+      setIsListening(false);
+      setInterimSpeech('');
+    }
+  }
+
+  useImperativeHandle(ref, () => ({
+    insertText(text: string) {
+      insertTextAtCursor(text);
     },
     focus() {
       editorRef.current?.focus();
@@ -436,28 +505,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
           </ToolButton>
-          {speechSupported && (
-            <button
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={toggleVoiceDictation}
-              title={isListening ? 'Écoute vocale active… Cliquez pour arrêter' : 'Dicter la réponse à la voix'}
-              aria-label={isListening ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
-              className={cn(
-                'flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold transition',
-                isListening
-                  ? 'bg-coral-50 text-coral-600 border border-coral-300 animate-pulse'
-                  : 'text-ink-600 hover:bg-mist hover:text-ink'
-              )}
-            >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="23" />
-                <line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
-            </button>
-          )}
+          <button
+            type="button"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={toggleVoiceDictation}
+            title={isListening ? 'Écoute vocale active… Cliquez pour arrêter' : 'Dicter la réponse à la voix'}
+            aria-label={isListening ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
+            className={cn(
+              'flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition',
+              isListening
+                ? 'bg-coral-50 text-coral-600 border border-coral-300 animate-pulse'
+                : 'text-ink-600 hover:bg-mist hover:text-ink'
+            )}
+          >
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+              <line x1="8" y1="23" x2="16" y2="23" />
+            </svg>
+            <span className="hidden md:inline">{isListening ? 'Écoute…' : 'Dicter'}</span>
+          </button>
           {uploading && <span className="ml-1 text-[11px] text-lagoon-600 font-semibold animate-pulse">Envoi…</span>}
         </div>
 
@@ -512,6 +580,25 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </button>
         </div>
       </div>
+
+      {/* Indicateur d'écoute vocale en direct */}
+      {isListening && (
+        <div className="mb-1.5 flex items-center justify-between rounded-xl border border-coral-300 bg-coral-50 px-3 py-1 text-xs text-coral-600">
+          <div className="flex items-center gap-2 min-w-0">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-coral-500 animate-ping" />
+            <span className="font-semibold truncate">
+              {interimSpeech ? `« ${interimSpeech}… »` : 'Parlez maintenant, votre voix est transcrite en direct…'}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={toggleVoiceDictation}
+            className="ml-2 shrink-0 rounded bg-white px-2 py-0.5 text-[10.5px] font-bold text-coral-600 border border-coral-300 hover:bg-coral-100"
+          >
+            Arrêter
+          </button>
+        </div>
+      )}
 
       {/* Erreur d'upload éventuelle */}
       {uploadError && (
