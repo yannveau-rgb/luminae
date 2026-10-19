@@ -24,7 +24,7 @@ export interface FlowNode {
   position: { x: number; y: number };
   data: {
     // Déclencheur
-    triggerType?: 'intent_detected' | 'message_received' | 'page_visited' | 'after_hours' | 'conversation_created' | 'conversation_escalated';
+    triggerType?: 'intent_detected' | 'message_received' | 'page_visited' | 'after_hours' | 'conversation_created' | 'conversation_escalated' | 'cart_abandoned';
     triggerValue?: string; // ex: 'tech_support', 'pricing', '/panier'
     keywords?: string[];
     // Message
