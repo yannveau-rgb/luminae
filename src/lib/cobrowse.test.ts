@@ -38,9 +38,9 @@ console.log('✓ Normalisation des coordonnées de pointage validée');
 
 // 4. Anonymisation du nom de famille des conseillers
 import { formatAgentPublicName, sanitizeElementsSummary } from './cobrowse.ts';
-assert.equal(formatAgentPublicName('Yann Veau'), 'Yann V.');
+assert.equal(formatAgentPublicName('Camille Martin'), 'Camille M.');
 assert.equal(formatAgentPublicName('Marie-Claire Dupont'), 'Marie-Claire D.');
-assert.equal(formatAgentPublicName('Yann'), 'Yann');
+assert.equal(formatAgentPublicName('Camille'), 'Camille');
 assert.equal(formatAgentPublicName(''), 'Votre conseiller');
 assert.equal(formatAgentPublicName(null), 'Votre conseiller');
 console.log('✓ Anonymisation du nom de famille validée (prénom + initiale uniquement)');

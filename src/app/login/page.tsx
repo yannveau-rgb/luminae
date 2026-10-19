@@ -272,7 +272,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="yann.veau@gmail.com"
+                  placeholder="prenom.nom@entreprise.fr"
                 />
               </label>
 
@@ -367,7 +367,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="yann.veau@gmail.com"
+                  placeholder="prenom.nom@entreprise.fr"
                 />
               </label>
 
@@ -404,7 +404,7 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="yann.veau@gmail.com"
+                  placeholder="prenom.nom@entreprise.fr"
                 />
               </label>
 

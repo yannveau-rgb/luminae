@@ -224,7 +224,7 @@ La gestion de l'équipe (création d'agents/admins et suppression sécurisée) s
 
 La réinitialisation de mot de passe est accessible en self-service sur `/login` via le lien « Oublié ? », ou par lien magique de connexion directe.
 
-Comptes administrateurs actuels : `yann.veau@evaluo.eu` et `yann.veau@gmail.com`, tous deux liés à leur `auth_user_id`.
+Les comptes administrateurs doivent être liés à leur `auth_user_id` dans `public.agents`.
 
 ## Pièges connus
 

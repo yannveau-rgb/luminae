@@ -131,7 +131,7 @@ export function sanitizeNormalizedCoords(x: number, y: number): { x: number; y: 
 /**
  * Formate le nom d'un conseiller pour le public / visiteur afin de protéger son anonymat.
  * Règle : JAMAIS de nom de famille complet communiqué au visiteur.
- * Affiche uniquement le prénom (ex. "Yann V." ou "Yann" si un seul mot).
+ * Affiche uniquement le prénom (ex. "Camille D." ou "Camille" si un seul mot).
  */
 export function formatAgentPublicName(fullName?: string | null): string {
   if (!fullName || typeof fullName !== 'string') return 'Votre conseiller';
