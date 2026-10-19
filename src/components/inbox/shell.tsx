@@ -580,7 +580,7 @@ export function InboxShell({
             {/* ── Colonne Liste des conversations ─────────────────────────────────── */}
             <aside
               className={cn(
-                'flex w-full shrink-0 flex-col border-r border-mist-300 bg-white md:w-[330px] lg:w-[360px]',
+                'flex w-full shrink-0 flex-col border-r border-mist-300 bg-white md:w-[270px] lg:w-[295px]',
                 selectedId ? 'hidden md:flex' : 'flex'
               )}
             >

@@ -504,9 +504,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/* ── Section Centrale : Fil de discussion & Composeur ───────────────── */}
       <section className="flex min-w-0 flex-1 flex-col bg-mist">
-        {/* En-tête de commande haute précision */}
-        <header className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 border-b border-mist-300/80 bg-white px-4 py-3 md:px-6 shadow-sm">
-          <div className="flex min-w-0 flex-1 items-center gap-3">
+        {/* En-tête de commande compact (1 seule ligne, sans écrasement) */}
+        <header className="flex shrink-0 items-center justify-between gap-2 border-b border-mist-300/80 bg-white px-3.5 py-2 md:px-5 shadow-2xs">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">
             <Link
               href="/inbox"
               aria-label="Retour"
@@ -517,19 +517,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </svg>
             </Link>
 
-            <Avatar name={visitor?.display_name ?? 'Visiteur'} size={38} />
+            <Avatar name={visitor?.display_name ?? 'Visiteur'} size={32} className="shrink-0" />
 
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5 min-w-0">
                 <span className="truncate font-display text-sm font-bold text-ink">
                   {visitor?.display_name ?? 'Visiteur anonyme'}
                 </span>
-                <StatusBadge status={conv.status} />
+                <span className="shrink-0">
+                  <StatusBadge status={conv.status} />
+                </span>
 
                 {visitorSentiment && (
                   <span
                     className={cn(
-                      'hidden sm:inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-bold border shadow-sm',
+                      'hidden xl:inline-flex shrink-0 items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold border',
                       visitorSentiment.cls
                     )}
                     title={`Sentiment client estimé par l'IA : ${visitorSentiment.label}`}
@@ -542,50 +544,43 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 {csatScore && (
                   <span
                     title={`Satisfaction client : ${csatScore}/5`}
-                    className="inline-flex items-center gap-1 rounded-full bg-sun-100 px-2.5 py-0.5 text-xs font-bold text-sun-700 border border-sun-300 shadow-sm animate-fade-in"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-full bg-sun-100 px-2 py-0.5 text-[10.5px] font-bold text-sun-700 border border-sun-300"
                   >
                     <span>⭐</span>
-                    <span>CSAT {csatScore}/5</span>
+                    <span>{csatScore}/5</span>
                   </span>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 text-[11px] text-ink-400 mt-0.5">
-                <span>
-                  {assignedName ? `Assignée à ${assignedName}` : canTake ? 'Non assignée' : 'En cours'}
-                  {conv.escalated_at ? ` · escaladée ${timeAgo(conv.escalated_at)}` : ''}
-                </span>
-                {(conv.os || conv.browser) && (
-                  <span className="rounded bg-mist-200 px-1.5 py-0.5 text-[10px] text-ink-600 font-mono">
-                    {conv.os} · {conv.browser}
-                  </span>
-                )}
-              </div>
+              <p className="truncate text-[11px] text-ink-400">
+                {assignedName ? `Assignée à ${assignedName}` : canTake ? 'Non assignée' : 'En cours'}
+                {conv.escalated_at ? ` · escaladée ${timeAgo(conv.escalated_at)}` : ''}
+              </p>
             </div>
           </div>
 
-          {/* Cluster d'actions rapides */}
-          <div className="flex shrink-0 items-center gap-2">
+          {/* Cluster d'actions rapides compact */}
+          <div className="flex shrink-0 items-center gap-1.5">
             {detectedPhone && (
               <a
                 href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
                 title={`Lancer un appel Quicktalk vers ${detectedPhone}`}
-                className="flex items-center gap-1.5 rounded-xl border border-lagoon-300 bg-lagoon-50 px-3 py-2 text-xs font-semibold text-lagoon-700 shadow-sm transition hover:bg-lagoon-100 hover:border-lagoon-400"
+                className="hidden lg:flex items-center gap-1 rounded-lg border border-lagoon-300 bg-lagoon-50 px-2.5 py-1.5 text-xs font-semibold text-lagoon-700 transition hover:bg-lagoon-100"
               >
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                   <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
                 </svg>
-                <span>Appeler ({detectedPhone})</span>
+                <span>{detectedPhone}</span>
               </a>
             )}
 
             {canTake && (
               <button
                 onClick={() => doAction('take')}
-                className="flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
+                className="flex items-center gap-1 rounded-lg bg-lagoon-600 px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition hover:bg-lagoon-500"
               >
                 <span>⚡</span>
-                <span>Prendre en charge</span>
+                <span>Prendre</span>
               </button>
             )}
 
@@ -594,10 +589,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <select
                   value=""
                   onChange={(e) => e.target.value && doAction('assign', e.target.value)}
-                  className="rounded-xl border border-mist-300 bg-white px-3 py-2 text-xs text-ink-600 outline-none hover:border-lagoon-400 transition"
-                  title="Assigner"
+                  className="max-w-[115px] truncate rounded-lg border border-mist-300 bg-white px-2 py-1.5 text-xs text-ink-600 outline-none hover:border-lagoon-400 transition"
+                  title="Assigner à un conseiller"
                 >
-                  <option value="">Assigner à…</option>
+                  <option value="">Assigner…</option>
                   {team.map((t) => (
                     <option key={t.id} value={t.id}>
                       {t.full_name ?? t.id}
@@ -607,7 +602,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                 <button
                   onClick={() => doAction('resolve')}
-                  className="flex items-center gap-1 rounded-xl border border-mist-300 bg-white px-3 py-2 text-xs font-semibold text-ink transition hover:border-lagoon-300 hover:text-lagoon-700 hover:bg-lagoon-50/50"
+                  className="flex items-center gap-1 rounded-lg border border-mist-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-lagoon-300 hover:text-lagoon-700 hover:bg-lagoon-50/50"
                 >
                   <span>✓</span>
                   <span>Résoudre</span>
@@ -616,7 +611,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             ) : (
               <button
                 onClick={() => doAction('reopen')}
-                className="rounded-xl border border-mist-300 bg-white px-3 py-2 text-xs font-semibold text-ink transition hover:border-lagoon-300"
+                className="rounded-lg border border-mist-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-ink transition hover:border-lagoon-300"
               >
                 Rouvrir
               </button>
@@ -627,7 +622,6 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               disabled={cobrowseBusy}
               onClick={async () => {
                 if (cobrowseStatus === 'active') {
-                  // Arrêter la session
                   setCobrowseBusy(true);
                   try {
                     await fetch('/api/agent/cobrowse', {
@@ -640,7 +634,6 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   } catch {}
                   setCobrowseBusy(false);
                 } else if (cobrowseStatus === 'idle' || cobrowseStatus === 'rejected') {
-                  // Demander la session
                   setCobrowseBusy(true);
                   try {
                     await fetch('/api/agent/cobrowse', {
@@ -654,7 +647,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 }
               }}
               className={cn(
-                'flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold shadow-sm transition disabled:opacity-50',
+                'flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition disabled:opacity-50',
                 cobrowseStatus === 'active'
                   ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
                   : cobrowseStatus === 'requested'
@@ -664,12 +657,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               title="Lancer une assistance en direct avec co-navigation (RGPD compliant)"
             >
               <span>🖥️</span>
-              <span>
+              <span className="hidden sm:inline">
                 {cobrowseStatus === 'active'
-                  ? 'Co-navigation en direct'
+                  ? 'Co-écran actif'
                   : cobrowseStatus === 'requested'
-                  ? 'En attente accord…'
-                  : 'Assistance en direct'}
+                  ? 'Attente…'
+                  : 'Co-écran'}
               </span>
             </button>
 
@@ -677,7 +670,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               type="button"
               onClick={() => setShowDrawer(!showDrawer)}
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-xl border transition',
+                'flex h-8 w-8 items-center justify-center rounded-lg border transition',
                 showDrawer
                   ? 'border-lagoon-300 bg-lagoon-50 text-lagoon-700'
                   : 'border-mist-300 bg-white text-ink-400 hover:text-ink'
@@ -695,17 +688,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
         {/* Bannière Co-navigation active */}
         {cobrowseStatus === 'active' && (
-          <div className="border-b border-lagoon-300 bg-lagoon-50/90 px-5 py-2.5 flex items-center justify-between text-xs text-ink-900">
-            <div className="flex items-center gap-2">
-              <span className="h-2.5 w-2.5 rounded-full bg-lagoon-500 animate-pulse" />
-              <span className="font-bold">Session d&apos;assistance interactive active</span>
+          <div className="shrink-0 border-b border-lagoon-300 bg-lagoon-50/90 px-4 py-1.5 flex items-center justify-between text-xs text-ink-900">
+            <div className="flex items-center gap-2 min-w-0">
+              <span className="h-2 w-2 shrink-0 rounded-full bg-lagoon-500 animate-pulse" />
+              <span className="font-bold truncate">Assistance interactive active</span>
               {cobrowseViewport?.url && (
-                <span className="text-[11px] font-mono text-lagoon-700 truncate max-w-sm">
+                <span className="text-[11px] font-mono text-lagoon-700 truncate max-w-xs hidden sm:inline">
                   ({cobrowseViewport.url})
                 </span>
               )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex shrink-0 items-center gap-2">
               <button
                 type="button"
                 onClick={() => {
@@ -714,7 +707,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 }}
                 className="font-medium text-lagoon-700 underline hover:text-ink"
               >
-                {cobrowseScreenOpen ? 'Réduire l’écran visiteur' : 'Agrandir l’écran visiteur'}
+                {cobrowseScreenOpen ? 'Réduire' : 'Agrandir'}
               </button>
               <button
                 type="button"
@@ -729,7 +722,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     setCobrowseViewport(null);
                   } catch {}
                 }}
-                className="rounded-lg bg-coral-600 px-2 py-1 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
+                className="rounded-md bg-coral-600 px-2 py-0.5 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
               >
                 Terminer
               </button>
@@ -739,19 +732,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
         {/* Résumé automatique de prise en charge */}
         {conv.summary && (
-          <div className="flex items-start gap-2.5 border-b border-aurora-300/60 bg-gradient-to-r from-aurora-100/50 to-white px-5 py-2.5">
-            <span className="text-sm">✨</span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[10px] font-bold uppercase tracking-wider text-lagoon-700">
-                Résumé d&apos;escalade IA
-              </p>
-              <p className="text-xs leading-relaxed text-ink-700 mt-0.5">{conv.summary}</p>
-            </div>
+          <div className="shrink-0 flex items-start gap-2 border-b border-aurora-300/60 bg-gradient-to-r from-aurora-100/50 to-white px-4 py-2">
+            <span className="text-xs mt-0.5">✨</span>
+            <p className="text-xs leading-snug text-ink-700 line-clamp-2">
+              <span className="font-bold text-lagoon-700 mr-1.5">Résumé IA :</span>
+              {conv.summary}
+            </p>
           </div>
         )}
 
-        {/* Fil de discussion */}
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-5 py-4 space-y-2">
+        {/* Fil de discussion (espace maximal garanti) */}
+        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-5 space-y-2">
           {messages.map((m, i) => {
             if (!m) return null;
             const prev = messages[i - 1];
@@ -778,110 +769,87 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           )}
         </div>
 
-        {/* Dock d'assistance Copilot IA */}
-        {!resolved && (
-          <div className="border-t border-mist-300/80 bg-gradient-to-b from-mist-50 to-white px-4 py-2.5">
-            {!copilotOpen ? (
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <button
-                  onClick={runCopilot}
-                  disabled={copilotBusy}
-                  className="inline-flex items-center gap-2 rounded-xl border border-aurora-300 bg-white px-3.5 py-2 text-xs font-semibold text-lagoon-700 shadow-sm transition hover:bg-aurora-100/50 hover:shadow-glow-sm disabled:opacity-50"
-                >
-                  <span>✨</span>
-                  <span>{copilotBusy ? 'Génération en cours…' : 'Suggérer une réponse Copilot IA'}</span>
-                </button>
-                {messages.length > 0 &&
-                  messages[messages.length - 1]?.sender === 'visitor' &&
-                  (conv.status === 'waiting' || conv.status === 'assigned') && (
-                    <span className="inline-flex items-center gap-1.5 rounded-full bg-aurora-100/70 px-2.5 py-1 text-[10.5px] font-semibold text-lagoon-700 border border-aurora-300">
-                      <span className="h-1.5 w-1.5 rounded-full bg-lagoon-500 animate-pulse" />
-                      Question client en attente · Copilot prêt
-                    </span>
-                  )}
-              </div>
-            ) : (
-              <div className="animate-slide-up rounded-2xl border border-aurora-300/80 bg-white p-4 shadow-glow-sm">
-                <div className="mb-2 flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span className="flex h-5 w-5 items-center justify-center rounded-md bg-aurora-100 text-xs">
-                      ✨
-                    </span>
-                    <span className="font-display text-xs font-bold uppercase tracking-wider text-lagoon-700">
-                      Copilot Luminae · Mistral AI (RAG Hybride)
-                    </span>
-                  </div>
-                  <button
-                    onClick={() => setCopilotOpen(false)}
-                    className="rounded-lg p-1 text-xs text-ink-400 hover:bg-mist hover:text-ink"
-                  >
-                    Masquer
-                  </button>
+        {/* Panneau de suggestion Copilot IA (affiché uniquement lorsqu'il est ouvert) */}
+        {!resolved && copilotOpen && (
+          <div className="shrink-0 border-t border-aurora-300/80 bg-aurora-100/30 px-3.5 py-2.5 animate-slide-up">
+            <div className="rounded-xl border border-aurora-300/80 bg-white p-3 shadow-glow-sm">
+              <div className="mb-1.5 flex items-center justify-between">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs">✨</span>
+                  <span className="font-display text-[11px] font-bold uppercase tracking-wider text-lagoon-700">
+                    Suggestion Copilot IA (RAG Hybride)
+                  </span>
                 </div>
-
-                {copilotBusy ? (
-                  <div className="flex items-center gap-2 py-3 text-xs text-ink-500">
-                    <TypingDots accent="#0B7A6E" />
-                    <span>L&apos;IA analyse la conversation et extrait les articles pertinents…</span>
-                  </div>
-                ) : (
-                  <>
-                    <p className="whitespace-pre-wrap rounded-xl bg-mist-50 p-3.5 text-xs leading-relaxed text-ink-800 border border-mist-200">
-                      {copilotText}
-                    </p>
-
-                    {copilotSources.length > 0 && (
-                      <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-xs text-ink-500">
-                        <span className="text-[10.5px] font-semibold uppercase text-ink-400">Sources :</span>
-                        {copilotSources.map((s) => (
-                          <span
-                            key={s.id}
-                            className="inline-flex items-center gap-1 rounded-lg border border-mist-300 bg-white px-2 py-0.5 text-[11px] text-ink-700 shadow-sm font-medium"
-                          >
-                            📖 {s.title}
-                          </span>
-                        ))}
-                      </div>
-                    )}
-
-                    <div className="mt-3.5 flex flex-wrap items-center gap-2">
-                      <button
-                        onClick={insertCopilot}
-                        disabled={!copilotText}
-                        className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-40"
-                      >
-                        Insérer dans l&apos;éditeur &rarr;
-                      </button>
-                      <button
-                        onClick={sendCopilotNow}
-                        disabled={!copilotText || sending}
-                        className="rounded-xl border border-lagoon-300 bg-lagoon-50 px-3.5 py-2 text-xs font-semibold text-lagoon-700 transition hover:bg-lagoon-100 disabled:opacity-40"
-                      >
-                        ⚡ Insérer &amp; Envoyer
-                      </button>
-                      <button
-                        onClick={runCopilot}
-                        className="rounded-xl border border-mist-300 bg-white px-3.5 py-2 text-xs font-medium text-ink-600 transition hover:bg-mist"
-                      >
-                        Régénérer
-                      </button>
-                    </div>
-                  </>
-                )}
+                <button
+                  onClick={() => setCopilotOpen(false)}
+                  className="rounded-md px-1.5 py-0.5 text-[11px] text-ink-400 hover:bg-mist hover:text-ink"
+                >
+                  ✕ Fermer
+                </button>
               </div>
-            )}
+
+              {copilotBusy ? (
+                <div className="flex items-center gap-2 py-2 text-xs text-ink-500">
+                  <TypingDots accent="#0B7A6E" />
+                  <span>Analyse de la conversation et des articles…</span>
+                </div>
+              ) : (
+                <>
+                  <p className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg bg-mist-50 p-2.5 text-xs leading-relaxed text-ink-800 border border-mist-200">
+                    {copilotText}
+                  </p>
+
+                  {copilotSources.length > 0 && (
+                    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10.5px] text-ink-500">
+                      <span className="font-semibold uppercase text-ink-400">Sources :</span>
+                      {copilotSources.map((s) => (
+                        <span
+                          key={s.id}
+                          className="inline-flex items-center gap-1 rounded border border-mist-300 bg-white px-1.5 py-0.5 text-[10.5px] text-ink-700 font-medium"
+                        >
+                          📖 {s.title}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                    <button
+                      onClick={insertCopilot}
+                      disabled={!copilotText}
+                      className="rounded-lg bg-lagoon-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-40"
+                    >
+                      Insérer dans l&apos;éditeur &rarr;
+                    </button>
+                    <button
+                      onClick={sendCopilotNow}
+                      disabled={!copilotText || sending}
+                      className="rounded-lg border border-lagoon-300 bg-lagoon-50 px-2.5 py-1.5 text-xs font-semibold text-lagoon-700 transition hover:bg-lagoon-100 disabled:opacity-40"
+                    >
+                      ⚡ Envoyer direct
+                    </button>
+                    <button
+                      onClick={runCopilot}
+                      className="rounded-lg border border-mist-300 bg-white px-2.5 py-1.5 text-xs font-medium text-ink-600 transition hover:bg-mist"
+                    >
+                      Régénérer
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
           </div>
         )}
 
-        {/* Composeur de message */}
+        {/* Composeur de message compact & unifié */}
         <div
           className={cn(
-            'border-t px-4 py-3 transition-colors',
+            'shrink-0 border-t px-3.5 py-2 transition-colors',
             noteMode ? 'border-sun-300 bg-sun-50/70' : 'border-mist-300 bg-white'
           )}
         >
           {resolved ? (
-            <div className="flex items-center justify-center gap-3 py-2 text-xs text-ink-500">
+            <div className="flex items-center justify-center gap-3 py-1.5 text-xs text-ink-500">
               <span>Conversation résolue.</span>
               <button
                 onClick={() => doAction('reopen')}
@@ -892,35 +860,16 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </div>
           ) : (
             <>
-              <div className="mb-2 flex items-center gap-1.5">
-                <button
-                  onClick={() => setNoteMode(false)}
-                  className={cn(
-                    'rounded-xl px-3 py-1.5 text-xs font-semibold transition',
-                    !noteMode ? 'bg-ink text-white shadow-sm' : 'text-ink-500 hover:bg-mist'
-                  )}
-                >
-                  Répondre au client
-                </button>
-                <button
-                  onClick={() => setNoteMode(true)}
-                  className={cn(
-                    'flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-semibold transition',
-                    noteMode ? 'bg-sun-600 text-white shadow-sm' : 'text-ink-500 hover:bg-mist'
-                  )}
-                >
-                  <span>🔒</span>
-                  <span>Note interne (équipe)</span>
-                </button>
-                {error && <span className="ml-2 text-xs text-coral-600 font-medium">{error}</span>}
-              </div>
-
+              {error && <p className="mb-1 text-xs text-coral-600 font-medium">{error}</p>}
               <Composer
                 ref={composerRef}
                 conversationId={conversationId}
                 visitorName={visitor?.display_name ?? 'Visiteur'}
                 agentName={agent.full_name ?? ''}
                 noteMode={noteMode}
+                onToggleNoteMode={setNoteMode}
+                onRunCopilot={runCopilot}
+                copilotBusy={copilotBusy}
                 sending={sending}
                 onSubmit={send}
                 onTyping={onTyping}
@@ -941,14 +890,14 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           />
           <aside
             className={cn(
-              'fixed inset-y-0 right-0 z-50 flex flex-col border-l border-mist-300 bg-white p-4 shadow-2xl xl:static xl:shadow-none xl:z-auto xl:bg-mist-50/50 overflow-y-auto space-y-3.5 transition-all duration-200 animate-slide-left',
+              'fixed inset-y-0 right-0 z-50 flex flex-col border-l border-mist-300 bg-white p-3.5 shadow-2xl xl:static xl:shadow-none xl:z-auto xl:bg-mist-50/50 overflow-y-auto space-y-3 transition-all duration-200 animate-slide-left',
               cobrowseStatus === 'active' && cobrowseScreenOpen
-                ? 'w-[480px] max-w-[95vw]'
-                : 'w-[310px] max-w-[85vw]'
+                ? 'w-[440px] max-w-[95vw]'
+                : 'w-[265px] max-w-[85vw]'
             )}
           >
             {/* Header du panneau */}
-            <div className="flex items-center justify-between pb-2.5 border-b border-mist-200">
+            <div className="flex items-center justify-between pb-2 border-b border-mist-200">
               <div className="flex items-center gap-2">
                 <span className="font-display text-xs font-bold uppercase tracking-wider text-ink-700">
                   Profil Visiteur
@@ -967,33 +916,31 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </button>
             </div>
 
-            {/* Carte 1 : Identité Principale */}
-            <div className="rounded-2xl border border-mist-300/80 bg-white p-4 text-center shadow-panel">
-              <div className="mx-auto flex justify-center">
-                <Avatar name={visitor?.display_name ?? 'Visiteur'} size={48} />
-              </div>
-              <h4 className="mt-2.5 font-display text-sm font-bold text-ink truncate">
-                {visitor?.display_name ?? 'Visiteur anonyme'}
-              </h4>
-              <div className="mt-1 flex items-center justify-center gap-1.5">
-                <StatusBadge status={conv.status} />
+            {/* Carte 1 : Identité Principale (compacte horizontale) */}
+            <div className="rounded-xl border border-mist-300/80 bg-white p-3 shadow-2xs">
+              <div className="flex items-center gap-2.5">
+                <Avatar name={visitor?.display_name ?? 'Visiteur'} size={36} className="shrink-0" />
+                <div className="min-w-0 flex-1">
+                  <h4 className="font-display text-xs font-bold text-ink truncate">
+                    {visitor?.display_name ?? 'Visiteur anonyme'}
+                  </h4>
+                  <div className="mt-0.5 flex items-center gap-1.5">
+                    <StatusBadge status={conv.status} />
+                  </div>
+                </div>
               </div>
 
               {detectedPhone && (
-                <div className="mt-3.5 pt-3 border-t border-mist-100">
+                <div className="mt-2.5 pt-2.5 border-t border-mist-100">
                   <div className="flex items-center justify-between text-[11px] mb-1">
-                    <span className="text-ink-400 font-medium">Téléphone détecté</span>
-                    <span className="text-[10px] font-bold text-lagoon-700 bg-lagoon-50 px-1.5 py-0.5 rounded">Quicktalk</span>
+                    <span className="text-ink-400 font-medium">Téléphone</span>
+                    <span className="font-mono text-xs font-bold text-ink">{detectedPhone}</span>
                   </div>
-                  <p className="font-mono text-xs font-bold text-ink">{detectedPhone}</p>
                   <a
                     href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
-                    className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-xl bg-lagoon-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-lagoon-500"
+                    className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-lagoon-500"
                   >
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
-                    </svg>
-                    <span>Appeler via Quicktalk</span>
+                    <span>📞 Appeler via Quicktalk</span>
                   </a>
                 </div>
               )}
@@ -1291,7 +1238,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               {conv.escalated_at && (
                 <div className="rounded-xl bg-aurora-100/60 p-2 border border-aurora-300 text-xs">
                   <span className="block text-[10px] text-lagoon-700 font-bold uppercase">Escalade vers agent</span>
-                  <span className="font-semibold text-ink-800">Il y a {timeAgo(conv.escalated_at)}</span>
+                  <span className="font-semibold text-ink-800">{timeAgo(conv.escalated_at)}</span>
                 </div>
               )}
             </div>

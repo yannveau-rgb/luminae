@@ -29,6 +29,9 @@ interface ComposerProps {
   visitorName: string;
   agentName: string;
   noteMode: boolean;
+  onToggleNoteMode?: (note: boolean) => void;
+  onRunCopilot?: () => void;
+  copilotBusy?: boolean;
   sending: boolean;
   onSubmit: (payload: { contentHtml: string; attachments: PendingAttachment[] }) => void;
   onTyping: (on: boolean) => void;
@@ -49,7 +52,18 @@ function formatBytes(bytes: number): string {
 }
 
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
-  { conversationId, visitorName, agentName, noteMode, sending, onSubmit, onTyping },
+  {
+    conversationId,
+    visitorName,
+    agentName,
+    noteMode,
+    onToggleNoteMode,
+    onRunCopilot,
+    copilotBusy,
+    sending,
+    onSubmit,
+    onTyping
+  },
   ref
 ) {
   const editorRef = useRef<HTMLDivElement>(null);
@@ -71,7 +85,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [linkText, setLinkText] = useState('');
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [charCount, setCharCount] = useState(0);
-  const [wordCount, setWordCount] = useState(0);
 
   // Saisie vocale native (Web Speech API)
   const [speechSupported, setSpeechSupported] = useState(false);
@@ -104,9 +117,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const el = editorRef.current;
     const text = el?.textContent ?? '';
     const len = text.length;
-    const words = text.trim() ? text.trim().split(/\s+/).length : 0;
     setCharCount(len);
-    setWordCount(words);
     setEmpty(!el || len === 0);
   }, []);
 
@@ -297,7 +308,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setAttachments([]);
     setEmpty(true);
     setCharCount(0);
-    setWordCount(0);
     setUploadError(null);
     onTyping(false);
   }
@@ -332,32 +342,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   return (
     <div className="relative">
-      {/* Bandeau de réassurance Note Privée */}
-      {noteMode && (
-        <div className="mb-2.5 flex items-center justify-between rounded-xl border border-sun-300 bg-sun-100/80 px-3.5 py-1.5 text-xs text-sun-700 shadow-sm animate-fade-in">
-          <div className="flex items-center gap-1.5 font-bold">
-            <span className="text-sm">🔒</span>
-            <span>Note d&apos;équipe confidentielle</span>
-            <span className="font-medium text-sun-600 text-[11px] hidden sm:inline">
-              · Invisible pour le client, enregistrée dans le fil d&apos;activité
-            </span>
-          </div>
-          <span className="rounded bg-sun-100 px-1.5 py-0.5 text-[10px] font-mono font-bold text-sun-700 border border-sun-300">
-            PRIVÉ
-          </span>
-        </div>
-      )}
-
       {/* Picker réponses prédéfinies flottant */}
       {pickerOpen && matches.length > 0 && (
-        <div className="absolute bottom-full left-0 mb-2 w-88 overflow-hidden rounded-2xl border border-mist-300 bg-white shadow-panel z-30 animate-slide-up">
+        <div className="absolute bottom-full left-0 mb-2 w-88 max-w-full overflow-hidden rounded-2xl border border-mist-300 bg-white shadow-panel z-30 animate-slide-up">
           <div className="flex items-center justify-between border-b border-mist-200 px-3.5 py-2 bg-mist-50">
             <span className="text-[10.5px] font-bold uppercase tracking-wider text-ink-500">
               ⚡ Réponses rapides disponibles
             </span>
-            <span className="text-[10px] text-ink-400 font-mono">Entrée ou Tab pour insérer</span>
+            <span className="text-[10px] text-ink-400 font-mono">Entrée ou Tab</span>
           </div>
-          <ul className="divide-y divide-mist-100 max-h-60 overflow-y-auto">
+          <ul className="divide-y divide-mist-100 max-h-56 overflow-y-auto">
             {matches.map((c, i) => (
               <li key={c.id}>
                 <button
@@ -367,7 +361,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     pickCanned(c);
                   }}
                   className={cn(
-                    'block w-full px-3.5 py-2.5 text-left transition',
+                    'block w-full px-3.5 py-2 text-left transition',
                     i === highlight ? 'bg-lagoon-50' : 'hover:bg-mist-50'
                   )}
                 >
@@ -377,7 +371,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     </span>
                     <span className="text-[10px] text-ink-400 font-medium">Insérer</span>
                   </div>
-                  <span className="mt-1 block line-clamp-2 text-xs text-ink-500 leading-relaxed">{c.content}</span>
+                  <span className="mt-0.5 block line-clamp-1 text-xs text-ink-500">{c.content}</span>
                 </button>
               </li>
             ))}
@@ -385,9 +379,36 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       )}
 
-      {/* Barre d'outils haute précision */}
-      <div className="mb-2 flex items-center justify-between border-b border-mist-200 pb-2">
+      {/* Barre d'outils unifiée & compacte (1 seule ligne : Mode + Formatage + Copilot IA + Modèles) */}
+      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
         <div className="flex items-center gap-1">
+          {onToggleNoteMode && (
+            <div className="mr-1 inline-flex rounded-lg border border-mist-300 bg-mist-50 p-0.5">
+              <button
+                type="button"
+                onClick={() => onToggleNoteMode(false)}
+                className={cn(
+                  'rounded-md px-2 py-0.5 text-[11px] font-semibold transition',
+                  !noteMode ? 'bg-ink text-white shadow-2xs' : 'text-ink-500 hover:text-ink'
+                )}
+              >
+                Répondre
+              </button>
+              <button
+                type="button"
+                onClick={() => onToggleNoteMode(true)}
+                className={cn(
+                  'flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition',
+                  noteMode ? 'bg-sun-600 text-white shadow-2xs' : 'text-ink-500 hover:text-ink'
+                )}
+                title="Note privée interne visible uniquement par l'équipe"
+              >
+                <span>🔒</span>
+                <span>Note</span>
+              </button>
+            </div>
+          )}
+
           <ToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
             <span className="font-bold text-xs">B</span>
           </ToolButton>
@@ -410,8 +431,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
             </svg>
           </ToolButton>
-          <span className="mx-1 h-3.5 w-px bg-mist-300" />
-          <ToolButton label="Joindre des fichiers (Images, PDF, Documents)" onClick={() => fileInputRef.current?.click()}>
+          <ToolButton label="Joindre un fichier ou une image" onClick={() => fileInputRef.current?.click()}>
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </svg>
@@ -424,7 +444,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title={isListening ? 'Écoute vocale active… Cliquez pour arrêter' : 'Dicter la réponse à la voix'}
               aria-label={isListening ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
               className={cn(
-                'flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition',
+                'flex h-7 items-center gap-1 rounded-lg px-1.5 text-[11px] font-semibold transition',
                 isListening
                   ? 'bg-coral-50 text-coral-600 border border-coral-300 animate-pulse'
                   : 'text-ink-600 hover:bg-mist hover:text-ink'
@@ -436,18 +456,51 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <line x1="12" y1="19" x2="12" y2="23" />
                 <line x1="8" y1="23" x2="16" y2="23" />
               </svg>
-              <span className="hidden md:inline">{isListening ? 'Écoute…' : 'Dicter'}</span>
             </button>
           )}
-          {uploading && <span className="ml-1 text-[11px] text-lagoon-600 font-semibold animate-pulse">Téléversement en cours…</span>}
+          {uploading && <span className="ml-1 text-[11px] text-lagoon-600 font-semibold animate-pulse">Envoi…</span>}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5">
+          {charCount > 0 && (
+            <span className="text-[10px] text-ink-400 font-mono hidden sm:inline">
+              {charCount} car.
+            </span>
+          )}
+
+          {onRunCopilot && !noteMode && (
+            <button
+              type="button"
+              onClick={onRunCopilot}
+              disabled={copilotBusy}
+              className="inline-flex items-center gap-1 rounded-lg border border-aurora-300 bg-aurora-100/40 px-2.5 py-1 text-[11px] font-bold text-lagoon-700 transition hover:bg-aurora-100 disabled:opacity-50"
+              title="Générer une suggestion de réponse avec Copilot IA"
+            >
+              <span>✨</span>
+              <span>{copilotBusy ? 'Copilot…' : 'Copilot IA'}</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              setPickerOpen((o) => !o);
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-lagoon-700 bg-lagoon-50 hover:bg-lagoon-100 transition border border-lagoon-200"
+            title="Ouvrir les réponses prédéfinies (/)"
+          >
+            <span>⚡</span>
+            <span className="hidden sm:inline">Modèles</span>
+            <kbd className="rounded bg-white px-1 text-[10px] text-ink-500 border border-mist-300 font-mono">/</kbd>
+          </button>
+
           <button
             type="button"
             onClick={() => setExpanded((e) => !e)}
-            className="hidden sm:inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-ink-600 hover:bg-mist transition"
-            title={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie pour les longs textes'}
+            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 hover:bg-mist hover:text-ink transition"
+            title={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
+            aria-label={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
           >
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               {expanded ? (
@@ -456,28 +509,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
               )}
             </svg>
-            <span>{expanded ? 'Réduire' : 'Agrandir'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              setPickerOpen((o) => !o);
-            }}
-            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-bold text-lagoon-700 bg-lagoon-50 hover:bg-lagoon-100 transition border border-lagoon-200"
-            title="Ouvrir les réponses prédéfinies (/)"
-          >
-            <span>⚡</span>
-            <span>Réponses rapides</span>
-            <kbd className="hidden sm:inline rounded bg-white px-1 text-[10px] text-ink-500 border border-mist-300 font-mono shadow-sm">/</kbd>
           </button>
         </div>
       </div>
 
       {/* Erreur d'upload éventuelle */}
       {uploadError && (
-        <div className="mb-2 flex items-center justify-between rounded-xl bg-coral-50 border border-coral-300 px-3.5 py-2 text-xs text-coral-600">
+        <div className="mb-1.5 flex items-center justify-between rounded-xl bg-coral-50 border border-coral-300 px-3 py-1.5 text-xs text-coral-600">
           <span>⚠️ {uploadError}</span>
           <button type="button" onClick={() => setUploadError(null)} className="ml-2 font-bold hover:underline">
             ✕
@@ -487,21 +525,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
       {/* Pièces jointes en attente */}
       {attachments.length > 0 && (
-        <div className="mb-2.5 flex flex-wrap gap-2">
+        <div className="mb-1.5 flex flex-wrap gap-1.5">
           {attachments.map((a, i) => (
             <div
               key={a.storage_path}
-              className="inline-flex items-center gap-2 rounded-xl border border-mist-300 bg-mist-50 px-2.5 py-1.5 text-xs shadow-sm"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-2 py-1 text-xs shadow-2xs"
             >
               <span>{a.mime_type.startsWith('image/') ? '🖼️' : '📄'}</span>
-              <div className="flex flex-col">
-                <span className="font-medium text-ink max-w-[160px] truncate">{a.file_name}</span>
-                <span className="text-[10px] text-ink-400 font-mono">{formatBytes(a.size_bytes)}</span>
-              </div>
+              <span className="font-medium text-ink max-w-[140px] truncate">{a.file_name}</span>
+              <span className="text-[10px] text-ink-400 font-mono">({formatBytes(a.size_bytes)})</span>
               <button
                 type="button"
                 onClick={() => setAttachments((list) => list.filter((_, j) => j !== i))}
-                className="ml-1 text-ink-400 hover:text-coral-600 text-xs font-bold"
+                className="ml-0.5 text-ink-400 hover:text-coral-600 text-xs font-bold"
                 aria-label="Retirer"
               >
                 ✕
@@ -511,8 +547,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       )}
 
-      {/* Zone de texte principale (Extensible avec grand confort de lecture) */}
-      <div className="flex items-end gap-2.5">
+      {/* Zone de texte principale compacte et auto-extensible */}
+      <div className="flex items-end gap-2">
         <div className="relative min-w-0 flex-1">
           <div
             ref={editorRef}
@@ -531,19 +567,19 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onPaste={onPaste}
             onBlur={() => onTyping(false)}
             className={cn(
-              'rich-content w-full overflow-y-auto rounded-2xl border p-3.5 text-sm leading-relaxed text-ink outline-none transition',
+              'rich-content w-full overflow-y-auto rounded-xl border px-3.5 py-2 text-xs sm:text-sm leading-relaxed text-ink outline-none transition',
               noteMode
                 ? 'border-sun-300 bg-sun-50/60 focus:border-sun-500 focus:ring-2 focus:ring-sun-300/30'
                 : 'border-mist-300 bg-white focus:border-lagoon-400 focus:ring-2 focus:ring-lagoon-400/20',
-              expanded ? 'min-h-[220px] max-h-[420px]' : 'min-h-[76px] max-h-64'
+              expanded ? 'min-h-[160px] max-h-[320px]' : 'min-h-[40px] max-h-32'
             )}
             suppressContentEditableWarning
           />
           {empty && (
-            <span className="pointer-events-none absolute left-4 top-3.5 text-sm text-ink-400 leading-relaxed">
+            <span className="pointer-events-none absolute inset-x-3.5 top-2 truncate text-xs sm:text-sm text-ink-400">
               {noteMode
-                ? 'Rédiger une consigne ou une note pour l’équipe… tapez « / » pour insérer un modèle'
-                : 'Rédiger votre réponse au visiteur… tapez « / » pour les réponses rapides, Ctrl+V pour coller une image'}
+                ? 'Note interne réservée à l’équipe… (« / » modèles, Entrée pour enregistrer)'
+                : 'Votre réponse au visiteur… (« / » modèles rapides, Entrée pour envoyer)'}
             </span>
           )}
         </div>
@@ -553,7 +589,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           onClick={submit}
           disabled={sending}
           className={cn(
-            'flex h-12 shrink-0 items-center justify-center gap-2 rounded-2xl px-5 text-sm font-bold text-white shadow-glow-sm transition disabled:opacity-40',
+            'flex h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs sm:text-sm font-bold text-white shadow-glow-sm transition disabled:opacity-40',
             noteMode ? 'bg-sun-600 hover:bg-sun-700' : 'bg-lagoon-600 hover:bg-lagoon-500'
           )}
         >
@@ -562,29 +598,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           ) : (
             <>
               <span>{noteMode ? '🔒 Noter' : 'Envoyer'}</span>
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <line x1="22" y1="2" x2="11" y2="13" />
                 <polygon points="22 2 15 22 11 13 2 9 22 2" />
               </svg>
             </>
           )}
         </button>
-      </div>
-
-      {/* Barre de statut et raccourcis en pied d'éditeur */}
-      <div className="mt-2 flex items-center justify-between text-[11px] text-ink-400">
-        <div className="flex items-center gap-2">
-          {charCount > 0 && (
-            <span>
-              {charCount} caractères · {wordCount} mots
-            </span>
-          )}
-        </div>
-        <div className="flex items-center gap-2">
-          <span><kbd className="rounded bg-mist-100 px-1 py-0.5 font-mono text-[10px] text-ink-600 border border-mist-300">Entrée</kbd> pour envoyer</span>
-          <span>·</span>
-          <span><kbd className="rounded bg-mist-100 px-1 py-0.5 font-mono text-[10px] text-ink-600 border border-mist-300">Maj+Entrée</kbd> saut de ligne</span>
-        </div>
       </div>
 
       {/* Modale d'insertion de lien accessible */}
