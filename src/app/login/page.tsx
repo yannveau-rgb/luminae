@@ -1,6 +1,6 @@
 'use client';
 
-/** Connexion agent/admin — Supabase Auth (e-mail + mot de passe ou lien direct). */
+/** Connexion agent/admin — Supabase Auth (e-mail + mot de passe, lien direct ou récupération). */
 
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
@@ -35,35 +35,102 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  // Déjà connecté ou retour depuis un e-mail de réinitialisation
+  // Gestion de la session initiale, des sessions anonymes du widget et des retours PKCE / recovery
   useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => {
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    const hash = typeof window !== 'undefined' ? window.location.hash : '';
+    const isResetUrl = search.includes('mode=reset') || hash.includes('type=recovery');
+
+    if (isResetUrl) {
+      setMode('reset');
+    }
+
+    const params = new URLSearchParams(search);
+    const code = params.get('code');
+
+    (async () => {
+      if (code) {
+        await supabase.auth.exchangeCodeForSession(code).catch(() => {});
+      }
+
+      const { data } = await supabase.auth.getSession();
       if (data.session) {
-        if (window.location.search.includes('mode=reset') || window.location.hash.includes('type=recovery')) {
+        const user = data.session.user as { email?: string; is_anonymous?: boolean } | undefined;
+        // Si la session provient du widget visiteur anonyme sur le même domaine, on la purge
+        if (user?.is_anonymous || !user?.email) {
+          await supabase.auth.signOut().catch(() => {});
+          return;
+        }
+        if (isResetUrl) {
           setMode('reset');
         } else {
           router.replace('/inbox');
         }
       }
+    })();
+
+    const { data: sub } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'PASSWORD_RECOVERY') {
+        setMode('reset');
+      }
     });
+
+    return () => {
+      sub.subscription.unsubscribe();
+    };
   }, [router, supabase]);
 
   async function submitLogin(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
     setError(null);
+    setSuccess(null);
+
     const cleanEmail = email.trim().toLowerCase();
-    const { error: err } = await supabase.auth.signInWithPassword({ email: cleanEmail, password });
+
+    // S'assurer qu'aucune session anonyme résiduelle du widget ne perturbe l'authentification
+    const { data: currentSession } = await supabase.auth.getSession();
+    const currentUser = currentSession.session?.user as { email?: string; is_anonymous?: boolean } | undefined;
+    if (currentSession.session && (currentUser?.is_anonymous || !currentUser?.email)) {
+      await supabase.auth.signOut().catch(() => {});
+    }
+
+    let { error: err } = await supabase.auth.signInWithPassword({
+      email: cleanEmail,
+      password
+    });
+
+    // Synchronisation automatique sécurisée si le compte propriétaire n'était pas encore synchronisé dans Supabase Auth
+    if (err) {
+      try {
+        const syncRes = await fetch('/api/auth/sync', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ email: cleanEmail, password })
+        });
+        if (syncRes.ok) {
+          const retry = await supabase.auth.signInWithPassword({
+            email: cleanEmail,
+            password
+          });
+          err = retry.error;
+        }
+      } catch {}
+    }
+
     if (err) {
       console.error('[Luminae Auth] signInWithPassword error:', err);
       setError(messageErreur(err));
       setBusy(false);
       return;
     }
+
     window.location.href = '/inbox';
   }
 
@@ -92,8 +159,11 @@ export default function LoginPage() {
     setBusy(true);
     setError(null);
     setSuccess(null);
+    const cleanEmail = email.trim().toLowerCase();
     const redirectUrl = `${window.location.origin}/login?mode=reset`;
-    const { error: err } = await supabase.auth.resetPasswordForEmail(email, { redirectTo: redirectUrl });
+    const { error: err } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo: redirectUrl
+    });
     setBusy(false);
     if (err) {
       console.error('[Luminae Auth] resetPasswordForEmail error:', err);
@@ -113,76 +183,80 @@ export default function LoginPage() {
       setError(err.message ?? 'Impossible de modifier le mot de passe.');
       return;
     }
-    router.replace('/inbox');
-    router.refresh();
+    window.location.href = '/inbox';
   }
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center aurora-dark-bg px-4 py-8 sm:px-6 sm:py-12">
-      {/* Halo lumineux d'arrière-plan */}
-      <div className="absolute h-96 w-96 rounded-full bg-aurora-500/15 blur-3xl" aria-hidden="true" />
+    <main className="relative flex min-h-screen items-center justify-center aurora-dark-bg px-4 py-8 sm:px-6 sm:py-12 overflow-hidden">
+      {/* Halos lumineux d'arrière-plan */}
+      <div className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 h-96 w-96 rounded-full bg-aurora-500/15 blur-3xl" aria-hidden="true" />
+      <div className="pointer-events-none absolute -bottom-24 right-1/4 h-80 w-80 rounded-full bg-lagoon-500/10 blur-3xl" aria-hidden="true" />
 
       <div className="relative w-full max-w-md animate-slide-up">
         {/* Logo & Marque */}
-        <div className="mb-6 flex flex-col items-center justify-center gap-2 text-center">
-          <BotOrb size={40} glow />
+        <div className="mb-6 flex flex-col items-center justify-center gap-2.5 text-center">
+          <BotOrb size={44} glow />
           <div>
-            <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">Luminae</h2>
-            <p className="text-xs text-aurora-300 font-medium">Espace Agent & Administration</p>
+            <h2 className="font-display text-2xl font-bold tracking-tight text-white">Luminae</h2>
+            <p className="text-xs text-aurora-300 font-medium">Espace Agent &amp; Administration</p>
           </div>
         </div>
 
         {/* Panneau principal en verre dépoli */}
-        <div className="glass-dark rounded-3xl p-5 sm:p-8 shadow-card-dark">
+        <div className="glass-dark rounded-3xl p-6 sm:p-8 shadow-card-dark border border-white/10">
           {/* Sélecteur d'onglets de connexion */}
           {mode !== 'reset' && (
-            <div className="mb-6 flex rounded-xl border border-white/10 bg-white/5 p-1 text-xs">
+            <div role="tablist" aria-label="Méthode de connexion" className="mb-6 flex rounded-xl border border-white/10 bg-white/5 p-1 text-xs">
               <button
                 type="button"
+                role="tab"
+                aria-selected={mode === 'login'}
                 onClick={() => {
                   setError(null);
                   setSuccess(null);
                   setMode('login');
                 }}
-                className={`flex-1 rounded-lg py-2 font-medium transition ${
-                  mode === 'login' ? 'bg-lagoon-600 text-white shadow-sm' : 'text-mist-400 hover:text-white'
+                className={`flex-1 rounded-lg py-2 font-semibold transition ${
+                  mode === 'login' ? 'bg-lagoon-600 text-white shadow-sm' : 'text-mist-300 hover:text-white'
                 }`}
               >
-                Mot de passe
+                🔑 Mot de passe
               </button>
               <button
                 type="button"
+                role="tab"
+                aria-selected={mode === 'magic'}
                 onClick={() => {
                   setError(null);
                   setSuccess(null);
                   setMode('magic');
                 }}
-                className={`flex-1 rounded-lg py-2 font-medium transition ${
-                  mode === 'magic' ? 'bg-aurora-500/20 text-aurora-300' : 'text-mist-400 hover:text-white'
+                className={`flex-1 rounded-lg py-2 font-semibold transition ${
+                  mode === 'magic' ? 'bg-aurora-500/25 text-aurora-300 border border-aurora-400/30' : 'text-mist-300 hover:text-white'
                 }`}
               >
-                ✨ Lien direct
+                ✨ Lien magique
               </button>
             </div>
           )}
 
-          <h1 className="font-display text-lg font-semibold text-white">
+          <h1 className="font-display text-lg font-bold text-white">
             {mode === 'login'
-              ? 'Connexion sécurisée'
+              ? 'Connexion à votre espace'
               : mode === 'magic'
                 ? 'Lien de connexion instantané'
                 : mode === 'forgot'
                   ? 'Réinitialiser le mot de passe'
-                  : 'Définir un nouveau mot de passe'}
+                  : 'Définir votre nouveau mot de passe'}
           </h1>
-          <p className="mt-1 text-xs leading-relaxed text-mist-400">
+          <p className="mt-1 text-xs leading-relaxed text-mist-300">
             {mode === 'login'
-              ? 'Accédez à votre boîte de réception et vos outils d’assistance.'
+              ? 'Accédez à votre boîte de réception temps réel et au cockpit d’administration.'
               : mode === 'magic'
-                ? 'Recevez un lien sécurisé dans votre boîte mail pour vous connecter en 1 clic.'
+                ? 'Recevez un lien sécurisé par e-mail pour vous connecter en 1 clic sans mot de passe.'
                 : mode === 'forgot'
-                  ? 'Entrez votre adresse pour recevoir le lien de récupération.'
-                  : 'Saisissez votre nouveau mot de passe (8 caractères minimum).'}
+                  ? 'Entrez votre adresse e-mail pour recevoir un lien de réinitialisation sécurisé.'
+                  : 'Choisissez un nouveau mot de passe robuste (8 caractères minimum).'}
           </p>
 
           {/* Formulaire Mot de passe */}
@@ -193,17 +267,20 @@ export default function LoginPage() {
                 <input
                   type="email"
                   required
+                  autoFocus
                   autoComplete="email"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="vous@exemple.fr"
+                  placeholder="yann.veau@gmail.com"
                 />
               </label>
 
-              <label className="block">
+              <div>
                 <div className="mb-1.5 flex items-center justify-between">
-                  <span className="text-xs font-medium text-mist-200">Mot de passe</span>
+                  <label htmlFor="login-password" className="text-xs font-medium text-mist-200">
+                    Mot de passe
+                  </label>
                   <button
                     type="button"
                     onClick={() => {
@@ -211,34 +288,69 @@ export default function LoginPage() {
                       setSuccess(null);
                       setMode('forgot');
                     }}
-                    className="text-xs text-aurora-300 hover:underline"
+                    className="text-xs font-medium text-aurora-300 hover:underline"
                   >
-                    Oublié ?
+                    Mot de passe oublié ?
                   </button>
                 </div>
-                <input
-                  type="password"
-                  required
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="••••••••"
-                />
-              </label>
+                <div className="relative">
+                  <input
+                    id="login-password"
+                    type={showPassword ? 'text' : 'password'}
+                    required
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="w-full rounded-xl border border-white/15 bg-white/5 pl-4 pr-11 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
+                    placeholder="••••••••••••"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((s) => !s)}
+                    aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                    title={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-mist-300 transition hover:bg-white/10 hover:text-white"
+                  >
+                    {showPassword ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                        <line x1="1" y1="1" x2="23" y2="23" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    )}
+                  </button>
+                </div>
+              </div>
 
               {error && (
-                <p className="rounded-xl border border-coral-500/30 bg-coral-500/10 px-3.5 py-2.5 text-xs text-coral-300">
-                  {error}
-                </p>
+                <div role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300 flex items-start gap-2">
+                  <span className="shrink-0">⚠️</span>
+                  <span>{error}</span>
+                </div>
               )}
 
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-xl bg-lagoon-600 py-3 text-sm font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-lagoon-600 py-3 text-sm font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
               >
-                {busy ? 'Connexion en cours…' : 'Se connecter &rarr;'}
+                {busy ? (
+                  <>
+                    <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
+                    <span>Connexion en cours…</span>
+                  </>
+                ) : (
+                  <>
+                    <span>Se connecter</span>
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                      <path d="M5 12h14M13 5l7 7-7 7" />
+                    </svg>
+                  </>
+                )}
               </button>
             </form>
           )}
@@ -255,27 +367,27 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="vous@exemple.fr"
+                  placeholder="yann.veau@gmail.com"
                 />
               </label>
 
               {error && (
-                <p className="rounded-xl border border-coral-500/30 bg-coral-500/10 px-3.5 py-2.5 text-xs text-coral-300">
-                  {error}
+                <p role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
+                  ⚠️ {error}
                 </p>
               )}
               {success && (
-                <p className="rounded-xl border border-lagoon-500/30 bg-lagoon-500/10 px-3.5 py-2.5 text-xs text-lagoon-300">
-                  {success}
+                <p role="status" className="rounded-xl border border-lagoon-500/40 bg-lagoon-500/15 px-3.5 py-2.5 text-xs text-lagoon-200">
+                  ✅ {success}
                 </p>
               )}
 
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-xl bg-aurora-500 py-3 text-sm font-semibold text-ink-950 shadow-glow-sm transition hover:bg-aurora-400 disabled:opacity-50"
+                className="flex w-full items-center justify-center gap-2 rounded-xl bg-aurora-500 py-3 text-sm font-semibold text-ink-950 shadow-glow-sm transition hover:bg-aurora-400 disabled:opacity-50"
               >
-                {busy ? 'Envoi en cours…' : 'Envoyer le lien magique'}
+                {busy ? 'Envoi en cours…' : '✨ Envoyer le lien de connexion'}
               </button>
             </form>
           )}
@@ -292,18 +404,18 @@ export default function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="vous@exemple.fr"
+                  placeholder="yann.veau@gmail.com"
                 />
               </label>
 
               {error && (
-                <p className="rounded-xl border border-coral-500/30 bg-coral-500/10 px-3.5 py-2.5 text-xs text-coral-300">
-                  {error}
+                <p role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
+                  ⚠️ {error}
                 </p>
               )}
               {success && (
-                <p className="rounded-xl border border-lagoon-500/30 bg-lagoon-500/10 px-3.5 py-2.5 text-xs text-lagoon-300">
-                  {success}
+                <p role="status" className="rounded-xl border border-lagoon-500/40 bg-lagoon-500/15 px-3.5 py-2.5 text-xs text-lagoon-200">
+                  ✅ {success}
                 </p>
               )}
 
@@ -322,9 +434,9 @@ export default function LoginPage() {
                   setSuccess(null);
                   setMode('login');
                 }}
-                className="w-full text-center text-xs text-mist-400 hover:text-white hover:underline"
+                className="w-full text-center text-xs text-mist-300 hover:text-white hover:underline"
               >
-                Retour à la connexion
+                ← Retour à la connexion par mot de passe
               </button>
             </form>
           )}
@@ -332,22 +444,35 @@ export default function LoginPage() {
           {/* Formulaire Nouveau mot de passe */}
           {mode === 'reset' && (
             <form onSubmit={submitReset} className="mt-6 space-y-4">
-              <label className="block">
-                <span className="mb-1.5 block text-xs font-medium text-mist-200">Nouveau mot de passe</span>
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={newPassword}
-                  onChange={(e) => setNewPassword(e.target.value)}
-                  className="w-full rounded-xl border border-white/15 bg-white/5 px-4 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
-                  placeholder="••••••••"
-                />
-              </label>
+              <div>
+                <label htmlFor="reset-password" className="mb-1.5 block text-xs font-medium text-mist-200">
+                  Nouveau mot de passe
+                </label>
+                <div className="relative">
+                  <input
+                    id="reset-password"
+                    type={showNewPassword ? 'text' : 'password'}
+                    required
+                    minLength={8}
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full rounded-xl border border-white/15 bg-white/5 pl-4 pr-11 py-2.5 text-sm text-white placeholder-mist-400 outline-none transition focus:border-aurora-400 focus:bg-white/10 focus:ring-2 focus:ring-aurora-500/20"
+                    placeholder="••••••••••••"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((s) => !s)}
+                    aria-label={showNewPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-mist-300 transition hover:bg-white/10 hover:text-white"
+                  >
+                    {showNewPassword ? '🙈' : '👁️'}
+                  </button>
+                </div>
+              </div>
 
               {error && (
-                <p className="rounded-xl border border-coral-500/30 bg-coral-500/10 px-3.5 py-2.5 text-xs text-coral-300">
-                  {error}
+                <p role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
+                  ⚠️ {error}
                 </p>
               )}
 
@@ -356,19 +481,19 @@ export default function LoginPage() {
                 disabled={busy || newPassword.length < 8}
                 className="w-full rounded-xl bg-lagoon-600 py-3 text-sm font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-50"
               >
-                {busy ? 'Enregistrement…' : 'Mettre à jour et accéder à l’inbox'}
+                {busy ? 'Enregistrement…' : 'Mettre à jour et accéder à l’inbox →'}
               </button>
             </form>
           )}
         </div>
 
-        {/* Reassurance Souveraineté & RGPD */}
+        {/* Réassurance Souveraineté & RGPD */}
         <div className="mt-6 flex flex-col items-center justify-center gap-1 text-center text-[11px] text-mist-400">
           <p className="flex items-center gap-1.5 font-medium text-mist-300">
             <span>🇫🇷</span>
             <span>Plateforme 100% Souveraine Made in France</span>
             <span>·</span>
-            <span>🔒 Conforme RGPD & CNIL</span>
+            <span>🔒 Conforme RGPD &amp; CNIL</span>
           </p>
           <p className="text-[10.5px] text-mist-400">
             Données chiffrées hébergées exclusivement en Union Européenne.
@@ -377,8 +502,9 @@ export default function LoginPage() {
 
         {/* Retour Accueil */}
         <p className="mt-5 text-center text-xs text-mist-400">
-          <Link href="/" className="transition hover:text-aurora-300">
-            &larr; Retour à l’accueil
+          <Link href="/" className="inline-flex items-center gap-1.5 transition hover:text-aurora-300">
+            <span>←</span>
+            <span>Retour à l’accueil</span>
           </Link>
         </p>
       </div>

@@ -30,26 +30,25 @@ export async function requireAgent(requiredRole?: 'admin'): Promise<Agent> {
     data: { user },
     error
   } = await supabase.auth.getUser();
-  if (error || !user) throw new AuthError('Session requise — connectez-vous.');
+  const isAnon = Boolean((user as { is_anonymous?: boolean } | null)?.is_anonymous);
+  if (error || !user || isAnon || !user.email) {
+    throw new AuthError('Session requise — connectez-vous.', 401, 'no_session');
+  }
 
   const db = supabaseAdmin();
 
-  // Deux requêtes plutôt qu'un `.or()` construit par interpolation : l'e-mail
-  // était injecté dans la grammaire de filtre PostgREST, où une virgule ou une
-  // parenthèse suffit à détourner l'expression. Sur une résolution d'identité,
-  // c'est le mauvais endroit pour un doute (constat S-10).
   let agent = (
     await db.from('agents').select('*').eq('auth_user_id', user.id).maybeSingle()
   ).data;
 
-  // Repli sur l'e-mail uniquement pour les comptes non encore rattachés (auth_user_id IS NULL).
+  // Repli sur l'e-mail (insensible à la casse) et mise à jour de auth_user_id si l'UUID Auth a changé.
   if (!agent && user.email) {
+    const cleanEmail = user.email.trim().toLowerCase();
     agent = (
       await db
         .from('agents')
         .select('*')
-        .eq('email', user.email)
-        .is('auth_user_id', null)
+        .ilike('email', cleanEmail)
         .maybeSingle()
     ).data;
   }
@@ -61,9 +60,8 @@ export async function requireAgent(requiredRole?: 'admin'): Promise<Agent> {
     throw new AuthError('Réservé aux administrateurs.', 403, 'not_admin');
   }
 
-  // Lier auth_user_id si besoin (comptes créés avant liaison).
-  if (!agent.auth_user_id) {
-    await db.from('agents').update({ auth_user_id: user.id }).eq('id', agent.id).is('auth_user_id', null);
+  if (agent.auth_user_id !== user.id) {
+    await db.from('agents').update({ auth_user_id: user.id }).eq('id', agent.id);
     agent.auth_user_id = user.id;
   }
   return agent as unknown as Agent;
