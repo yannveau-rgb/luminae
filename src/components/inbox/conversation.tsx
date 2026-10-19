@@ -793,7 +793,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </button>
                 {messages.length > 0 &&
                   messages[messages.length - 1]?.sender === 'visitor' &&
-                  (conv.status === 'waiting' || conv.status === 'active') && (
+                  (conv.status === 'waiting' || conv.status === 'assigned') && (
                     <span className="inline-flex items-center gap-1.5 rounded-full bg-aurora-100/70 px-2.5 py-1 text-[10.5px] font-semibold text-lagoon-700 border border-aurora-300">
                       <span className="h-1.5 w-1.5 rounded-full bg-lagoon-500 animate-pulse" />
                       Question client en attente · Copilot prêt
@@ -1143,7 +1143,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       title="Cliquez ou survolez pour guider la souris et pointer un élément chez le visiteur"
                     >
                       {cobrowseMode === 'dom' && cobrowseViewport?.elementsSummary && cobrowseViewport.elementsSummary.length > 0 ? (
-                        <DomWireframeMirror elements={cobrowseViewport.elementsSummary} />
+                        <DomWireframeMirror
+                          elements={cobrowseViewport.elementsSummary}
+                          viewportWidth={cobrowseViewport.width}
+                          viewportHeight={cobrowseViewport.height}
+                        />
                       ) : (cobrowseViewport?.url || conv.source_url) ? (
                         <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
                           <div
@@ -1590,7 +1594,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               className="relative w-full h-full cursor-crosshair overflow-hidden select-none"
             >
               {cobrowseMode === 'dom' && cobrowseViewport?.elementsSummary && cobrowseViewport.elementsSummary.length > 0 ? (
-                <DomWireframeMirror elements={cobrowseViewport.elementsSummary} fullscreen />
+                <DomWireframeMirror
+                  elements={cobrowseViewport.elementsSummary}
+                  viewportWidth={cobrowseViewport.width}
+                  viewportHeight={cobrowseViewport.height}
+                  fullscreen
+                />
               ) : (cobrowseViewport?.url || conv.source_url) ? (
                 <div className="absolute inset-0 pointer-events-none select-none overflow-hidden">
                   <div
@@ -1652,11 +1661,18 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
  */
 function DomWireframeMirror({
   elements,
+  viewportWidth = 1280,
+  viewportHeight = 800,
   fullscreen = false
 }: {
   elements: CoBrowseElementSummary[];
+  viewportWidth?: number;
+  viewportHeight?: number;
   fullscreen?: boolean;
 }) {
+  const vw = Math.max(320, viewportWidth || 1280);
+  const vh = Math.max(320, viewportHeight || 800);
+
   return (
     <div className="absolute inset-0 pointer-events-none select-none overflow-hidden bg-gradient-to-b from-mist-50 to-white">
       {elements.map((el, idx) => {
@@ -1666,14 +1682,19 @@ function DomWireframeMirror({
         const isHeading = el.kind === 'heading';
         const isLink = el.kind === 'link';
 
+        const x = Math.max(0, Math.min(98, (el.left / vw) * 100));
+        const y = Math.max(0, Math.min(98, (el.top / vh) * 100));
+        const w = Math.max(2, Math.min(100 - x, (el.width / vw) * 100));
+        const h = Math.max(2, Math.min(100 - y, (el.height / vh) * 100));
+
         return (
           <div
-            key={`${el.tag}-${idx}-${Math.round(el.x)}-${Math.round(el.y)}`}
+            key={`${el.tag}-${idx}-${Math.round(x)}-${Math.round(y)}`}
             style={{
-              left: `${el.x}%`,
-              top: `${el.y}%`,
-              width: `${el.w}%`,
-              height: `${el.h}%`
+              left: `${x}%`,
+              top: `${y}%`,
+              width: `${w}%`,
+              height: `${h}%`
             }}
             className={cn(
               'absolute overflow-hidden rounded transition-all duration-150 flex items-center px-1.5',
@@ -1686,7 +1707,7 @@ function DomWireframeMirror({
             )}
           >
             <span className={cn('truncate leading-tight', fullscreen ? 'text-xs' : 'text-[9.5px]')}>
-              {isMasked ? '🔒 •••••••• (RGPD)' : el.label || el.tag}
+              {isMasked ? '🔒 •••••••• (RGPD)' : el.text || el.tag}
             </span>
           </div>
         );

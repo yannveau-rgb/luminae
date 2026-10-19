@@ -43,7 +43,7 @@ export async function GET(req: Request) {
         .select('id, conversation_id, content, sender, created_at')
         .gte('created_at', from.toISOString())
         .order('created_at', { ascending: true }),
-      db.from('message_feedback').select('message_id, conversation_id, value').gte('created_at', from.toISOString())
+      db.from('message_feedback').select('message_id, value').gte('created_at', from.toISOString())
     ]);
 
     if (convErr) throw new Error(convErr.message);
@@ -61,7 +61,7 @@ export async function GET(req: Request) {
 
     const feedbackMap = new Map<string, string>();
     for (const fb of feedbacks ?? []) {
-      const convId = fb.conversation_id || msgToConvMap.get(fb.message_id);
+      const convId = msgToConvMap.get(fb.message_id);
       if (convId) {
         if (fb.value.startsWith('csat:')) {
           const parts = fb.value.split(':');

@@ -337,7 +337,7 @@ export async function safeFetch(
       const boundedBytes = await readBoundedStream(response, maxSizeBytes);
       clearTimeout(timeoutId);
 
-      return new Response(boundedBytes, {
+      return new Response(Buffer.from(boundedBytes), {
         status: response.status,
         statusText: response.statusText,
         headers: response.headers

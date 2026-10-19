@@ -1160,9 +1160,9 @@ export default function WidgetPage() {
 
             const markdownLinks =
               !m.content_html && m.content
-                ? Array.from(m.content.matchAll(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[^\s)]+)\)/g)).map(
-                    (match) => ({ label: match[1], url: safeHref(match[2]) })
-                  )
+                ? Array.from(m.content.matchAll(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[^\s)]+)\)/g))
+                    .map((match) => ({ label: match[1], url: safeHref(match[2]) ?? '' }))
+                    .filter((lnk) => Boolean(lnk.url))
                 : [];
 
             return (

@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { enforceRateLimit } from '@/lib/rate-limit';
+import { enforce } from '@/lib/rate-limit';
 import { constantTimeCompare } from '@/lib/timing-safe';
 
 const OWNER_EMAIL = 'yann.veau@gmail.com';
@@ -37,7 +37,7 @@ function verifyOwnerPassword(email: string, password: string): boolean {
  * correspond à l'empreinte cryptographique `scrypt`.
  */
 export async function POST(req: Request) {
-  const limited = await enforceRateLimit(req, 'auth:sync', undefined, 5, 600);
+  const limited = await enforce({ action: 'auth_sync', limit: 5, windowSeconds: 600 }, req);
   if (limited) return limited;
 
   const body = await req.json().catch(() => ({}));
@@ -107,8 +107,7 @@ export async function POST(req: Request) {
         auth_user_id: authUserId,
         email,
         full_name: 'Yann Veau',
-        role: 'admin',
-        is_online: true
+        role: 'admin'
       });
     }
 

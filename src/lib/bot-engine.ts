@@ -3,7 +3,7 @@ import { broadcast } from './broadcast';
 import { chatCompletion, chatCompletionStream } from './mistral';
 import { retrieveContext } from './rag';
 import { wantsHumanAgent } from './human-intent';
-import { buildBotMessages, buildSummarizeMessages, NO_ANSWER, smallTalkKind } from './ai-prompts';
+import { buildBotMessages, buildSummaryMessages, NO_ANSWER, smallTalkKind } from './ai-prompts';
 import { teamAvailability } from './business-hours';
 import { notifyAgents } from './notify';
 import { safeFetch } from './ssrf';
@@ -336,12 +336,12 @@ async function generateProactiveSummary(conversationId: string): Promise<void> {
     .order('created_at', { ascending: true })
     .limit(25);
 
-  const visible = ((history ?? []) as Array<Pick<Message, 'sender' | 'content'> & { internal_note?: boolean }>).filter(
+  const visible = ((history ?? []) as Array<Pick<Message, 'sender' | 'content' | 'internal_note'>>).filter(
     (m) => !m.internal_note && (m.sender === 'visitor' || m.sender === 'bot')
   );
   if (visible.length === 0) return;
 
-  const summary = await chatCompletion(buildSummarizeMessages(visible), {
+  const summary = await chatCompletion(buildSummaryMessages(visible, null), {
     temperature: 0.25,
     maxTokens: 160
   });

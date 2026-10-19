@@ -24,7 +24,7 @@ export interface FlowNode {
   position: { x: number; y: number };
   data: {
     // Déclencheur
-    triggerType?: 'intent_detected' | 'message_received' | 'page_visited' | 'after_hours';
+    triggerType?: 'intent_detected' | 'message_received' | 'page_visited' | 'after_hours' | 'conversation_created';
     triggerValue?: string; // ex: 'tech_support', 'pricing', '/panier'
     keywords?: string[];
     // Message
@@ -45,6 +45,7 @@ export interface FlowEdge {
   id: string;
   source: string;
   sourceHandle?: string; // ex: 'opt_0', 'opt_1', 'true', 'false', 'default'
+  label?: string;
   target: string;
 }
 

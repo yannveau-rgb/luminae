@@ -440,6 +440,19 @@ export type Database = {
           similarity: number;
         }[];
       };
+      match_articles_hybrid: {
+        Args: { query_embedding: number[]; query_text: string; match_count?: number };
+        Returns: {
+          id: string;
+          title: string;
+          content: string;
+          category: string;
+          tags: string[];
+          similarity: number;
+          lexical_score?: number;
+          hybrid_score?: number;
+        }[];
+      };
       rate_limit_hit: {
         Args: { p_bucket: string; p_limit: number; p_window_seconds: number };
         Returns: boolean;
