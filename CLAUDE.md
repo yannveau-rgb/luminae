@@ -49,10 +49,7 @@ désynchroniser `package-lock.json`.
 - `MISTRAL_TRANSCRIBE_MODEL` — modèle de transcription de la dictée vocale
   (`/api/agent/transcribe` et `/api/widget/transcribe`). Facultatif : par défaut
   `voxtral-mini-latest` (Voxtral, données traitées en UE, audio jamais conservé).
-  La Web Speech API a été retirée : la dictée passe intégralement par Mistral,
-  ce qui supprime l'envoi de la voix aux serveurs Google et fonctionne sur
-  Firefox. `microphone=*` (Permissions-Policy) et l'attribut `allow` de
-  l'iframe widget restent nécessaires pour `getUserMedia`.
+  Voir « Dictée vocale (IA) » ci-dessous pour le fonctionnement et les pièges.
 
 ## Architecture
 
@@ -85,6 +82,48 @@ conséquences à garder en tête :
    voir. Les notes internes passent par l'événement `note:new`, filtré côté
    agent.
 
+### Messagerie : édition et suppression d'un message d'agent
+
+`PATCH` / `DELETE /api/agent/messages` (l'auteur ou un admin, cf. migration
+`0016_message_edits.sql`).
+
+- **Édition** : pose `edited_at` (mention « modifié »). Contenu ré-assaini
+  côté serveur. Côté agent, l'éditeur est en `contentEditable` pour préserver le
+  HTML (mini-barre gras/italique/listes, `Ctrl/Cmd+Entrée` enregistre, `Échap`
+  annule).
+- **Suppression = logique** (`deleted_at` + `deleted_by`), jamais physique : on
+  garde la trace de qui / quand / quel contenu, c'est réversible, et la purge
+  RGPD des 12 mois efface la ligne comme les autres. Pas de table `message_audit`
+  (dupliquerait des données personnelles).
+- **Conséquence à ne pas perdre de vue** : *toute* lecture de messages doit
+  filtrer `.is('deleted_at', null)`. Un oubli fait réapparaître un message
+  supprimé. C'est la raison pour laquelle `0016` est un **prérequis de
+  déploiement** (voir « Migrations »).
+- **Temps réel** : `message:update`, `message:delete`, plus `conversation:update`
+  (bump de `conversations.updated_at`). Le widget visiteur et l'inbox sont
+  abonnés aux deux.
+
+### Dictée vocale (IA)
+
+La Web Speech API a été **retirée** : la dictée passe intégralement par Mistral,
+côté conseiller (`/api/agent/transcribe`) comme côté visiteur
+(`/api/widget/transcribe`).
+
+- L'audio est capturé par `MediaRecorder` puis envoyé en `multipart/form-data`
+  (avec le token visiteur pour la route publique). Il n'est **jamais** conservé.
+- Deux passes : transcription **Voxtral** (UE) puis **nettoyage IA**
+  (`buildDictationCleanupMessages` dans `src/lib/ai-prompts.ts`) — ponctuation,
+  majuscules, hésitations, commandes dictées (« à la ligne », « point »…).
+  Le nettoyage est *best-effort* : en cas d'échec on renvoie la transcription
+  brute.
+- Modèle : `MISTRAL_TRANSCRIBE_MODEL` (défaut `voxtral-mini-latest`).
+- Quotas **fail-closed** (deux appels IA payants) : `WIDGET_RULES.transcribe`
+  (20/10 min par IP et par token) et `AGENT_RULES.transcribe`.
+- Pourquoi c'est mieux : plus d'envoi de la voix aux serveurs Google, et
+  fonctionne sur Firefox. En contrepartie, `microphone=*` (Permissions-Policy)
+  et l'attribut `allow` de l'iframe sont **nécessaires** à `getUserMedia` : ne
+  pas les retirer.
+
 ## Conventions
 
 - Commentaires et interface en français. Les commentaires expliquent *pourquoi*,
@@ -97,6 +136,10 @@ conséquences à garder en tête :
 - Tailwind ne signale pas une classe inexistante : elle disparaît en silence.
   Six classes fantômes avaient traversé jusqu'en production. Vérifier tout
   nouveau ton contre le thème.
+- Toute nouvelle route `/api/agent/*` ou `/api/admin/*` doit appeler
+  `requireAgent()` / `requireAdmin()` : `src/lib/api-auth-guard.test.ts` échoue
+  sinon. Toute nouvelle route publique `/api/widget/*` doit recevoir un quota
+  dans `WIDGET_RULES` (`src/lib/rate-limit.ts`).
 
 ---
 
@@ -120,9 +163,12 @@ le lien de confidentialité n'apparaît jamais dans le widget (la valeur ressort
 `0016_message_edits.sql` ajoute `messages.edited_at` (mention « modifié » lors
 de l'édition), `messages.deleted_at` et `messages.deleted_by` (suppression
 logique d'un message d'agent, traçable : qui / quand / quel contenu, conservé
-jusqu'à la purge). **Migration requise avant déploiement** : la lecture des
-messages (widget, boîte de réception, contexte IA, statistiques) filtre
-désormais sur `deleted_at is null` ; sans la colonne, ces lectures échouent.
+jusqu'à la purge). **Appliquée à la main via le SQL Editor** sur le projet de
+production (colonnes vérifiées présentes) — comme 0010-0012, la table
+`supabase_migrations` ne la connaît donc pas. **Reste un prérequis de
+déploiement pour tout nouvel environnement** : la lecture des messages (widget,
+boîte de réception, contexte IA, statistiques) filtre désormais sur
+`deleted_at is null` ; sans la colonne, ces lectures échouent.
 
 ### Variables d'environnement à poser sur Vercel
 
