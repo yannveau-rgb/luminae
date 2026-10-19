@@ -47,8 +47,12 @@ désynchroniser `package-lock.json`.
   manuellement par un admin. Vercel le joint automatiquement aux requêtes de
   tâche planifiée (`vercel.json`, quotidienne à 4 h).
 - `MISTRAL_TRANSCRIBE_MODEL` — modèle de transcription de la dictée vocale
-  (`/api/agent/transcribe`). Facultatif : par défaut `voxtral-mini-latest`
-  (Voxtral, données traitées en UE, audio jamais conservé).
+  (`/api/agent/transcribe` et `/api/widget/transcribe`). Facultatif : par défaut
+  `voxtral-mini-latest` (Voxtral, données traitées en UE, audio jamais conservé).
+  La Web Speech API a été retirée : la dictée passe intégralement par Mistral,
+  ce qui supprime l'envoi de la voix aux serveurs Google et fonctionne sur
+  Firefox. `microphone=*` (Permissions-Policy) et l'attribut `allow` de
+  l'iframe widget restent nécessaires pour `getUserMedia`.
 
 ## Architecture
 

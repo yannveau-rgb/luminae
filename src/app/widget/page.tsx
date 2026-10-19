@@ -174,10 +174,15 @@ export default function WidgetPage() {
   const [isCobrowsing, setIsCobrowsing] = useState(false);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
 
-  // Saisie vocale native (Web Speech API)
-  const [speechSupported, setSpeechSupported] = useState(false);
-  const [isListening, setIsListening] = useState(false);
-  const speechRecRef = useRef<any>(null);
+  // Dictée vocale « gérée par IA » : enregistrement → transcription Mistral
+  // (Voxtral, UE) + nettoyage LLM. L'audio n'est jamais conservé.
+  const [isRecording, setIsRecording] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [dictationError, setDictationError] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const micStreamRef = useRef<MediaStream | null>(null);
+  const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const tokenRef = useRef<string>(getVisitorToken());
   const accessTokenRef = useRef<string | null>(null);
@@ -193,56 +198,110 @@ export default function WidgetPage() {
     soundMutedRef.current = soundMuted;
   }, [soundMuted]);
 
+  // Libère le micro et le MediaRecorder si le widget est démonté en cours d'enregistrement.
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const SpeechRec =
-        (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-      if (SpeechRec) {
-        setSpeechSupported(true);
-      }
-    }
     return () => {
-      try {
-        speechRecRef.current?.stop?.();
-      } catch {}
+      const rec = mediaRecorderRef.current;
+      if (rec && rec.state !== 'inactive') {
+        try {
+          rec.stop();
+        } catch {}
+      }
+      micStreamRef.current?.getTracks().forEach((t) => t.stop());
+      if (maxRecordTimerRef.current) clearTimeout(maxRecordTimerRef.current);
     };
   }, []);
 
-  function toggleVoiceDictation() {
-    if (typeof window === 'undefined') return;
-    if (isListening) {
+  const stopRecording = useCallback(() => {
+    const rec = mediaRecorderRef.current;
+    if (rec && rec.state !== 'inactive') {
       try {
-        speechRecRef.current?.stop?.();
+        rec.stop();
       } catch {}
-      setIsListening(false);
+    }
+  }, []);
+
+  async function transcribeBlob(blob: Blob) {
+    setTranscribing(true);
+    try {
+      const ext = blob.type.includes('mp4') ? 'mp4' : blob.type.includes('ogg') ? 'ogg' : 'webm';
+      const fd = new FormData();
+      fd.append('token', tokenRef.current);
+      fd.append('audio', blob, `dictee.${ext}`);
+      const res = await fetch('/api/widget/transcribe', { method: 'POST', body: fd });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setDictationError(j.error ?? 'La transcription a échoué.');
+        return;
+      }
+      const text = (j.text ?? '').trim();
+      if (text) {
+        setInput((prev) => {
+          const next = prev.trim() ? `${prev.trim()} ${text}` : text;
+          return next.slice(0, 2000);
+        });
+      }
+    } catch {
+      setDictationError('La transcription a échoué.');
+    } finally {
+      setTranscribing(false);
+    }
+  }
+
+  async function toggleVoiceDictation() {
+    if (typeof window === 'undefined') return;
+    if (isRecording) {
+      stopRecording();
       return;
     }
-    const SpeechRec =
-      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SpeechRec) return;
+    if (transcribing) return;
 
-    try {
-      const rec = new SpeechRec();
-      rec.lang = (typeof navigator !== 'undefined' && navigator.language) || 'fr-FR';
-      rec.continuous = false;
-      rec.interimResults = false;
-      rec.onstart = () => setIsListening(true);
-      rec.onresult = (event: any) => {
-        const transcript = Array.from(event.results || [])
-          .map((r: any) => r?.[0]?.transcript || '')
-          .join(' ')
-          .trim();
-        if (transcript) {
-          setInput((prev) => (prev.trim() ? `${prev.trim()} ${transcript}` : transcript));
-        }
-      };
-      rec.onerror = () => setIsListening(false);
-      rec.onend = () => setIsListening(false);
-      speechRecRef.current = rec;
-      rec.start();
-    } catch {
-      setIsListening(false);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      setDictationError('La dictée vocale n’est pas prise en charge par ce navigateur.');
+      return;
     }
+
+    setDictationError(null);
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch {
+      setDictationError('Microphone indisponible ou refusé.');
+      return;
+    }
+
+    micStreamRef.current = stream;
+    const candidates = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+    const mimeType = candidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? '';
+    const rec = mimeType ? new MediaRecorder(stream, { mimeType }) : new MediaRecorder(stream);
+    mediaRecorderRef.current = rec;
+    audioChunksRef.current = [];
+
+    rec.ondataavailable = (e) => {
+      if (e.data && e.data.size > 0) audioChunksRef.current.push(e.data);
+    };
+    rec.onstop = () => {
+      if (maxRecordTimerRef.current) {
+        clearTimeout(maxRecordTimerRef.current);
+        maxRecordTimerRef.current = null;
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      micStreamRef.current = null;
+      setIsRecording(false);
+      const blob = new Blob(audioChunksRef.current, { type: rec.mimeType || 'audio/webm' });
+      audioChunksRef.current = [];
+      if (blob.size > 0) void transcribeBlob(blob);
+    };
+    rec.onerror = () => {
+      setIsRecording(false);
+      setDictationError('L’enregistrement a échoué.');
+    };
+
+    rec.start();
+    setIsRecording(true);
+    // Borne la durée : coût Mistral et taille de l'envoi.
+    maxRecordTimerRef.current = setTimeout(stopRecording, 120_000);
   }
 
   useEffect(() => {
@@ -1443,6 +1502,30 @@ export default function WidgetPage() {
           </div>
         )}
 
+        {isRecording && (
+          <div className="mb-1.5 flex items-center justify-between rounded-xl border border-coral-300 bg-coral-50 px-3 py-1.5 text-[11px] text-coral-600">
+            <span className="font-semibold">Enregistrement en cours…</span>
+            <button
+              type="button"
+              onClick={stopRecording}
+              className="ml-2 shrink-0 rounded bg-white px-2 py-0.5 text-[10.5px] font-bold text-coral-600 border border-coral-300 hover:bg-coral-100"
+            >
+              Arrêter
+            </button>
+          </div>
+        )}
+        {transcribing && (
+          <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-lagoon-200 bg-lagoon-50 px-3 py-1.5 text-[11px] text-lagoon-700">
+            <span className="h-2 w-2 shrink-0 rounded-full bg-lagoon-500 animate-pulse" />
+            <span className="font-semibold">Transcription IA en cours…</span>
+          </div>
+        )}
+        {dictationError && (
+          <div className="mb-1.5 rounded-xl border border-coral-300 bg-coral-50 px-3 py-1.5 text-[11px] font-semibold text-coral-600">
+            {dictationError}
+          </div>
+        )}
+
         <div className="flex items-end gap-2">
           <div className="relative min-w-0 flex-1">
             <textarea
@@ -1475,27 +1558,32 @@ export default function WidgetPage() {
             )}
           </div>
 
-          {speechSupported && (
-            <button
-              type="button"
-              onClick={toggleVoiceDictation}
-              aria-label={isListening ? 'Arrêter la dictée vocale' : 'Dicter un message à la voix'}
-              title={isListening ? 'Écoute en cours… Cliquez pour arrêter' : 'Dicter un message à la voix'}
-              className={cn(
-                'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition',
-                isListening
-                  ? 'border-coral-500 bg-coral-50 text-coral-600 animate-pulse shadow-sm'
-                  : 'border-mist-300 bg-white text-ink-500 hover:bg-mist hover:text-ink'
-              )}
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-                <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-                <line x1="12" y1="19" x2="12" y2="23" />
-                <line x1="8" y1="23" x2="16" y2="23" />
-              </svg>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={toggleVoiceDictation}
+            disabled={transcribing}
+            aria-label={isRecording ? 'Arrêter la dictée vocale' : 'Dicter un message à la voix'}
+            title={
+              isRecording
+                ? 'Enregistrement en cours… Cliquez pour arrêter'
+                : transcribing
+                  ? 'Transcription en cours…'
+                  : 'Dicter un message à la voix (IA)'
+            }
+            className={cn(
+              'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50',
+              isRecording
+                ? 'border-coral-500 bg-coral-50 text-coral-600 animate-pulse shadow-sm'
+                : 'border-mist-300 bg-white text-ink-500 hover:bg-mist hover:text-ink'
+            )}
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <line x1="12" y1="19" x2="12" y2="23" />
+              <line x1="8" y1="23" x2="16" y2="23" />
+            </svg>
+          </button>
 
           <button
             onClick={() => send(input)}

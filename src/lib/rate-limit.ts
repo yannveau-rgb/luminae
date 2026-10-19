@@ -39,7 +39,12 @@ export const WIDGET_RULES = {
   /** Indicateur de saisie : relayé souvent, throttlé côté client. */
   typing: { action: 'typing', limit: 120, windowSeconds: 600 },
   /** Événement de navigation : changement de page sur le site hôte. */
-  navigation: { action: 'nav', limit: 60, windowSeconds: 600 }
+  navigation: { action: 'nav', limit: 60, windowSeconds: 600 },
+  /**
+   * Dictée vocale du visiteur : deux appels IA (transcription Voxtral +
+   * nettoyage). Quota serré : c'est la surface publique la plus coûteuse.
+   */
+  transcribe: { action: 'transcribe', limit: 20, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
 /** Quotas appliqués aux routes agent (back-office). */
@@ -52,7 +57,7 @@ export const AGENT_RULES = {
 } as const satisfies Record<string, RateRule>;
 
 /** Actions critiques et coûteuses (IA Mistral, effacement irréversible) : fail-closed en cas de panne de base. */
-const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req', 'agent_transcribe']);
+const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req', 'transcribe', 'agent_transcribe']);
 
 /**
  * Adresse de l'appelant.
