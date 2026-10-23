@@ -68,6 +68,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [failure, setFailure] = useState<{ sources: Source[] } | null>(null);
   const [openSources, setOpenSources] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -103,6 +104,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
     if (!q || busy) return;
     setBusy(true);
     setError(null);
+    setFailure(null);
     try {
       const res = await fetch('/api/admin/agent-test', {
         method: 'POST',
@@ -116,6 +118,11 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
       const json = await res.json().catch(() => null);
       if (!res.ok) {
         setError(json?.error ?? `Le test a échoué (HTTP ${res.status}).`);
+        // Le moteur a pu interroger la base avant d'échouer (quota, panne du
+        // modèle) : afficher les articles retrouvés évite de conclure à tort
+        // que la recherche ne fonctionne pas.
+        const found: Source[] = Array.isArray(json?.sources) ? json.sources : [];
+        setFailure(found.length > 0 ? { sources: found } : null);
         return;
       }
       setTurns((prev) => [
@@ -190,6 +197,33 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
         <Notice kind="error" title="Le test n’a pas abouti">
           {error}
         </Notice>
+      )}
+
+      {failure && (
+        <Card className="px-4 py-3">
+          <p className="text-[12px] font-semibold text-ink">
+            La recherche a bien interrogé la base de connaissances : {failure.sources.length} article
+            {failure.sources.length > 1 ? 's' : ''} trouvé{failure.sources.length > 1 ? 's' : ''}.
+          </p>
+          <p className="mt-0.5 text-[11px] text-ink-500">
+            Seule la génération de la réponse a échoué. Voici ce que le moteur aurait utilisé :
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {failure.sources.map((s, i) => (
+              <li key={s.id} className="rounded-lg border border-mist-200 bg-mist-50/60 px-2.5 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="truncate text-[11.5px] font-semibold text-ink">
+                    [{i + 1}] {s.title}
+                  </p>
+                  <span className="shrink-0 font-mono text-[10px] text-ink-400">score {s.score}</span>
+                </div>
+                <p className="mt-0.5 text-[10.5px] text-ink-400">
+                  {s.category || 'Sans catégorie'} · similarité {s.similarity}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </Card>
       )}
 
       {/* Fil de test */}
