@@ -8,7 +8,8 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Card, EmptyState, Field, FormNotice, SaveButton, SectionHeader, SkeletonList, inputCls } from './parts';
+import { Card, EmptyState, Field, FormNotice, SaveButton, SkeletonList, inputCls } from './parts';
+import { Badge } from '@/components/ui';
 import { cn, timeAgo } from '@/lib/utils';
 import type { ParsedArticle } from '@/lib/knowledge-importer';
 
@@ -63,6 +64,10 @@ export function ArticlesPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const unindexedCount = articles.filter((a) => !a.indexed).length;
+  const latestUpdate = articles.reduce<string | null>(
+    (acc, a) => (!acc || a.updated_at > acc ? a.updated_at : acc),
+    null
+  );
   const categories = Array.from(new Set(articles.map((a) => a.category).filter(Boolean)));
 
   const filteredArticles = articles.filter((a) => {
@@ -412,10 +417,14 @@ export function ArticlesPanel() {
     return (
       <form onSubmit={save} className="space-y-4 animate-fade-in">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <SectionHeader
-            title={form.id ? 'Modifier l’article' : 'Nouvel article de connaissances'}
-            description="Le contenu alimente le bot Lumi et le Copilot conseiller : rédigez des réponses claires, précises et structurées."
-          />
+          <div>
+            <h2 className="font-display text-base font-bold tracking-tight text-ink">
+              {form.id ? 'Modifier l’article' : 'Nouvel article de connaissances'}
+            </h2>
+            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-500">
+              Le contenu alimente le bot et le Copilot conseiller : rédigez des réponses claires, précises et structurées.
+            </p>
+          </div>
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -628,10 +637,14 @@ export function ArticlesPanel() {
   if (importer) {
     return (
       <div className="space-y-5 animate-fade-in">
-        <SectionHeader
-          title="Importation & Conversion de Document"
-          description="Déposez un document complet (.md, .json, .csv, .txt) pour le convertir et l'indexer automatiquement dans la base de connaissances."
-        />
+        <div>
+          <h2 className="font-display text-base font-bold tracking-tight text-ink">
+            Importer un document
+          </h2>
+          <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-500">
+            Déposez un document complet (.md, .json, .csv, .txt) pour le convertir et l’indexer dans la base de connaissances.
+          </p>
+        </div>
 
         {importer.stage === 'upload' && (
           <Card className="p-8 text-center">
@@ -766,11 +779,38 @@ export function ArticlesPanel() {
   // ── VUE 3 : Liste des articles existants ───────────────────────────────────
   return (
     <div className="animate-fade-in">
-      <SectionHeader
-        title="Base de connaissances"
-        description="Les articles sont convertis en vecteurs (Mistral Embeddings) pour la recherche sémantique du bot Lumi et les suggestions Copilot."
-      />
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
+
+      {/* État réel de l'indexation : jamais « synchronisé » sans preuve. */}
+      {!loading && (
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-mist-200 bg-white px-3 py-2.5">
+          {articles.length === 0 ? (
+            <Badge tone="warning" dot>
+              Aucune connaissance indexée
+            </Badge>
+          ) : unindexedCount > 0 ? (
+            <Badge tone="warning" dot>
+              {unindexedCount} article{unindexedCount > 1 ? 's' : ''} à réindexer
+            </Badge>
+          ) : (
+            <Badge tone="success" dot>
+              Recherche sémantique à jour
+            </Badge>
+          )}
+          <span className="text-[11px] text-ink-500">
+            {articles.length - unindexedCount}/{articles.length} article{articles.length > 1 ? 's' : ''} indexé
+            {articles.length - unindexedCount > 1 ? 's' : ''}
+          </span>
+          {latestUpdate && (
+            <span className="text-[11px] text-ink-400">
+              Dernière modification : {new Date(latestUpdate).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
+            </span>
+          )}
+          <span className="text-[11px] text-ink-400">
+            L’indexation est vérifiée à chaque chargement depuis la base.
+          </span>
+        </div>
+      )}
 
       <div className="mt-3 mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs font-medium text-ink-500">

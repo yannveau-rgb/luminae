@@ -1,0 +1,611 @@
+'use client';
+
+/**
+ * Système de design « Lumen » — primitives partagées du back-office.
+ *
+ * Objectif : une seule implémentation par composant, des états explicites
+ * (chargement, erreur, succès, vide) et des tokens centralisés. Les panneaux
+ * historiques importent encore `./parts`, qui réexporte ces primitives : il n'y
+ * a donc qu'un seul rendu possible pour un bouton ou un champ.
+ */
+
+import { useEffect, useId, useRef, useState } from 'react';
+import { cn } from '@/lib/utils';
+
+/* ── Tokens ──────────────────────────────────────────────────────────────── */
+
+export const inputCls =
+  'w-full rounded-xl border border-mist-300 bg-white px-3 py-2 text-[13px] text-ink outline-none transition placeholder:text-ink-400/80 hover:border-mist-400 focus:border-lagoon-500 focus:ring-2 focus:ring-lagoon-500/15 disabled:cursor-not-allowed disabled:bg-mist-100 disabled:text-ink-400 aria-[invalid=true]:border-coral-500 aria-[invalid=true]:ring-coral-500/15';
+
+export const textareaCls = cn(inputCls, 'min-h-[76px] resize-y leading-relaxed');
+
+export const selectCls = cn(inputCls, 'cursor-pointer pr-8');
+
+const buttonBase =
+  'inline-flex select-none items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lagoon-500';
+
+const buttonVariants = {
+  primary: 'bg-lagoon-600 text-white hover:bg-lagoon-700 shadow-sm',
+  secondary: 'border border-mist-300 bg-white text-ink-700 hover:bg-mist-100 hover:text-ink shadow-sm',
+  ghost: 'text-ink-600 hover:bg-mist-200/70 hover:text-ink',
+  danger: 'bg-coral-600 text-white hover:bg-coral-500 shadow-sm',
+  dangerGhost: 'text-coral-600 hover:bg-coral-50'
+} as const;
+
+const buttonSizes = {
+  sm: 'h-8 px-2.5 text-xs',
+  md: 'h-9 px-3.5 text-[13px]',
+  lg: 'h-10 px-4 text-sm'
+} as const;
+
+export function Button({
+  variant = 'secondary',
+  size = 'md',
+  loading = false,
+  className,
+  children,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & {
+  variant?: keyof typeof buttonVariants;
+  size?: keyof typeof buttonSizes;
+  loading?: boolean;
+}) {
+  return (
+    <button
+      {...props}
+      disabled={props.disabled || loading}
+      className={cn(buttonBase, buttonVariants[variant], buttonSizes[size], className)}
+    >
+      {loading && <Spinner className="h-3.5 w-3.5" />}
+      {children}
+    </button>
+  );
+}
+
+export function Spinner({ className }: { className?: string }) {
+  return (
+    <span
+      aria-hidden
+      className={cn('inline-block animate-spin rounded-full border-2 border-current border-t-transparent', className ?? 'h-4 w-4')}
+    />
+  );
+}
+
+/** Bouton icône carré, sans texte : le libellé passe par `aria-label`. */
+export function IconButton({
+  label,
+  className,
+  children,
+  ...props
+}: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
+  return (
+    <button
+      {...props}
+      aria-label={label}
+      title={props.title ?? label}
+      className={cn(
+        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-mist-200/70 hover:text-ink disabled:opacity-40',
+        className
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+/* ── Structure de page ───────────────────────────────────────────────────── */
+
+export function PageHeader({
+  eyebrow,
+  title,
+  description,
+  actions,
+  badge
+}: {
+  eyebrow?: string;
+  title: string;
+  description?: string;
+  actions?: React.ReactNode;
+  badge?: React.ReactNode;
+}) {
+  return (
+    <header className="flex flex-col gap-3 border-b border-mist-300/70 pb-5 sm:flex-row sm:items-start sm:justify-between">
+      <div className="min-w-0">
+        {eyebrow && (
+          <p className="mb-1 text-[10.5px] font-bold uppercase tracking-[0.12em] text-lagoon-600">{eyebrow}</p>
+        )}
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="font-display text-[19px] font-bold leading-tight tracking-tight text-ink">{title}</h1>
+          {badge}
+        </div>
+        {description && <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-ink-500">{description}</p>}
+      </div>
+      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+    </header>
+  );
+}
+
+/** Bloc de contenu principal. Volontairement sobre : une bordure, pas d'ombre lourde. */
+export function Card({
+  children,
+  className,
+  as: Tag = 'div'
+}: {
+  children: React.ReactNode;
+  className?: string;
+  as?: 'div' | 'section' | 'article' | 'li';
+}) {
+  return <Tag className={cn('rounded-xl border border-mist-300/80 bg-white', className)}>{children}</Tag>;
+}
+
+/** Section titrée à l'intérieur d'une page (formulaire, liste, réglages). */
+export function Section({
+  title,
+  description,
+  actions,
+  icon,
+  children,
+  className,
+  contentClassName
+}: {
+  title: string;
+  description?: string;
+  actions?: React.ReactNode;
+  icon?: React.ReactNode;
+  children: React.ReactNode;
+  className?: string;
+  contentClassName?: string;
+}) {
+  return (
+    <Card as="section" className={cn('overflow-hidden', className)}>
+      <div className="flex flex-col gap-2 border-b border-mist-200/80 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+        <div className="flex min-w-0 items-start gap-2.5">
+          {icon && <span className="mt-0.5 text-ink-400">{icon}</span>}
+          <div className="min-w-0">
+            <h2 className="text-[13px] font-semibold tracking-tight text-ink">{title}</h2>
+            {description && <p className="mt-0.5 text-xs leading-relaxed text-ink-500">{description}</p>}
+          </div>
+        </div>
+        {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      </div>
+      <div className={cn('px-4 py-4 sm:px-5', contentClassName)}>{children}</div>
+    </Card>
+  );
+}
+
+/* ── Champs ──────────────────────────────────────────────────────────────── */
+
+export function Field({
+  label,
+  hint,
+  error,
+  required,
+  htmlFor,
+  children,
+  className
+}: {
+  label: string;
+  hint?: string;
+  error?: string | null;
+  required?: boolean;
+  htmlFor?: string;
+  children: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('block', className)}>
+      <label htmlFor={htmlFor} className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-ink-700">
+        <span>{label}</span>
+        {required && (
+          <span className="text-coral-600" aria-hidden>
+            *
+          </span>
+        )}
+        {hint && <InfoHint text={hint} />}
+      </label>
+      {children}
+      {error ? (
+        <p className="mt-1.5 text-[11px] font-medium text-coral-600">{error}</p>
+      ) : hint ? (
+        <p className="mt-1.5 text-[11px] leading-relaxed text-ink-400">{hint}</p>
+      ) : null}
+    </div>
+  );
+}
+
+export function Input(props: React.InputHTMLAttributes<HTMLInputElement>) {
+  return <input {...props} className={cn(inputCls, props.className)} />;
+}
+
+export function Textarea(props: React.TextareaHTMLAttributes<HTMLTextAreaElement>) {
+  return <textarea {...props} className={cn(textareaCls, props.className)} />;
+}
+
+export function Select(props: React.SelectHTMLAttributes<HTMLSelectElement>) {
+  return <select {...props} className={cn(selectCls, props.className)} />;
+}
+
+export function Switch({
+  checked,
+  onChange,
+  label,
+  description,
+  disabled
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+}) {
+  const id = useId();
+  return (
+    <div className="flex items-start justify-between gap-4 py-1">
+      <div className="min-w-0">
+        <label htmlFor={id} className="text-[13px] font-medium text-ink">
+          {label}
+        </label>
+        {description && <p className="mt-0.5 text-[11px] leading-relaxed text-ink-500">{description}</p>}
+      </div>
+      <button
+        id={id}
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        aria-label={label}
+        disabled={disabled}
+        onClick={() => onChange(!checked)}
+        className={cn(
+          'relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50',
+          checked ? 'bg-lagoon-600' : 'bg-mist-400'
+        )}
+      >
+        <span
+          className={cn(
+            'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all',
+            checked ? 'left-[18px]' : 'left-0.5'
+          )}
+        />
+      </button>
+    </div>
+  );
+}
+
+/** Aide contextuelle accessible (survol, focus clavier, clic sur mobile). */
+export function InfoHint({ text, label = 'Aide' }: { text: string; label?: string }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onDocPointer(e: MouseEvent) {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') setOpen(false);
+    }
+    document.addEventListener('mousedown', onDocPointer);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocPointer);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  return (
+    <span ref={ref} className="relative inline-flex">
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        onMouseEnter={() => setOpen(true)}
+        onMouseLeave={() => setOpen(false)}
+        onFocus={() => setOpen(true)}
+        onBlur={() => setOpen(false)}
+        className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-mist-400 text-[9px] font-bold text-ink-400 transition-colors hover:border-lagoon-500 hover:text-lagoon-600"
+      >
+        i
+      </button>
+      {open && (
+        <span
+          role="tooltip"
+          className="absolute left-1/2 top-6 z-50 w-60 -translate-x-1/2 animate-fade-in rounded-lg border border-ink-800 bg-ink-950 px-2.5 py-2 text-[11px] font-normal leading-relaxed text-mist-200 shadow-panel"
+        >
+          {text}
+        </span>
+      )}
+    </span>
+  );
+}
+
+/* ── Retours d'état ──────────────────────────────────────────────────────── */
+
+export type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'ai';
+
+const badgeTones: Record<BadgeTone, string> = {
+  neutral: 'border-mist-300 bg-mist-100 text-ink-600',
+  success: 'border-lagoon-200 bg-lagoon-50 text-lagoon-700',
+  warning: 'border-sun-300/70 bg-sun-50 text-sun-700',
+  danger: 'border-coral-300 bg-coral-50 text-coral-600',
+  info: 'border-aurora-300/70 bg-aurora-100 text-aurora-600',
+  ai: 'border-aurora-300/70 bg-white text-aurora-600'
+};
+
+export function Badge({
+  tone = 'neutral',
+  children,
+  dot,
+  className
+}: {
+  tone?: BadgeTone;
+  children: React.ReactNode;
+  dot?: boolean;
+  className?: string;
+}) {
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold',
+        badgeTones[tone],
+        className
+      )}
+    >
+      {dot && <span className="h-1.5 w-1.5 rounded-full bg-current" aria-hidden />}
+      {children}
+    </span>
+  );
+}
+
+const noticeTones = {
+  ok: 'border-lagoon-200 bg-lagoon-50 text-lagoon-700',
+  error: 'border-coral-300 bg-coral-50 text-coral-600',
+  warn: 'border-sun-300/70 bg-sun-50 text-sun-700',
+  info: 'border-mist-300 bg-mist-50 text-ink-600'
+} as const;
+
+export function Notice({
+  kind,
+  title,
+  children,
+  action
+}: {
+  kind: keyof typeof noticeTones;
+  title?: string;
+  children?: React.ReactNode;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div
+      role={kind === 'error' ? 'alert' : 'status'}
+      className={cn('flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs leading-relaxed animate-fade-in', noticeTones[kind])}
+    >
+      <span aria-hidden className="mt-px shrink-0 font-bold">
+        {kind === 'ok' ? '✓' : kind === 'error' ? '!' : kind === 'warn' ? '!' : 'i'}
+      </span>
+      <div className="min-w-0 flex-1">
+        {title && <p className="font-semibold">{title}</p>}
+        {children}
+      </div>
+      {action}
+    </div>
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  description,
+  action,
+  className
+}: {
+  icon?: React.ReactNode;
+  title: string;
+  description?: string;
+  action?: React.ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn('flex flex-col items-center justify-center rounded-xl border border-dashed border-mist-400 px-6 py-10 text-center', className)}>
+      {icon && <div className="mb-2 text-ink-400">{icon}</div>}
+      <p className="text-[13px] font-semibold text-ink">{title}</p>
+      {description && <p className="mt-1 max-w-sm text-xs leading-relaxed text-ink-500">{description}</p>}
+      {action && <div className="mt-3">{action}</div>}
+    </div>
+  );
+}
+
+export function Skeleton({ className }: { className?: string }) {
+  return <div className={cn('animate-pulse rounded-lg bg-mist-200/80', className)} />;
+}
+
+export function SkeletonCard({ rows = 3 }: { rows?: number }) {
+  return (
+    <div className="space-y-3 rounded-xl border border-mist-300/80 bg-white p-5">
+      <Skeleton className="h-3.5 w-1/3" />
+      {Array.from({ length: rows }).map((_, i) => (
+        <Skeleton key={i} className="h-9 w-full" />
+      ))}
+    </div>
+  );
+}
+
+export function SkeletonRow() {
+  return (
+    <div className="flex items-center gap-3 rounded-xl border border-mist-300/80 bg-white p-3.5">
+      <Skeleton className="h-9 w-9 rounded-full" />
+      <div className="flex-1 space-y-2">
+        <Skeleton className="h-3 w-1/3" />
+        <Skeleton className="h-2.5 w-2/3" />
+      </div>
+    </div>
+  );
+}
+
+export function SkeletonList({ count = 4 }: { count?: number }) {
+  return (
+    <div className="space-y-2">
+      {Array.from({ length: count }).map((_, i) => (
+        <SkeletonRow key={i} />
+      ))}
+    </div>
+  );
+}
+
+/* ── Barre d'enregistrement ──────────────────────────────────────────────── */
+
+/**
+ * Barre d'action collante : n'apparaît que lorsque des modifications sont en
+ * attente, ce qui évite les boutons « Enregistrer » redondants partout.
+ */
+export function SaveBar({
+  dirty,
+  busy,
+  onSave,
+  onReset,
+  label = 'Enregistrer',
+  hint,
+  error
+}: {
+  dirty: boolean;
+  busy?: boolean;
+  onSave: () => void;
+  onReset?: () => void;
+  label?: string;
+  hint?: string;
+  error?: string | null;
+}) {
+  if (!dirty && !error) return null;
+  return (
+    <div className="sticky bottom-0 z-20 -mx-4 mt-6 border-t border-mist-300 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+      <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+        <p className={cn('text-xs', error ? 'font-medium text-coral-600' : 'text-ink-500')}>
+          {error ?? hint ?? 'Modifications non enregistrées.'}
+        </p>
+        <div className="flex items-center gap-2 self-end sm:self-auto">
+          {onReset && (
+            <Button size="sm" onClick={onReset} disabled={busy}>
+              Annuler
+            </Button>
+          )}
+          <Button variant="primary" size="sm" onClick={onSave} loading={busy} disabled={!dirty}>
+            {label}
+          </Button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/* ── Modale ──────────────────────────────────────────────────────────────── */
+
+export function Modal({
+  open,
+  onClose,
+  title,
+  description,
+  children,
+  footer,
+  size = 'md'
+}: {
+  open: boolean;
+  onClose: () => void;
+  title: string;
+  description?: string;
+  children: React.ReactNode;
+  footer?: React.ReactNode;
+  size?: 'sm' | 'md' | 'lg';
+}) {
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    document.addEventListener('keydown', onKey);
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    panelRef.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previous;
+    };
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  return (
+    <div className="fixed inset-0 z-[70] flex items-end justify-center p-0 sm:items-center sm:p-6">
+      <div className="absolute inset-0 bg-ink-950/50" onClick={onClose} aria-hidden />
+      <div
+        ref={panelRef}
+        tabIndex={-1}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        className={cn(
+          'relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-t-2xl border border-mist-300 bg-white shadow-panel outline-none animate-slide-up sm:rounded-2xl',
+          size === 'sm' && 'sm:max-w-md',
+          size === 'md' && 'sm:max-w-xl',
+          size === 'lg' && 'sm:max-w-3xl'
+        )}
+      >
+        <div className="flex items-start justify-between gap-4 border-b border-mist-200 px-5 py-4">
+          <div>
+            <h2 className="font-display text-base font-bold tracking-tight text-ink">{title}</h2>
+            {description && <p className="mt-1 text-xs leading-relaxed text-ink-500">{description}</p>}
+          </div>
+          <IconButton label="Fermer" onClick={onClose}>
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M18 6 6 18M6 6l12 12" />
+            </svg>
+          </IconButton>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
+        {footer && <div className="flex items-center justify-end gap-2 border-t border-mist-200 px-5 py-3">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
+/* ── Onglets ─────────────────────────────────────────────────────────────── */
+
+export function Tabs<T extends string>({
+  tabs,
+  value,
+  onChange,
+  className
+}: {
+  tabs: { key: T; label: string; count?: number }[];
+  value: T;
+  onChange: (key: T) => void;
+  className?: string;
+}) {
+  return (
+    <div role="tablist" className={cn('flex gap-1 overflow-x-auto', className)}>
+      {tabs.map((t) => {
+        const active = t.key === value;
+        return (
+          <button
+            key={t.key}
+            role="tab"
+            aria-selected={active}
+            onClick={() => onChange(t.key)}
+            className={cn(
+              'flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
+              active ? 'bg-white text-ink shadow-sm' : 'text-ink-500 hover:bg-white/60 hover:text-ink'
+            )}
+          >
+            {t.label}
+            {typeof t.count === 'number' && (
+              <span className={cn('rounded px-1 text-[10px] font-bold', active ? 'bg-mist-200 text-ink-600' : 'bg-mist-200/60 text-ink-500')}>
+                {t.count}
+              </span>
+            )}
+          </button>
+        );
+      })}
+    </div>
+  );
+}

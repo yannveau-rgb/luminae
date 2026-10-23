@@ -565,21 +565,18 @@ export function WorkflowsPanel() {
   // ── VUE LISTE DES WORKFLOWS (ÉPURÉE & AÉRÉE) ───────────────────────────────
   return (
     <div className="space-y-4 animate-fade-in max-w-5xl mx-auto">
-      {/* En-tête sobre */}
+      {/* Barre d'actions — le titre de page est porté par la coquille */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-mist-200 pb-3.5">
-        <div>
-          <h2 className="font-display text-base font-bold text-ink">Workflows & Automatisations</h2>
-          <p className="text-xs text-ink-500">
-            Concevez et pilotez vos arbres conversationnels et règles de routage.
-          </p>
-        </div>
+        <p className="text-xs text-ink-500">
+          Concevez et pilotez vos arbres conversationnels et règles de routage.
+        </p>
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Bouton principal pour ouvrir le Studio Visuel */}
           <button
             type="button"
             onClick={() => setActiveVisualWf(visualWorkflows[0] || VISUAL_WORKFLOW_TEMPLATES[0])}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-blue-600 to-lagoon-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:opacity-90 transition active:scale-95"
+            className="inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-lagoon-700 transition active:scale-95"
           >
             <span>🎨</span>
             <span>Studio Visuel (Flow Canvas)</span>
@@ -710,7 +707,7 @@ export function WorkflowsPanel() {
                     <span
                       className={cn(
                         'h-2 w-2 rounded-full shrink-0',
-                        wf.enabled ? 'bg-emerald-500 ring-2 ring-emerald-200' : 'bg-mist-400'
+                        wf.enabled ? 'bg-lagoon-500 ring-2 ring-lagoon-200' : 'bg-mist-400'
                       )}
                     />
                     <h3 className="font-display text-xs font-bold text-ink truncate">{wf.name}</h3>
@@ -824,7 +821,7 @@ export function WorkflowsPanel() {
                     className={cn(
                       'rounded-lg px-2 py-1 text-[10.5px] font-semibold transition',
                       wf.enabled
-                        ? 'bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
+                        ? 'bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
                         : 'bg-mist-100 text-ink-500 hover:bg-mist-200'
                     )}
                   >

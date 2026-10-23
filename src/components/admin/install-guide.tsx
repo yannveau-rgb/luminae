@@ -1,75 +1,116 @@
 'use client';
 
 /**
- * Page d'installation & vérification en direct du Widget Luminae.
- * Guide par plateforme (HTML/JS, WordPress, Shopify, Next.js, Webflow, etc.),
- * snippet sur-mesure et sonde de vérification réelle en direct.
+ * Installation du widget : script réel, par plateforme, puis vérification
+ * effectuée par le serveur (fetch de la page cible + contrôle du trafic).
+ *
+ * Aucun état « installé » n'est affiché sans le résultat de cette sonde :
+ * une détection négative reste une détection négative.
  */
 
-import { useState } from 'react';
-import { Card, SectionHeader } from './parts';
+import { useEffect, useState } from 'react';
+import { Badge, Button, Card, Field, Input, Notice, Section } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 
-const PLATFORMS = [
+interface Platform {
+  id: string;
+  name: string;
+  icon: string;
+  badge: string;
+  instructions: string;
+}
+
+const PLATFORMS: Platform[] = [
   {
     id: 'html',
     name: 'HTML / JavaScript',
     icon: '🌐',
     badge: 'Universel',
-    instructions: 'Copiez le script et collez-le directement dans votre fichier HTML principal, idéalement juste avant la fermeture de la balise </body>.'
+    instructions:
+      'Collez le script juste avant la fermeture de la balise </body>, sur toutes les pages où le widget doit apparaître.'
   },
   {
     id: 'shopify',
     name: 'Shopify',
     icon: '🛍️',
     badge: 'E-commerce',
-    instructions: 'Boutique en ligne > Thèmes > Bouton « ... » > Modifier le code > Ouvrez theme.liquid > Collez le snippet juste au-dessus de </body> > Enregistrer.'
+    instructions:
+      'Boutique en ligne > Thèmes > « … » > Modifier le code > theme.liquid > collez le script juste au-dessus de </body> > Enregistrer.'
   },
   {
     id: 'wordpress',
     name: 'WordPress / WooCommerce',
     icon: '🟣',
     badge: 'Populaire',
-    instructions: 'Dans votre tableau de bord WordPress : Apparence > Éditeur de fichiers de thème > footer.php (ou utilisez une extension comme "Header and Footer Scripts") et insérez le code.'
+    instructions:
+      'Apparence > Éditeur de thème > footer.php, ou une extension d’insertion de scripts : placez le script avant </body>.'
   },
   {
     id: 'webflow',
     name: 'Webflow',
-    icon: '🌊',
-    badge: 'No-Code',
-    instructions: 'Project Settings > Custom Code > Section « Footer Code » (Before </body>) > Collez le script > Publish.'
+    icon: '🌀',
+    badge: 'No-code',
+    instructions:
+      'Project Settings > Custom Code > Footer Code (avant </body>) > collez le script > Publish.'
   },
   {
     id: 'nextjs',
     name: 'Next.js / React',
     icon: '⚡',
     badge: 'Frameworks',
-    instructions: 'Dans app/layout.tsx ou pages/_app.tsx, utilisez le composant <Script src="https://luminae.vercel.app/embed.js" strategy="lazyOnload" />.'
-  },
+    instructions: 'Dans app/layout.tsx, ajoutez le composant Script avec la stratégie « lazyOnload ».',
+    // remplacé plus bas par le script exact, pour éviter un domaine codé en dur
+  } as Platform,
   {
     id: 'wix',
     name: 'Wix / Squarespace',
     icon: '📦',
     badge: 'Site Builder',
-    instructions: 'Paramètres du site > Code personnalisé (Custom Code) > Ajouter du code dans le « Body - Fin » > Appliquer à toutes les pages.'
+    instructions:
+      'Paramètres du site > Code personnalisé > ajoutez le script dans « Body — fin » > appliquez à toutes les pages.'
   }
 ];
+
+interface VerifyResult {
+  success?: boolean;
+  verified?: boolean;
+  error?: string | null;
+  message?: string;
+  httpStatus?: number;
+  htmlFoundScript?: boolean;
+  hasTrafficRecord?: boolean;
+  isDomainAllowed?: boolean;
+  fetchError?: string | null;
+  targetHost?: string;
+}
 
 export function InstallGuidePanel() {
   const [selectedPlatform, setSelectedPlatform] = useState('html');
   const [copied, setCopied] = useState(false);
   const [verifyUrl, setVerifyUrl] = useState('');
   const [verifying, setVerifying] = useState(false);
-  const [verifyResult, setVerifyResult] = useState<any>(null);
+  const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
 
-  const snippet = `<script src="https://luminae.vercel.app/embed.js"
-        data-luminae-src="https://luminae.vercel.app"
-        async></script>`;
+  // L'URL publique est lue à l'exécution : le script proposé pointe toujours
+  // vers l'instance qui affiche cette page, jamais vers un domaine figé.
+  const [appUrl, setAppUrl] = useState(process.env.NEXT_PUBLIC_APP_URL || '');
+  useEffect(() => {
+    if (typeof window !== 'undefined') setAppUrl(window.location.origin);
+  }, []);
 
-  function copyCode() {
-    navigator.clipboard.writeText(snippet);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2200);
+  const base = appUrl.replace(/\/$/, '');
+  const snippet = `<script src="${base}/embed.js"\n        data-luminae-src="${base}"\n        async></script>`;
+  const nextSnippet = `import Script from 'next/script';\n\n<Script src="${base}/embed.js" data-luminae-src="${base}" strategy="lazyOnload" />`;
+
+  async function copy(text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setCopied(false);
+    }
   }
 
   async function handleVerify(e: React.FormEvent) {
@@ -77,167 +118,211 @@ export function InstallGuidePanel() {
     if (!verifyUrl.trim() || verifying) return;
     setVerifying(true);
     setVerifyResult(null);
-
     try {
       const res = await fetch('/api/admin/verify-install', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url: verifyUrl.trim() })
       });
-      const data = await res.json();
-      setVerifyResult(data);
-    } catch (err: any) {
-      setVerifyResult({
-        success: false,
-        error: 'Erreur réseau lors de la tentative de vérification.'
-      });
+      const data = (await res.json().catch(() => null)) as VerifyResult | null;
+      if (!data) {
+        setVerifyResult({ success: false, error: `Réponse invalide du serveur (HTTP ${res.status}).` });
+      } else if (!res.ok) {
+        setVerifyResult({ success: false, error: data.error ?? `La vérification a échoué (HTTP ${res.status}).` });
+      } else {
+        setVerifyResult(data);
+      }
+    } catch {
+      setVerifyResult({ success: false, error: 'Erreur réseau : le serveur n’a pas répondu.' });
     } finally {
       setVerifying(false);
     }
   }
 
-  const activePlat = PLATFORMS.find((p) => p.id === selectedPlatform) || PLATFORMS[0];
+  const activePlat = PLATFORMS.find((p) => p.id === selectedPlatform) ?? PLATFORMS[0];
+  const code = activePlat.id === 'nextjs' ? nextSnippet : snippet;
 
   return (
-    <div className="space-y-6 animate-fade-in max-w-4xl mx-auto">
-      <SectionHeader
-        title="Installer Luminae sur votre site"
-        description="Quelques secondes suffisent pour équiper votre site web ou boutique en ligne du widget de chat souverain."
-      />
+    <div className="space-y-5">
+      <Notice kind="info" title="Le widget n’est pas encore installé sur votre site">
+        Copiez le script ci-dessous sur votre site, puis lancez la vérification. Tant que la sonde ne confirme rien,
+        Luminae considère l’installation comme non vérifiée.
+      </Notice>
 
-      {/* ── ÉTAPE 1 : CHOIX DE PLATEFORME ───────────────────────────────────── */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-lagoon-600 text-white text-[11px] font-bold">
-            1
-          </span>
-          <h3 className="font-display text-sm font-bold text-ink">Choisissez votre plateforme</h3>
-        </div>
-
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-          {PLATFORMS.map((p) => (
-            <button
-              key={p.id}
-              type="button"
-              onClick={() => setSelectedPlatform(p.id)}
-              className={cn(
-                'flex flex-col items-start p-3 rounded-xl border text-left transition active:scale-98',
-                selectedPlatform === p.id
-                  ? 'border-lagoon-500 bg-lagoon-50/50 shadow-sm'
-                  : 'border-mist-200 bg-white hover:bg-mist-50'
-              )}
-            >
-              <div className="flex items-center justify-between w-full mb-1">
-                <span className="text-xl">{p.icon}</span>
-                <span className="text-[9.5px] font-semibold text-ink-400 bg-mist-100 rounded px-1.5 py-0.5">
-                  {p.badge}
+      <Section
+        title="1. Choisir votre plateforme"
+        description="Le script est identique partout ; seules les instructions d’insertion changent."
+        icon={<Icon name="code" className="h-4 w-4" />}
+      >
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+          {PLATFORMS.map((p) => {
+            const selected = selectedPlatform === p.id;
+            return (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setSelectedPlatform(p.id)}
+                aria-pressed={selected}
+                className={cn(
+                  'flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition-colors',
+                  selected
+                    ? 'border-lagoon-500 bg-lagoon-50 ring-1 ring-lagoon-500/20'
+                    : 'border-mist-300 bg-white hover:border-mist-400 hover:bg-mist-50'
+                )}
+              >
+                <span className="flex w-full items-center justify-between">
+                  <span aria-hidden className="text-base leading-none">
+                    {p.icon}
+                  </span>
+                  <span className="text-[9.5px] font-semibold text-ink-400">{p.badge}</span>
                 </span>
-              </div>
-              <span className="font-display text-xs font-bold text-ink">{p.name}</span>
-            </button>
-          ))}
+                <span className={cn('text-xs font-semibold', selected ? 'text-lagoon-700' : 'text-ink')}>{p.name}</span>
+              </button>
+            );
+          })}
         </div>
-      </Card>
+      </Section>
 
-      {/* ── ÉTAPE 2 : CODE SUR-MESURE ───────────────────────────────────────── */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-md bg-lagoon-600 text-white text-[11px] font-bold">
-              2
-            </span>
-            <h3 className="font-display text-sm font-bold text-ink">Votre script d&apos;intégration personnalisé</h3>
-          </div>
+      <Section
+        title="2. Copier le script d’intégration"
+        description="Il pointe vers cette instance Luminae et charge le widget de façon asynchrone."
+        icon={<Icon name="code" className="h-4 w-4" />}
+        actions={
+          <Button size="sm" variant={copied ? 'secondary' : 'primary'} onClick={() => copy(code)}>
+            <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
+            {copied ? 'Copié' : 'Copier le code'}
+          </Button>
+        }
+      >
+        <pre className="overflow-x-auto rounded-lg border border-mist-300 bg-ink-950 p-3.5 font-mono text-[11.5px] leading-relaxed text-aurora-300">
+          {code}
+        </pre>
 
-          <button
-            type="button"
-            onClick={copyCode}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-lagoon-500 transition active:scale-95"
-          >
-            <span>{copied ? '✓' : '📋'}</span>
-            <span>{copied ? 'Copié !' : 'Copier le code'}</span>
-          </button>
-        </div>
-
-        <div className="relative rounded-xl border border-mist-300 bg-ink-950 p-4 font-mono text-xs text-aurora-300 overflow-x-auto shadow-inner">
-          <pre className="whitespace-pre-wrap">{snippet}</pre>
-        </div>
-
-        <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/40 p-3.5 text-xs text-ink-700 space-y-1">
-          <p className="font-bold text-ink-900">📌 Comment procéder sur {activePlat.name} :</p>
-          <p className="leading-relaxed text-ink-600">{activePlat.instructions}</p>
-        </div>
-      </Card>
-
-      {/* ── ÉTAPE 3 : VÉRIFICATION EN DIRECT ───────────────────────────────── */}
-      <Card className="p-5 space-y-4">
-        <div className="flex items-center gap-2">
-          <span className="flex h-5 w-5 items-center justify-center rounded-md bg-lagoon-600 text-white text-[11px] font-bold">
-            3
-          </span>
-          <h3 className="font-display text-sm font-bold text-ink">Vérifier mon installation en direct</h3>
+        <div className="mt-3 rounded-lg border border-mist-200 bg-mist-50/60 p-3">
+          <p className="text-xs font-semibold text-ink">Sur {activePlat.name}</p>
+          <p className="mt-1 text-[11.5px] leading-relaxed text-ink-600">
+            {activePlat.instructions}
+            {activePlat.id === 'nextjs' && (
+              <>
+                {' '}
+                Placez-le dans le layout racine pour qu’il soit présent sur toutes les pages.
+              </>
+            )}
+          </p>
         </div>
 
-        <p className="text-xs text-ink-500">
-          Entrez l&apos;adresse de votre site pour que Luminae contrôle automatiquement la détection du script et la connectivité.
-        </p>
+        {!appUrl && (
+          <p className="mt-2 text-[11px] text-sun-700">
+            NEXT_PUBLIC_APP_URL n’est pas définie : remplacez le domaine du script par l’adresse publique de votre
+            instance.
+          </p>
+        )}
+      </Section>
 
-        <form onSubmit={handleVerify} className="flex flex-col sm:flex-row gap-2">
-          <input
-            type="url"
-            value={verifyUrl}
-            onChange={(e) => setVerifyUrl(e.target.value)}
-            placeholder="https://mon-site.fr"
-            className="flex-1 rounded-xl border border-mist-300 px-3.5 py-2 text-xs text-ink placeholder:text-ink-300 focus:outline-none focus:ring-2 focus:ring-lagoon-500/20 focus:border-lagoon-500"
-            required
-          />
-          <button
-            type="submit"
-            disabled={verifying}
-            className="rounded-xl bg-ink-900 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-ink-800 transition active:scale-95 disabled:opacity-50"
-          >
-            {verifying ? 'Vérification en cours…' : '🚀 Vérifier mon site'}
-          </button>
+      <Section
+        title="3. Vérifier l’installation"
+        description="Luminae consulte réellement votre page depuis le serveur, puis vérifie si le script et du trafic récent sont détectés."
+        icon={<Icon name="search" className="h-4 w-4" />}
+      >
+        <form onSubmit={handleVerify} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+          <Field label="Adresse de votre site" htmlFor="verify-url" className="flex-1" hint="Page d’accueil complète, avec https://.">
+            <Input
+              id="verify-url"
+              type="url"
+              value={verifyUrl}
+              onChange={(e) => setVerifyUrl(e.target.value)}
+              placeholder="https://mon-site.fr"
+              required
+            />
+          </Field>
+          <Button type="submit" variant="primary" loading={verifying} disabled={!verifyUrl.trim()}>
+            {verifying ? 'Vérification…' : 'Vérifier mon site'}
+          </Button>
         </form>
 
         {verifyResult && (
-          <div
-            className={cn(
-              'rounded-xl border p-4 text-xs space-y-2 animate-fade-in',
-              verifyResult.verified
-                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
-                : 'border-rose-200 bg-rose-50/70 text-rose-900'
+          <div className="mt-4 space-y-3">
+            {verifyResult.success === false ? (
+              <Notice kind="error" title="La vérification n’a pas pu être effectuée">
+                {verifyResult.error ?? 'Erreur inconnue.'}
+              </Notice>
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge tone={verifyResult.verified ? 'success' : 'warning'} dot>
+                    {verifyResult.verified ? 'Widget détecté' : 'Widget non détecté'}
+                  </Badge>
+                  {verifyResult.targetHost && <span className="text-[11px] text-ink-500">{verifyResult.targetHost}</span>}
+                  {typeof verifyResult.httpStatus === 'number' && verifyResult.httpStatus > 0 && (
+                    <span className="text-[11px] text-ink-400">HTTP {verifyResult.httpStatus}</span>
+                  )}
+                </div>
+
+                <p className="text-xs leading-relaxed text-ink-600">{verifyResult.message}</p>
+
+                {verifyResult.fetchError && (
+                  <Notice kind="warn" title="La page n’a pas pu être lue">
+                    {verifyResult.fetchError}
+                  </Notice>
+                )}
+
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <CheckLine
+                    label="Balise script dans la page"
+                    state={verifyResult.htmlFoundScript ? 'ok' : 'ko'}
+                    detail={verifyResult.htmlFoundScript ? 'Détectée' : 'Non trouvée'}
+                  />
+                  <CheckLine
+                    label="Trafic récent enregistré"
+                    state={verifyResult.hasTrafficRecord ? 'ok' : 'unknown'}
+                    detail={verifyResult.hasTrafficRecord ? 'Au moins une conversation' : 'Aucune conversation'}
+                  />
+                  <CheckLine
+                    label="Domaine autorisé"
+                    state={verifyResult.isDomainAllowed ? 'ok' : 'unknown'}
+                    detail={verifyResult.isDomainAllowed ? 'Autorisé' : 'Non restreint'}
+                  />
+                </div>
+
+                {!verifyResult.verified && (
+                  <p className="text-[11px] leading-relaxed text-ink-400">
+                    Si le script est injecté dynamiquement par un gestionnaire de balises, il peut être présent sans
+                    être visible dans le HTML initial. Vérifiez alors la console du navigateur sur votre site.
+                  </p>
+                )}
+              </>
             )}
-          >
-            <div className="flex items-center justify-between">
-              <span className="font-bold flex items-center gap-2 text-sm">
-                <span>{verifyResult.verified ? '🎉' : '⚠️'}</span>
-                <span>{verifyResult.verified ? 'Installation validée avec succès !' : 'Installation incomplète ou non détectée'}</span>
-              </span>
-              <span className="text-[10px] uppercase font-mono px-2 py-0.5 rounded bg-white/60">
-                Statut HTTP : {verifyResult.httpStatus || 'N/A'}
-              </span>
-            </div>
-
-            <p className="leading-relaxed">{verifyResult.message}</p>
-
-            <div className="pt-2 border-t border-mist-200/50 grid grid-cols-2 sm:grid-cols-3 gap-2 text-[11px]">
-              <div>
-                <span className="text-ink-400 block">Balise Script :</span>
-                <span className="font-semibold">{verifyResult.htmlFoundScript ? '✓ Détectée' : '✗ Non trouvée'}</span>
-              </div>
-              <div>
-                <span className="text-ink-400 block">Domaine sécurisé :</span>
-                <span className="font-semibold">{verifyResult.isDomainAllowed ? '✓ Autorisé' : '⚠️ Non restreint'}</span>
-              </div>
-              <div>
-                <span className="text-ink-400 block">Trafic récent :</span>
-                <span className="font-semibold">{verifyResult.hasTrafficRecord ? '✓ Enregistré' : '○ En attente'}</span>
-              </div>
-            </div>
           </div>
         )}
-      </Card>
+      </Section>
     </div>
+  );
+}
+
+function CheckLine({
+  label,
+  state,
+  detail
+}: {
+  label: string;
+  state: 'ok' | 'ko' | 'unknown';
+  detail: string;
+}) {
+  return (
+    <Card className="px-3 py-2.5">
+      <p className="text-[10.5px] font-medium text-ink-500">{label}</p>
+      <p
+        className={cn(
+          'mt-0.5 flex items-center gap-1.5 text-xs font-semibold',
+          state === 'ok' ? 'text-lagoon-700' : state === 'ko' ? 'text-coral-600' : 'text-ink-500'
+        )}
+      >
+        <Icon
+          name={state === 'ok' ? 'check' : state === 'ko' ? 'close' : 'alert'}
+          className="h-3.5 w-3.5 shrink-0"
+        />
+        {detail}
+      </p>
+    </Card>
   );
 }

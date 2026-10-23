@@ -53,11 +53,17 @@ export const AGENT_RULES = {
    * Dictée vocale : l'enregistrement part chez Mistral (transcription Voxtral
    * puis nettoyage LLM). Généreux pour un usage courant, mais borné.
    */
-  transcribe: { action: 'agent_transcribe', limit: 60, windowSeconds: 600 }
+  transcribe: { action: 'agent_transcribe', limit: 60, windowSeconds: 600 },
+  /**
+   * Banc de test de l'agent : deux appels IA (embedding + complétion) par
+   * question, et rien n'est persisté. Borne par admin pour éviter qu'un onglet
+   * oublié ne consomme le budget Mistral.
+   */
+  agentTest: { action: 'agent_test', limit: 40, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
 /** Actions critiques et coûteuses (IA Mistral, effacement irréversible) : fail-closed en cas de panne de base. */
-const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req', 'transcribe', 'agent_transcribe']);
+const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req', 'transcribe', 'agent_transcribe', 'agent_test']);
 
 /**
  * Adresse de l'appelant.

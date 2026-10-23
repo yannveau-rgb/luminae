@@ -1,0 +1,338 @@
+'use client';
+
+/**
+ * Navigation latérale unique du back-office.
+ *
+ * Choix de conception :
+ *  - deux entrées toujours visibles (Vue d'ensemble, Conversations) ;
+ *  - cinq groupes repliés par défaut, ouverts automatiquement autour de la
+ *    rubrique active : la barre reste courte sans cacher de fonctionnalité ;
+ *  - repli en rail d'icônes sur ordinateur, tiroir plein écran sur mobile ;
+ *  - un seul badge numérique, celui des conversations réellement en attente.
+ */
+
+import { useState } from 'react';
+import { BotOrb } from '@/components/widget/parts';
+import { Avatar } from '@/components/inbox/parts';
+import { Icon, type IconName } from '@/components/icons';
+import { cn } from '@/lib/utils';
+import {
+  NAV_GROUPS,
+  OVERVIEW,
+  groupOf,
+  type NavGroup,
+  type NavItem,
+  type NavKey
+} from '@/lib/navigation';
+import type { Agent } from '@/lib/types';
+
+const GROUP_ICONS: Record<string, IconName> = {
+  support: 'inbox',
+  agent: 'agent',
+  channels: 'integrations',
+  analytics: 'stats',
+  settings: 'shield'
+};
+
+const CONVERSATIONS: NavItem = NAV_GROUPS.find((g) => g.id === 'support')!.items.find(
+  (i) => i.key === 'inbox'
+)!;
+
+/** Groupes affichés sous les deux entrées principales (Conversations en est extraite). */
+const GROUPS: NavGroup[] = NAV_GROUPS.map((g) => ({
+  ...g,
+  items: g.items.filter((i) => i.key !== 'inbox')
+})).filter((g) => g.items.length > 0);
+
+export function WorkspaceSidebar({
+  agent,
+  current,
+  collapsed,
+  waitingCount,
+  onNavigate,
+  onToggleCollapse,
+  onClose,
+  onLogout
+}: {
+  agent: Agent;
+  current: NavKey;
+  collapsed: boolean;
+  waitingCount: number;
+  onNavigate: (key: NavKey) => void;
+  onToggleCollapse: () => void;
+  onClose: () => void;
+  onLogout: () => void;
+}) {
+  const [openGroups, setOpenGroups] = useState<string[]>(() => {
+    const active = groupOf(current);
+    return active ? [active.id] : [];
+  });
+
+  // Le groupe de la page courante s'ouvre quand on change de rubrique.
+  // Ajustement pendant le rendu (et non dans un effet) : pas de rendu en cascade.
+  const [seenCurrent, setSeenCurrent] = useState<NavKey>(current);
+  if (seenCurrent !== current) {
+    setSeenCurrent(current);
+    const active = groupOf(current);
+    if (active && !openGroups.includes(active.id)) {
+      setOpenGroups([...openGroups, active.id]);
+    }
+  }
+
+  function toggleGroup(id: string) {
+    setOpenGroups((prev) => (prev.includes(id) ? prev.filter((g) => g !== id) : [...prev, id]));
+  }
+
+  function go(key: NavKey) {
+    onNavigate(key);
+    onClose();
+  }
+
+  return (
+    <div
+      className={cn(
+        'flex h-full w-64 flex-col border-r border-white/10 bg-ink-950 text-white transition-[width] duration-200 ease-out',
+        collapsed && 'md:w-[60px]'
+      )}
+    >
+      {/* Marque + repli */}
+      <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/10 px-3">
+        <button
+          type="button"
+          onClick={() => go('overview')}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left"
+          title="Luminae — Vue d’ensemble"
+        >
+          <BotOrb size={26} glow />
+          <span className={cn('flex min-w-0 flex-col', collapsed && 'md:hidden')}>
+            <span className="truncate font-display text-[13.5px] font-bold leading-tight tracking-tight">Luminae</span>
+            <span className="truncate text-[10px] font-medium text-aurora-300">Support Hub</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleCollapse}
+          className={cn(
+            'hidden h-7 w-7 shrink-0 items-center justify-center rounded-lg text-mist-400 transition-colors hover:bg-white/10 hover:text-white md:flex',
+            collapsed && 'md:mx-auto md:flex'
+          )}
+          title={collapsed ? 'Déployer la navigation' : 'Réduire en rail d’icônes'}
+          aria-label={collapsed ? 'Déployer la navigation' : 'Réduire la navigation'}
+          aria-expanded={!collapsed}
+        >
+          <Icon name="panel-collapse" className={cn('h-3.5 w-3.5 transition-transform', collapsed && 'rotate-180')} />
+        </button>
+
+        <button
+          type="button"
+          onClick={onClose}
+          className="ml-auto flex h-7 w-7 items-center justify-center rounded-lg text-mist-400 transition-colors hover:bg-white/10 hover:text-white md:hidden"
+          aria-label="Fermer le menu"
+        >
+          <Icon name="close" className="h-3.5 w-3.5" />
+        </button>
+      </div>
+
+      <nav aria-label="Navigation principale" className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3">
+        {/* Entrées principales, toujours accessibles */}
+        <div className={cn('space-y-0.5', collapsed && 'md:hidden')}>
+          {agent.role === 'admin' && (
+            <SidebarLink
+              item={OVERVIEW}
+              active={current === 'overview'}
+              onClick={() => go('overview')}
+            />
+          )}
+          <SidebarLink
+            item={CONVERSATIONS}
+            active={current === 'inbox'}
+            onClick={() => go('inbox')}
+            badge={waitingCount}
+          />
+        </div>
+
+        {/* Rail d'icônes quand la barre est repliée */}
+        <div className={cn('hidden flex-col items-center gap-1 md:flex', !collapsed && 'md:hidden')}>
+          {agent.role === 'admin' && (
+            <>
+              <RailButton
+                icon="overview"
+                label={OVERVIEW.label}
+                active={current === 'overview'}
+                onClick={() => go('overview')}
+              />
+              <RailButton
+                icon="inbox"
+                label={`${CONVERSATIONS.label}${waitingCount > 0 ? ` — ${waitingCount} en attente` : ''}`}
+                active={current === 'inbox'}
+                onClick={() => go('inbox')}
+              />
+              <div className="my-2 h-px w-6 bg-white/10" />
+              {GROUPS.map((group) => (
+                <RailButton
+                  key={group.id}
+                  icon={GROUP_ICONS[group.id] ?? 'overview'}
+                  label={group.label}
+                  active={group.items.some((i) => i.key === current)}
+                  onClick={() => {
+                    onToggleCollapse();
+                    setOpenGroups((prev) => (prev.includes(group.id) ? prev : [...prev, group.id]));
+                  }}
+                />
+              ))}
+            </>
+          )}
+          {agent.role !== 'admin' && (
+            <RailButton
+              icon="inbox"
+              label={`${CONVERSATIONS.label}${waitingCount > 0 ? ` — ${waitingCount} en attente` : ''}`}
+              active
+              onClick={() => go('inbox')}
+            />
+          )}
+        </div>
+
+        {/* Groupes détaillés */}
+        {agent.role === 'admin' && (
+          <div className={cn('mt-3 space-y-1 border-t border-white/10 pt-3', collapsed && 'md:hidden')}>
+            {GROUPS.map((group) => {
+              const open = openGroups.includes(group.id);
+              const active = group.items.some((i) => i.key === current);
+              return (
+                <div key={group.id}>
+                  <button
+                    type="button"
+                    onClick={() => toggleGroup(group.id)}
+                    aria-expanded={open}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors',
+                      active ? 'text-mist-200' : 'text-mist-500 hover:text-mist-300'
+                    )}
+                  >
+                    <Icon name={GROUP_ICONS[group.id] ?? 'overview'} className="h-3.5 w-3.5 shrink-0" />
+                    <span className="flex-1 truncate text-[10px] font-bold uppercase tracking-[0.09em]">{group.label}</span>
+                    <Icon
+                      name="chevron-down"
+                      className={cn('h-3 w-3 shrink-0 transition-transform', !open && '-rotate-90')}
+                    />
+                  </button>
+
+                  {open && (
+                    <ul className="mb-1.5 ml-[13px] mt-0.5 space-y-0.5 border-l border-white/10 pl-2">
+                      {group.items.map((item) => (
+                        <li key={item.key}>
+                          <SidebarLink item={item} active={current === item.key} onClick={() => go(item.key)} nested />
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {agent.role !== 'admin' && (
+          <p className={cn('mt-4 rounded-lg bg-white/5 px-2.5 py-2 text-[10.5px] leading-relaxed text-mist-400', collapsed && 'md:hidden')}>
+            Les réglages sont réservés aux administrateurs.
+          </p>
+        )}
+      </nav>
+
+      {/* Compte connecté */}
+      <div className="shrink-0 border-t border-white/10 p-2.5">
+        <div className={cn('flex items-center gap-2', collapsed && 'md:justify-center')}>
+          <Avatar name={agent.full_name ?? agent.email} url={agent.avatar_url} size={28} online />
+          <div className={cn('min-w-0 flex-1', collapsed && 'md:hidden')}>
+            <p className="truncate text-[11.5px] font-semibold text-white">{agent.full_name ?? agent.email}</p>
+            <p className="truncate text-[10px] text-aurora-300">{agent.role === 'admin' ? 'Administrateur' : 'Conseiller'}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-mist-400 transition-colors hover:bg-white/10 hover:text-white"
+            title="Se déconnecter"
+            aria-label="Se déconnecter"
+          >
+            <Icon name="logout" className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function SidebarLink({
+  item,
+  active,
+  onClick,
+  badge,
+  nested
+}: {
+  item: NavItem;
+  active: boolean;
+  onClick: () => void;
+  badge?: number;
+  nested?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      aria-current={active ? 'page' : undefined}
+      title={item.description}
+      className={cn(
+        'group flex w-full items-center gap-2.5 rounded-lg py-1.5 text-left text-[12.5px] transition-colors',
+        nested ? 'px-2' : 'px-2.5',
+        active
+          ? 'bg-lagoon-500/15 font-semibold text-white ring-1 ring-inset ring-lagoon-400/25'
+          : 'text-mist-400 hover:bg-white/5 hover:text-white'
+      )}
+    >
+      <Icon
+        name={item.icon}
+        className={cn('h-4 w-4 shrink-0', active ? 'text-aurora-300' : 'text-mist-500 group-hover:text-white')}
+      />
+      <span className="truncate">{item.label}</span>
+      {typeof badge === 'number' && badge > 0 && (
+        <span
+          className="ml-auto shrink-0 rounded-full bg-sun-500 px-1.5 py-px text-[9.5px] font-bold tabular-nums text-ink-950"
+          aria-label={`${badge} en attente`}
+        >
+          {badge}
+        </span>
+      )}
+    </button>
+  );
+}
+
+function RailButton({
+  icon,
+  label,
+  active,
+  onClick
+}: {
+  icon: IconName;
+  label: string;
+  active: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      title={label}
+      aria-label={label}
+      aria-current={active ? 'page' : undefined}
+      className={cn(
+        'flex h-9 w-9 items-center justify-center rounded-lg transition-colors',
+        active
+          ? 'bg-lagoon-500/20 text-aurora-300 ring-1 ring-inset ring-lagoon-400/30'
+          : 'text-mist-400 hover:bg-white/5 hover:text-white'
+      )}
+    >
+      <Icon name={icon} className="h-[17px] w-[17px]" />
+    </button>
+  );
+}

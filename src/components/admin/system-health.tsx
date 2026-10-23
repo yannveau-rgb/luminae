@@ -8,6 +8,8 @@
 
 import { useEffect, useState } from 'react';
 import { Card, SectionHeader, SkeletonCard } from './parts';
+import { Button } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import type { DiagnosticCheck, SystemHealthReport } from '@/app/api/admin/diagnostics/route';
 
@@ -56,22 +58,14 @@ export function SystemHealthPanel() {
   return (
     <div className="space-y-5 animate-fade-in max-w-4xl mx-auto">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-mist-200 pb-3">
-        <div>
-          <h2 className="font-display text-base font-bold text-ink">Santé du Système & Diagnostics</h2>
-          <p className="text-xs text-ink-500">
-            Supervision en temps réel des bases de données, modèles d&apos;IA, stockage et règles de sécurité.
-          </p>
-        </div>
+        <p className="text-xs text-ink-500">
+          Supervision en temps réel des bases de données, modèles d&apos;IA, stockage et règles de sécurité.
+        </p>
 
-        <button
-          type="button"
-          onClick={checkHealth}
-          disabled={refreshing}
-          className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist active:scale-95 disabled:opacity-50"
-        >
-          <span className={cn('transition-transform', refreshing && 'animate-spin')}>🔄</span>
-          <span>{refreshing ? 'Diagnostic en cours…' : 'Tester maintenant'}</span>
-        </button>
+        <Button size="sm" onClick={checkHealth} loading={refreshing} className="self-start sm:self-auto">
+          <Icon name="refresh" className="h-3.5 w-3.5" />
+          {refreshing ? 'Diagnostic en cours…' : 'Tester maintenant'}
+        </Button>
       </div>
 
       {error && (

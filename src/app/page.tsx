@@ -4,8 +4,10 @@ import { useState } from 'react';
 import Link from 'next/link';
 import { BotOrb } from '@/components/widget/parts';
 
-const EMBED_SNIPPET = `<script src="https://luminae.vercel.app/embed.js"
-        data-luminae-src="https://luminae.vercel.app"></script>`;
+const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || 'https://luminae.vercel.app').replace(/\/$/, '');
+
+const EMBED_SNIPPET = `<script src="${APP_URL}/embed.js"
+        data-luminae-src="${APP_URL}"></script>`;
 
 const PLATFORM_PILLARS = [
   {

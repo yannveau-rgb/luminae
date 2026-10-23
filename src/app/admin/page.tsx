@@ -23,7 +23,7 @@ export default async function AdminPage({
     throw err;
   }
 
-  const initialTab = searchParams?.tab || searchParams?.view || 'stats';
+  const initialTab = searchParams?.tab || searchParams?.view || 'overview';
 
   return (
     <Suspense fallback={<div className="flex h-screen items-center justify-center bg-mist text-sm text-ink-400">Chargement…</div>}>
