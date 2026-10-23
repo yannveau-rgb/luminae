@@ -83,6 +83,15 @@ function fingerprint(s: AgentSettings): string {
   return JSON.stringify(subset);
 }
 
+/**
+ * `suggestions` peut arriver sous forme d'objet JSONB (ligne historique ou
+ * réponse d'API non normalisée). On ne laisse jamais un objet atteindre le
+ * rendu : l'écran plantait sur `.join` après un enregistrement.
+ */
+function suggestionList(value: unknown, fallback: string[] = []): string[] {
+  return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : fallback;
+}
+
 export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const inWorkspace = usePageChrome();
   const [saved, setSaved] = useState<AgentSettings | null>(null);
@@ -111,14 +120,18 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
         if (raw) {
           const parsed = JSON.parse(raw) as AgentSettings;
           if (parsed && typeof parsed === 'object' && fingerprint(parsed) !== fingerprint(j.settings)) {
-            restored = { ...j.settings, ...parsed, suggestions: parsed.suggestions ?? j.settings.suggestions ?? [] };
+            restored = {
+              ...j.settings,
+              ...parsed,
+              suggestions: suggestionList(parsed.suggestions, suggestionList(j.settings.suggestions))
+            };
           }
         }
       } catch {
         /* brouillon illisible : on ignore */
       }
 
-      setDraft(restored ?? { ...j.settings, suggestions: j.settings.suggestions ?? [] });
+      setDraft(restored ?? { ...j.settings, suggestions: suggestionList(j.settings.suggestions) });
       if (restored) {
         setNotice({ kind: 'warn', text: 'Un brouillon non enregistré a été restauré. Il n’est pas encore appliqué aux visiteurs.' });
       }
@@ -215,7 +228,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
         return;
       }
       setSaved(j.settings);
-      setDraft({ ...j.settings, suggestions: j.settings.suggestions ?? [] });
+      setDraft({ ...j.settings, suggestions: suggestionList(j.settings.suggestions) });
       try {
         sessionStorage.removeItem(DRAFT_KEY);
       } catch {

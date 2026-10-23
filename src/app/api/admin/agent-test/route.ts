@@ -3,6 +3,7 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { chatCompletion, CHAT_MODEL } from '@/lib/mistral';
+import { normalizeBotSettings } from '@/lib/bot-settings';
 import { retrieveContext } from '@/lib/rag';
 import { buildBotMessages, NO_ANSWER, smallTalkKind } from '@/lib/ai-prompts';
 import { wantsHumanAgent } from '@/lib/human-intent';
@@ -96,22 +97,7 @@ export async function POST(req: Request) {
       );
     }
 
-    const store = (row.suggestions && typeof row.suggestions === 'object' && !Array.isArray(row.suggestions)
-      ? row.suggestions
-      : {}) as Record<string, unknown>;
-    const companyInfo = (store.company_info ?? {}) as Record<string, string>;
-
-    const savedSettings: BotSettings = {
-      ...(row as unknown as BotSettings),
-      suggestions: Array.isArray(row.suggestions)
-        ? (row.suggestions as unknown as string[])
-        : ((store.initial_suggestions as string[]) ?? []),
-      company_name: companyInfo.company_name ?? null,
-      company_activity: companyInfo.company_activity ?? null,
-      company_description: companyInfo.company_description ?? null,
-      brand_vibe: companyInfo.brand_vibe ?? null,
-      custom_instructions: companyInfo.custom_instructions ?? null
-    };
+    const savedSettings = normalizeBotSettings(row as unknown as Record<string, unknown>);
 
     const used = body.draft ? 'draft' : 'saved';
     const settings = body.draft ? applyDraft(savedSettings, body.draft) : savedSettings;

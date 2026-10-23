@@ -3,24 +3,10 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { isPrivateOrReservedIp } from '@/lib/ssrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { normalizeBotSettings, normalizeStore } from '@/lib/bot-settings';
 import type { Database, Json } from '@/lib/supabase/database.types';
 
 type SettingsUpdate = Database['public']['Tables']['bot_settings']['Update'];
-
-function normalizeStore(raw: unknown): Record<string, unknown> {
-  if (Array.isArray(raw)) {
-    return { initial_suggestions: raw };
-  }
-  if (raw && typeof raw === 'object') {
-    const copy = { ...(raw as Record<string, unknown>) };
-    // Nettoyer d'éventuelles clés numériques résiduelles ("0", "1", ...) issues d'un spread de tableau
-    for (const k of Object.keys(copy)) {
-      if (/^\d+$/.test(k)) delete copy[k];
-    }
-    return copy;
-  }
-  return {};
-}
 
 /** GET /api/admin/bot-settings — réglages du bot (singleton). */
 export async function GET() {
@@ -32,22 +18,8 @@ export async function GET() {
       return NextResponse.json({ error: 'Réglages introuvables — exécutez le seed.' }, { status: 404 });
     }
 
-    const rawStore = normalizeStore(settings.suggestions);
-    const companyInfo = (rawStore.company_info ?? {}) as Record<string, string>;
-    const suggestionsArray = (
-      Array.isArray(settings.suggestions) ? settings.suggestions : rawStore.initial_suggestions ?? []
-    ) as string[];
-
     return NextResponse.json({
-      settings: {
-        ...settings,
-        suggestions: suggestionsArray,
-        company_name: companyInfo.company_name ?? (settings as Record<string, unknown>).company_name ?? '',
-        company_activity: companyInfo.company_activity ?? (settings as Record<string, unknown>).company_activity ?? '',
-        company_description: companyInfo.company_description ?? (settings as Record<string, unknown>).company_description ?? '',
-        brand_vibe: companyInfo.brand_vibe ?? (settings as Record<string, unknown>).brand_vibe ?? '',
-        custom_instructions: companyInfo.custom_instructions ?? (settings as Record<string, unknown>).custom_instructions ?? ''
-      }
+      settings: normalizeBotSettings(settings as unknown as Record<string, unknown>)
     });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
@@ -169,7 +141,7 @@ export async function PUT(req: Request) {
       .select('*')
       .single();
     if (error) throw new Error(error.message);
-    return NextResponse.json({ settings });
+    return NextResponse.json({ settings: normalizeBotSettings(settings as unknown as Record<string, unknown>) });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[admin/bot-settings]', err);
