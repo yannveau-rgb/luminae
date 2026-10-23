@@ -1,7 +1,7 @@
 # Luminae — contexte projet
 
 Plateforme de conversation client : widget public embarquable + back-office
-agent, avec un bot RAG. Pile Next.js 14 (App Router) / Supabase / Mistral.
+agent, avec un bot RAG. Pile Next.js 16 (App Router) / Supabase / Mistral.
 Données et traitements en Union Européenne.
 
 Fichier maintenu comme point d'entrée unique : tout ce qu'il faut savoir pour
@@ -15,7 +15,7 @@ reprendre le travail sans relire l'historique.
 npm run dev         # serveur de développement
 npm run build       # build de production
 npm run typecheck   # tsc --noEmit
-npm test            # suites sanitize + signatures de fichiers
+npm test            # 12 suites (sanitize, SSRF, RAG hybride, workflows, bot settings…)
 npm run db:push     # supabase db push
 ```
 
@@ -36,10 +36,10 @@ désynchroniser `package-lock.json`.
   les domaines** (comportement historique conservé pour ne pas couper les sites
   clients déjà équipés) et un avertissement est émis au build. C'est la seule
   variable d'environnement qui referme une faille : à renseigner sur Vercel.
-- `SUPABASE_JWT_SECRET` — utilisée par `src/lib/visitor-token.ts`. **Voie sans
-  avenir** : le projet Supabase a basculé sur des clés ECC (P-256) et ce secret
-  partagé n'est plus qu'une *clé précédente*, conservée pour vérifier les jetons
-  non expirés. Voir « Chantier en cours » ci-dessous.
+- `NEXT_PUBLIC_SUPABASE_URL` / `NEXT_PUBLIC_SUPABASE_ANON_KEY` — les visiteurs
+  s'authentifient via `signInAnonymously()` (migration 0014). **Activer
+  « Anonymous sign-ins » dans le dashboard Supabase** : sans cela, le canal
+  Realtime du widget est refusé et l'interface retombe sur le polling.
 - `SEED_ADMIN_PASSWORD` — le mot de passe du compte admin initial n'est plus
   dans le code. L'ancienne valeur en clair est dans l'historique git, donc
   compromise.

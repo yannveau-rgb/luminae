@@ -3,6 +3,7 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { chatCompletion } from '@/lib/mistral';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 export async function POST(req: Request) {
   try {

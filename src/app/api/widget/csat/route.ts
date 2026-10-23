@@ -23,7 +23,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Requête d’évaluation invalide.' }, { status: 400 });
     }
 
-    const limited = await enforce(WIDGET_RULES.feedback, req, token);
+    const limited = await enforce(WIDGET_RULES.csat, req, token);
     if (limited) return limited;
 
     const db = supabaseAdmin();

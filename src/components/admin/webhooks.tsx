@@ -80,6 +80,13 @@ export function WebhooksPanel() {
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
+    if (settings.url.trim() && settings.secret.trim().length < 16) {
+      setNotice({
+        kind: 'error',
+        text: 'Un secret de signature d’au moins 16 caractères est requis : sans lui, les appels partent sans signature vérifiable.'
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     const res = await fetch('/api/admin/advanced-settings', {
@@ -87,10 +94,11 @@ export function WebhooksPanel() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ section: 'webhooks', data: settings })
     });
+    const j = await res.json().catch(() => ({}));
     if (res.ok) {
       setNotice({ kind: 'ok', text: 'Paramètres du webhook enregistrés avec succès.' });
     } else {
-      setNotice({ kind: 'error', text: 'Impossible d’enregistrer le webhook.' });
+      setNotice({ kind: 'error', text: j.error ?? 'Impossible d’enregistrer le webhook.' });
     }
     setBusy(false);
   }

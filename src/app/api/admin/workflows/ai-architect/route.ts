@@ -4,6 +4,7 @@ import { chatCompletion } from '@/lib/mistral';
 import type { VisualWorkflow, FlowNode, FlowEdge } from '@/lib/visual-workflow';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 interface ChatMsg {
   role: 'user' | 'assistant';

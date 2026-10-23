@@ -44,8 +44,9 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });
     }
 
-    // Rate-limit anti-spam (réutilise typing rule adaptée pour les flux légers)
-    const limited = await enforce(WIDGET_RULES.typing, req, token);
+    // Rate-limit anti-spam : seau dédié, pour ne pas partager le quota de la
+    // saisie (changer l'un modifiait l'autre).
+    const limited = await enforce(WIDGET_RULES.cobrowse, req, token);
     if (limited) return limited;
 
     const db = supabaseAdmin();

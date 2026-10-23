@@ -5,6 +5,7 @@ import { chatCompletion } from '@/lib/mistral';
 import { asData, DATA_TAG } from '@/lib/ai-prompts';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 const ALLOWED_TARGET_LANGUAGES = new Set(['fr', 'en', 'es', 'de', 'it', 'pt', 'nl', 'auto']);
 

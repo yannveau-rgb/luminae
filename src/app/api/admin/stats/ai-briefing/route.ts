@@ -4,6 +4,7 @@ import { chatCompletion } from '@/lib/mistral';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
 
 /**
  * GET /api/admin/stats/ai-briefing

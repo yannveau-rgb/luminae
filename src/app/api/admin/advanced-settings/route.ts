@@ -109,6 +109,21 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: 'Section valide et données requises' }, { status: 400 });
   }
 
+  // Un webhook sortant sans secret part sans signature : un récepteur qui se
+  // contente de « vérifier si l'en-tête est présent » accepterait alors
+  // n'importe quel appel (SEC-N3). On refuse la configuration.
+  if (section === 'webhooks') {
+    const data = body.data as { url?: unknown; secret?: unknown } | null;
+    const url = typeof data?.url === 'string' ? data.url.trim() : '';
+    const secret = typeof data?.secret === 'string' ? data.secret.trim() : '';
+    if (url && secret.length < 16) {
+      return NextResponse.json(
+        { error: 'Un secret de signature d’au moins 16 caractères est requis pour activer un webhook.' },
+        { status: 400 }
+      );
+    }
+  }
+
   const db = supabaseAdmin();
   const { data: settingsRow } = await db
     .from('bot_settings')

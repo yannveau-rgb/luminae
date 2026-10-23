@@ -4,6 +4,8 @@ import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
+export const maxDuration = 60;
+
 /**
  * POST /api/agent/articles
  * Permet à tout agent authentifié de transformer une bonne réponse de conversation

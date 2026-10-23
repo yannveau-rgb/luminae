@@ -30,6 +30,10 @@ export const WIDGET_RULES = {
   escalate: { action: 'escalate', limit: 10, windowSeconds: 600 },
   /** Vote 👍/👎 sur une réponse du bot. */
   feedback: { action: 'feedback', limit: 30, windowSeconds: 600 },
+  /** Envoi d'une note de satisfaction (CSAT) après résolution. */
+  csat: { action: 'csat', limit: 10, windowSeconds: 600 },
+  /** Co-navigation : consentement et ouverture de session. */
+  cobrowse: { action: 'cobrowse', limit: 30, windowSeconds: 600 },
   /** Enregistrement du prénom du visiteur. */
   identify: { action: 'identify', limit: 10, windowSeconds: 600 },
   /** Droit à l'effacement. Serré : irréversible et coûteux (stockage + cascade). */

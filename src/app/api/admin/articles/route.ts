@@ -3,6 +3,8 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
+export const maxDuration = 60;
+
 /** GET /api/admin/articles — liste des articles + statut d'indexation. */
 export async function GET() {
   try {

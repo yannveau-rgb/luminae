@@ -22,6 +22,14 @@ function verifyOwnerPassword(email: string, password: string): boolean {
  * variables d'environnement serveur (`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`).
  */
 export async function POST(req: Request) {
+  // Bootstrap : une fois le premier administrateur créé, cette route n'a plus
+  // de raison d'accepter des identifiants. `AUTH_SYNC_ENABLED=false` la ferme
+  // sans redéploiement de code (SEC-N4). Valeur par défaut : ouverte, pour ne
+  // pas casser une installation neuve.
+  if ((process.env.AUTH_SYNC_ENABLED ?? '').trim().toLowerCase() === 'false') {
+    return NextResponse.json({ error: 'Introuvable.' }, { status: 404 });
+  }
+
   const limited = await enforce({ action: 'auth_sync', limit: 5, windowSeconds: 600 }, req);
   if (limited) return limited;
 
