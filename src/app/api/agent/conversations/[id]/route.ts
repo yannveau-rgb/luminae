@@ -12,6 +12,8 @@ import type { Attachment, Conversation, Message, VisitorContext } from '@/lib/ty
 
 type ConvUpdate = Database['public']['Tables']['conversations']['Update'];
 
+export const maxDuration = 60;
+
 // En dessous de ce nombre de messages visiteur/bot, la conversation est jugée
 // trop courte pour justifier un résumé à la prise en charge.
 const SUMMARY_MIN_MESSAGES = 4;
@@ -65,8 +67,26 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
 
+    // Colonnes de contact ajoutées par la migration 0017. Repli sur les champs
+    // historiques si elle n'est pas encore appliquée : la fiche visiteur reste
+    // affichée (nom, dates) au lieu de disparaître.
+    const visitorId = conv.visitor_id;
+    async function loadVisitor() {
+      const withContact = await db
+        .from('visitors')
+        .select('id, display_name, first_seen_at, last_seen_at, email, phone, company, subject')
+        .eq('id', visitorId)
+        .maybeSingle();
+      if (!withContact.error) return withContact;
+      return db
+        .from('visitors')
+        .select('id, display_name, first_seen_at, last_seen_at')
+        .eq('id', visitorId)
+        .maybeSingle();
+    }
+
     const [{ data: visitor }, { data: msgs }, { data: agents }, { data: assignee }] = await Promise.all([
-      db.from('visitors').select('id, display_name, created_at, last_seen_at').eq('id', conv.visitor_id).maybeSingle(),
+      loadVisitor(),
       db.from('messages').select('*').eq('conversation_id', conv.id).is('deleted_at', null).order('created_at', { ascending: true }),
       db.from('agents').select('id, full_name'),
       conv.assigned_agent_id

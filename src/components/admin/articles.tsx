@@ -356,16 +356,16 @@ export function ArticlesPanel() {
       const res = await fetch('/api/admin/articles/ai-crawl', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: urlInput.trim(), autoSave: false })
+        body: JSON.stringify({ url: urlInput.trim() })
       });
       const data = await res.json();
       if (res.ok && Array.isArray(data.articles)) {
         setUrlResults(data.articles);
       } else {
-        alert(data.error || 'Erreur lors de l’analyse de la page.');
+        setNotice({ kind: 'error', text: data.error || 'Erreur lors de l’analyse de la page.' });
       }
     } catch {
-      alert('Erreur réseau lors de l’appel de l’IA.');
+      setNotice({ kind: 'error', text: 'Erreur réseau lors de l’appel de l’IA.' });
     } finally {
       setUrlBusy(false);
     }
@@ -395,10 +395,10 @@ export function ArticlesPanel() {
         setUrlInput('');
         load();
       } else {
-        alert(j.error || 'Erreur lors de l’importation.');
+        setNotice({ kind: 'error', text: j.error || 'Erreur lors de l’importation.' });
       }
     } catch {
-      alert('Erreur réseau.');
+      setNotice({ kind: 'error', text: 'Erreur réseau.' });
     } finally {
       setUrlBusy(false);
     }

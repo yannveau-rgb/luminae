@@ -296,7 +296,14 @@ export function InboxShell({
   useEffect(() => {
     function handleKeyDown(e: KeyboardEvent) {
       if (currentView !== 'inbox') return;
-      if (['INPUT', 'TEXTAREA'].includes((e.target as HTMLElement)?.tagName)) return;
+      // Le composeur et l'édition de message sont des `contentEditable` : sans
+      // ce garde, taper « j »/« k » ou les flèches pendant la rédaction changeait
+      // de conversation et perdait le texte saisi.
+      const target = e.target as HTMLElement | null;
+      if (!target) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (target.isContentEditable) return;
+      if (target.closest('[contenteditable="true"], [role="textbox"], [role="dialog"]')) return;
       if (filteredItems.length === 0) return;
 
       const currentIndex = filteredItems.findIndex((i) => i.id === selectedId);

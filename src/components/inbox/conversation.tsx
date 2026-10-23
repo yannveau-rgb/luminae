@@ -596,6 +596,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const canTake = conv.status === 'waiting' || conv.status === 'bot';
   const assignedName = team.find((t) => t.id === conv.assigned_agent_id)?.full_name ?? null;
   const detectedPhone =
+    visitor?.phone ||
     extractPhone(visitor?.display_name) ||
     messages
       .filter((m) => m && m.sender === 'visitor')
@@ -1397,6 +1398,49 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </div>
               )}
             </div>
+
+            {/* Coordonnées déclarées dans le pré-chat (colonnes dédiées, migration 0017) */}
+            {visitor && (visitor.subject || visitor.email || visitor.phone || visitor.company) && (
+              <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel space-y-2.5">
+                <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <span>👤</span>
+                  <span>Coordonnées du visiteur</span>
+                </div>
+                <div className="space-y-1.5 text-xs">
+                  {visitor.subject && (
+                    <div className="rounded-xl bg-mist-50 p-2 border border-mist-200">
+                      <span className="block text-[10px] text-ink-400 font-medium">Objet de la demande</span>
+                      <span className="font-semibold text-ink-800">{visitor.subject}</span>
+                    </div>
+                  )}
+                  {visitor.email && (
+                    <div className="flex items-center justify-between gap-2 py-1 border-b border-mist-100">
+                      <span className="text-ink-400">E-mail</span>
+                      <a href={`mailto:${visitor.email}`} className="font-medium text-lagoon-700 hover:underline truncate">
+                        {visitor.email}
+                      </a>
+                    </div>
+                  )}
+                  {visitor.phone && (
+                    <div className="flex items-center justify-between gap-2 py-1 border-b border-mist-100">
+                      <span className="text-ink-400">Téléphone</span>
+                      <a
+                        href={`tel:${visitor.phone.replace(/[\s.-]/g, '')}`}
+                        className="font-mono font-medium text-lagoon-700 hover:underline"
+                      >
+                        {visitor.phone}
+                      </a>
+                    </div>
+                  )}
+                  {visitor.company && (
+                    <div className="flex items-center justify-between gap-2 py-1">
+                      <span className="text-ink-400">Société</span>
+                      <span className="font-medium text-ink-700">{visitor.company}</span>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             {/* Carte 3 : Environnement Technique */}
             <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel space-y-2.5">

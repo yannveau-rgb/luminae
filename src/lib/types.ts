@@ -28,6 +28,11 @@ export interface Visitor {
   id: string;
   token: string;
   display_name: string | null;
+  /** Coordonnées fournies volontairement dans le pré-chat (migration 0017). */
+  email?: string | null;
+  phone?: string | null;
+  company?: string | null;
+  subject?: string | null;
   first_seen_at: string;
   last_seen_at: string;
 }

@@ -151,6 +151,7 @@ export default function WidgetPage() {
   const [prechatEmail, setPrechatEmail] = useState('');
   const [prechatCompany, setPrechatCompany] = useState('');
   const [prechatPhone, setPrechatPhone] = useState('');
+  const [prechatSubject, setPrechatSubject] = useState('');
   const [prechatConsent, setPrechatConsent] = useState(false);
   const [prechatBusy, setPrechatBusy] = useState(false);
 
@@ -159,6 +160,8 @@ export default function WidgetPage() {
   const [csatComment, setCsatComment] = useState('');
   const [csatSent, setCsatSent] = useState(false);
   const [csatBusy, setCsatBusy] = useState(false);
+  // Erreurs d'action (escalade, CSAT) : visibles, pas seulement en console.
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const [telephony, setTelephony] = useState<{
     enabled: boolean;
@@ -675,7 +678,19 @@ export default function WidgetPage() {
     }
   }
 
+  /**
+   * Réessaie un message en échec. Le texte n'est jamais perdu : il reste dans
+   * la bulle et repart tel quel, sans que le visiteur ait à le retaper.
+   */
+  async function retryFailed(messageId: string) {
+    const msg = messages.find((m) => m.id === messageId);
+    if (!msg || sending) return;
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+    await send(msg.content);
+  }
+
   async function askHuman() {
+    setActionError(null);
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (accessTokenRef.current) {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
@@ -700,8 +715,13 @@ export default function WidgetPage() {
           setMessages(data.messages);
         }
         setConversationStarted(true);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error ?? 'Impossible de joindre un conseiller pour le moment. Réessayez dans un instant.');
       }
-    } catch {}
+    } catch {
+      setActionError('Connexion interrompue : le conseiller n’a pas été notifié. Réessayez.');
+    }
   }
 
   async function restartConversation() {
@@ -766,6 +786,7 @@ export default function WidgetPage() {
     e.preventDefault();
     if (prechatBusy) return;
     setPrechatBusy(true);
+    setActionError(null);
     try {
       const res = await fetch('/api/widget/identify', {
         method: 'POST',
@@ -775,18 +796,28 @@ export default function WidgetPage() {
           name: prechatName.trim() || 'Visiteur',
           email: prechatEmail.trim(),
           company: prechatCompany.trim(),
-          phone: prechatPhone.trim()
+          phone: prechatPhone.trim(),
+          subject: prechatSubject.trim()
         })
       });
       if (res.ok) {
         const data = await res.json();
         setVisitorName(data.visitorName ?? prechatName.trim());
+        setPrechatDismissed(true);
+        if (data.contactSaved === false) {
+          setActionError(
+            'Votre prénom a bien été enregistré, mais vos coordonnées n’ont pas pu l’être. Vous pouvez nous les communiquer dans la conversation.'
+          );
+        }
       } else {
-        setVisitorName(prechatName.trim() || 'Visiteur');
+        // Ne pas fermer le formulaire en silence : le visiteur doit savoir que
+        // ses coordonnées n'ont pas été enregistrées (il peut réessayer ou
+        // continuer sans, mais en connaissance de cause).
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error ?? 'Vos coordonnées n’ont pas pu être enregistrées. Réessayez.');
       }
-      setPrechatDismissed(true);
     } catch {
-      setPrechatDismissed(true);
+      setActionError('Vos coordonnées n’ont pas pu être enregistrées (connexion interrompue).');
     }
     setPrechatBusy(false);
   }
@@ -818,6 +849,7 @@ export default function WidgetPage() {
   async function submitCsat(rating: number, commentText?: string) {
     if (!conversationId || csatBusy) return;
     setCsatBusy(true);
+    setActionError(null);
     try {
       const res = await fetch('/api/widget/csat', {
         method: 'POST',
@@ -832,9 +864,12 @@ export default function WidgetPage() {
       if (res.ok) {
         setCsatRating(rating);
         setCsatSent(true);
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setActionError(data.error ?? 'Votre évaluation n’a pas pu être envoyée. Réessayez.');
       }
-    } catch (err) {
-      console.error('[widget/csat] submit error', err);
+    } catch {
+      setActionError('Votre évaluation n’a pas pu être envoyée (connexion interrompue).');
     } finally {
       setCsatBusy(false);
     }
@@ -1144,6 +1179,18 @@ export default function WidgetPage() {
                 />
               )}
 
+              {prechat?.require_subject && (
+                <input
+                  type="text"
+                  required
+                  maxLength={140}
+                  value={prechatSubject}
+                  onChange={(e) => setPrechatSubject(e.target.value)}
+                  placeholder="Objet de votre demande *"
+                  className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
+                />
+              )}
+
               {prechat?.consent_text && (
                 <label className="flex items-start gap-2 text-[10.5px] text-ink-600 cursor-pointer">
                   <input
@@ -1155,6 +1202,12 @@ export default function WidgetPage() {
                   />
                   <span>{prechat.consent_text}</span>
                 </label>
+              )}
+
+              {actionError && (
+                <p role="alert" className="rounded-xl border border-coral-300 bg-coral-50 px-3 py-1.5 text-[10.5px] font-semibold text-coral-600">
+                  {actionError}
+                </p>
               )}
 
               <button
@@ -1218,14 +1271,24 @@ export default function WidgetPage() {
 
             if (m.sender === 'visitor') {
               return (
-                <div key={m.id} className="animate-msg-in flex justify-end">
+                <div key={m.id} className="animate-msg-in flex flex-col items-end gap-1">
                   <div
                     className="max-w-[82%] whitespace-pre-wrap rounded-2xl rounded-br-sm px-4 py-2.5 text-xs leading-relaxed text-white shadow-bubble font-medium"
                     style={{ background: m.failed ? '#E25C4A' : accent }}
                   >
                     {m.content}
-                    {m.failed && <p className="mt-1 text-[10.5px] text-white/85">Échec de l’envoi — réessayez.</p>}
+                    {m.failed && <p className="mt-1 text-[10.5px] text-white/85">Échec de l’envoi — votre message est conservé.</p>}
                   </div>
+                  {m.failed && (
+                    <button
+                      type="button"
+                      onClick={() => retryFailed(m.id)}
+                      disabled={sending}
+                      className="rounded-full border border-coral-300 bg-white px-2.5 py-1 text-[10.5px] font-semibold text-coral-600 transition hover:bg-coral-50 disabled:opacity-50"
+                    >
+                      Réessayer l’envoi
+                    </button>
+                  )}
                 </div>
               );
             }
@@ -1520,8 +1583,13 @@ export default function WidgetPage() {
             <span className="font-semibold">Transcription IA en cours…</span>
           </div>
         )}
+        {actionError && (
+          <div role="alert" className="mb-1.5 rounded-xl border border-coral-300 bg-coral-50 px-3 py-1.5 text-[11px] font-semibold text-coral-600">
+            {actionError}
+          </div>
+        )}
         {dictationError && (
-          <div className="mb-1.5 rounded-xl border border-coral-300 bg-coral-50 px-3 py-1.5 text-[11px] font-semibold text-coral-600">
+          <div role="alert" className="mb-1.5 rounded-xl border border-coral-300 bg-coral-50 px-3 py-1.5 text-[11px] font-semibold text-coral-600">
             {dictationError}
           </div>
         )}
