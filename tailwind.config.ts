@@ -15,6 +15,21 @@ import type { Config } from 'tailwindcss';
  * Élément signature : le « halo » — orbe lumineux du bot, respiration douce,
  * apparition des messages en élévation légère.
  *
+ * Règles du back-office (refonte « premium ») — à respecter pour que l'interface
+ * reste un système et non un assemblage :
+ *  - Surfaces : fond de page `mist-100`, cartes `bg-white` + `border-mist-300/70`
+ *    + `shadow-card`. Menus et popovers : `shadow-pop`. Modales : `shadow-panel`.
+ *  - Rayons : contrôles (boutons, champs, badges) `rounded-lg` ; cartes
+ *    `rounded-xl` ; modales et tiroirs `rounded-2xl`. Rien d'autre.
+ *  - Texte : échelle `text-2xs` (11) · `text-xs` (12) · `text-ui` (13, défaut de
+ *    l'interface) · `text-sm` (14) · `text-title` (20, titres de page) ·
+ *    `text-metric` (28, chiffres clés). Pas de `text-[NNpx]` dans le nouveau code.
+ *  - Accent : `lagoon-600` pour l'action principale, l'état actif et la donnée
+ *    clé — rare, donc efficace. `sun` signale (note interne, attente), `coral`
+ *    alerte. `ink` structure.
+ *  - Mouvement : 150-250 ms, courbe `ease-out-soft`. Jamais d'animation infinie
+ *    hors indicateur d'activité réelle (saisie, génération IA).
+ *
  * Les couleurs d'accent du widget PUBLIC sont surchargées à la volée via
  * l'administration (bot_settings.accent_color) — jamais dupliquées ici.
  */
@@ -23,9 +38,6 @@ const config: Config = {
   content: ['./src/**/*.{ts,tsx}'],
   theme: {
     extend: {
-      screens: {
-        xs: '420px'
-      },
       spacing: {
         88: '22rem'
       },
@@ -33,9 +45,17 @@ const config: Config = {
         xs: '2px'
       },
       fontSize: {
-        '2xs': ['0.6875rem', { lineHeight: '0.875rem' }],
-        'xs-tight': ['0.75rem', { lineHeight: '1rem' }],
-        'sm-plus': ['0.9375rem', { lineHeight: '1.375rem' }]
+        /** Libellés en capitales, méta-données denses. */
+        '2xs': ['0.6875rem', { lineHeight: '1rem' }],
+        /** Taille par défaut de l'interface (listes, champs, boutons). */
+        ui: ['0.8125rem', { lineHeight: '1.25rem' }],
+        /** Titre de page. */
+        title: ['1.25rem', { lineHeight: '1.75rem', letterSpacing: '-0.015em' }],
+        /** Chiffre clé d'une carte KPI. */
+        metric: ['1.75rem', { lineHeight: '2rem', letterSpacing: '-0.025em' }]
+      },
+      transitionTimingFunction: {
+        'out-soft': 'cubic-bezier(0.2, 0.8, 0.25, 1)'
       },
       colors: {
         ink: {
@@ -121,10 +141,12 @@ const config: Config = {
       boxShadow: {
         panel: '0 12px 40px -8px rgba(8, 22, 36, 0.22), 0 2px 8px rgba(8, 22, 36, 0.08)',
         bubble: '0 1px 2px rgba(8, 22, 36, 0.06), 0 6px 20px -6px rgba(8, 22, 36, 0.12)',
+        /** Carte posée : presque plate, la bordure fait le travail. */
+        card: '0 1px 2px rgba(8, 22, 36, 0.04)',
+        /** Menu, popover, liste déroulante. */
+        pop: '0 10px 28px -8px rgba(8, 22, 36, 0.18), 0 2px 6px rgba(8, 22, 36, 0.06)',
         'glow-sm': '0 4px 16px -4px rgba(14, 140, 125, 0.34), 0 1px 3px rgba(8, 22, 36, 0.08)',
         glow: '0 14px 40px -12px rgba(47, 198, 212, 0.40), 0 2px 10px rgba(8, 22, 36, 0.14)',
-        'glow-lg': '0 20px 60px -15px rgba(47, 198, 212, 0.35), 0 0 30px rgba(11, 122, 110, 0.2)',
-        'glow-aurora': '0 0 50px -10px rgba(47, 198, 212, 0.35)',
         halo: '0 0 0 6px rgba(47, 198, 212, 0.12), 0 0 24px rgba(47, 198, 212, 0.35)',
         'card-hover': '0 12px 32px -4px rgba(8, 22, 36, 0.12), 0 4px 12px rgba(8, 22, 36, 0.06)',
         'card-dark': '0 16px 40px -8px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.08)'
@@ -158,13 +180,9 @@ const config: Config = {
           '0%': { opacity: '0', transform: 'scale(0.95)' },
           '100%': { opacity: '1', transform: 'scale(1)' }
         },
-        float: {
-          '0%, 100%': { transform: 'translateY(0)' },
-          '50%': { transform: 'translateY(-6px)' }
-        },
-        shimmer: {
-          '0%': { transform: 'translateX(-100%)' },
-          '100%': { transform: 'translateX(100%)' }
+        'pop-in': {
+          '0%': { opacity: '0', transform: 'translateY(-4px) scale(0.98)' },
+          '100%': { opacity: '1', transform: 'translateY(0) scale(1)' }
         }
       },
       animation: {
@@ -175,8 +193,7 @@ const config: Config = {
         'slide-up': 'slide-up 0.3s cubic-bezier(0.2, 0.8, 0.25, 1) both',
         'slide-left': 'slide-left 0.25s cubic-bezier(0.2, 0.8, 0.25, 1) both',
         'scale-in': 'scale-in 0.2s cubic-bezier(0.2, 0.8, 0.25, 1) both',
-        float: 'float 5s ease-in-out infinite',
-        shimmer: 'shimmer 2.5s infinite'
+        'pop-in': 'pop-in 0.16s cubic-bezier(0.2, 0.8, 0.25, 1) both'
       }
     }
   },

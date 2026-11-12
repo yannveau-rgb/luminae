@@ -28,10 +28,10 @@ const VALID_SHADOWS = new Set([
   'bubble',
   'glow-sm',
   'glow',
-  'glow-lg',
-  'glow-aurora',
   'halo',
   'card-hover',
+  'card',
+  'pop',
   'card-dark'
 ]);
 
