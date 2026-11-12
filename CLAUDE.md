@@ -145,71 +145,51 @@ côté conseiller (`/api/agent/transcribe`) comme côté visiteur
 
 ## À faire — état opérationnel
 
-Ce qui bloque, indépendamment du code. Vérifié le 14 août 2026.
+Vérifié le 12 novembre 2026 (lecture directe de la base et du dashboard Vercel).
 
 ### Migrations
 
-`supabase/migrations/0010` à `0012` ont été appliquées **à la main via le SQL
-Editor**, pas par `db push` : la table `supabase_migrations` du dashboard ne les
-connaît donc pas et un futur `db push` tentera de les rejouer. Sans dommage —
-tout y est en `create or replace`, `drop … if exists` et `if not exists`.
+`0001` à `0017` sont **toutes présentes en production** (colonnes, fonctions et
+policies vérifiées par requêtes en lecture). `0010` à `0012` et `0016` avaient été
+appliquées à la main via le SQL Editor : la table `supabase_migrations` ne les
+connaît donc peut-être pas et un `db push` tenterait de les rejouer. Sans dommage
+— tout y est en `create or replace`, `drop … if exists` et `if not exists`.
 
-**`0013_retention_confidentialite.sql` n'est PAS appliquée.** La colonne
-`bot_settings.privacy_url` n'existe pas en base, ce qui a deux effets muets :
-le lien de confidentialité n'apparaît jamais dans le widget (la valeur ressort
-`undefined` puis `null`), et enregistrer ce champ depuis le back-office échoue.
-À passer avant de considérer S-11 comme livré.
+**Reste un prérequis de déploiement pour tout nouvel environnement** : toutes les
+migrations, dont `0016` (la lecture des messages filtre sur `deleted_at is null`).
 
-`0016_message_edits.sql` ajoute `messages.edited_at` (mention « modifié » lors
-de l'édition), `messages.deleted_at` et `messages.deleted_by` (suppression
-logique d'un message d'agent, traçable : qui / quand / quel contenu, conservé
-jusqu'à la purge). **Appliquée à la main via le SQL Editor** sur le projet de
-production (colonnes vérifiées présentes) — comme 0010-0012, la table
-`supabase_migrations` ne la connaît donc pas. **Reste un prérequis de
-déploiement pour tout nouvel environnement** : la lecture des messages (widget,
-boîte de réception, contexte IA, statistiques) filtre désormais sur
-`deleted_at is null` ; sans la colonne, ces lectures échouent.
+Projet Supabase `dyhuirypqokaqzuzgbal` = **production**. Pour interroger la base :
+`npx.cmd supabase login`, puis `supabase link --project-ref dyhuirypqokaqzuzgbal`
+et `supabase db query --linked "<sql>"`.
 
-### Variables d'environnement à poser sur Vercel
+### Vercel
 
-`.env.local` ne part pas sur Vercel. Deux manquantes :
+Projet `luminae`, production `https://luminae.vercel.app`, déployée depuis `main`.
+`CRON_SECRET` et `WIDGET_ALLOWED_ORIGINS` sont posées (Production + Preview).
+`SUPABASE_JWT_SECRET` est présente mais obsolète (refonte S-05) : inoffensive.
+`NEXT_PUBLIC_APP_URL` est facultative (utilisée seulement derrière un proxy).
+`SUPABASE_SERVICE_ROLE_KEY` n'apparaît pas dans la liste du dashboard alors que le
+code la lit, mais l'inbox de production fonctionne : à recontrôler si une route
+serveur échoue.
 
-- **`WIDGET_ALLOWED_ORIGINS`** — la seule variable qui referme une faille (S-03).
-  Non renseignée, le widget reste intégrable par n'importe quel domaine.
-- **`CRON_SECRET`** — sans elle, la purge de conservation n'est déclenchable que
-  manuellement par un admin.
+### À vérifier
 
-Ne pas ajouter `SUPABASE_JWT_SECRET` : la refonte S-05 la rend obsolète.
-
-### Réglages Supabase
-
-- **Anonymous sign-ins** à activer (Authentication → Sign In / Providers) —
-  prérequis de la refonte S-05.
-
-### Dépôt et déploiement
-
-- Branche `audit/securite-ux-design`, non poussée : Git Credential Manager
-  n'a aucun identifiant GitHub enregistré, la commande reste bloquée sur sa
-  fenêtre d'authentification. À pousser depuis un terminal interactif.
-- GitHub est lié à Supabase et à Vercel. **Quelle branche l'intégration Supabase
-  surveille reste à confirmer** — si c'est la branche de production, la fusion
-  appliquera les migrations automatiquement.
-- Le projet Supabase `dyhuirypqokaqzuzgbal` **est la production** (bandeau
-  `main PRODUCTION` du dashboard). Les migrations 0010-0012 y sont donc déjà
-  actives.
+- **Anonymous sign-ins** (Supabase, Authentication → Sign In / Providers) : non
+  vérifié. Sans cela, le widget retombe sur le polling.
+- Valeur de `WIDGET_ALLOWED_ORIGINS` (masquée dans Vercel) : à relire avant
+  d'équiper un site client.
+- Responsive et CSP : à contrôler visuellement.
 
 ### Environnement local
 
-Node n'est pas installé sur la machine. Une version portable (24.19.0) a été
-déposée dans un répertoire temporaire de session, qui sera nettoyé : une
-installation durable est nécessaire pour `npm run build`, `npm test` et le
-serveur de dev. `.claude/launch.json` suppose `npm` sur le PATH.
+Node 26 installé (winget). Sous PowerShell, `npx` est bloqué par la politique
+d'exécution : utiliser `npx.cmd` (ou `npm.cmd`). Un terminal ouvert avant
+l'installation doit être rouvert pour voir le PATH.
 
 ### Traces de test en base
 
 10 lignes `visitors` sans nom ni conversation, créées par des appels de session
-pendant les vérifications. Inertes. Non supprimées faute de pouvoir les
-distinguer d'un visiteur réel ayant ouvert le widget sans écrire.
+pendant les vérifications. Inertes.
 
 ## État de l'audit sécurité / UX / design
 
@@ -230,7 +210,7 @@ Audit complet réalisé sur le commit `84f3d43`. 35 constats, référencés `S-`
 | S-08 sanitisation par regex | tokenizer avec reconstruction depuis liste blanche | 22/22 (`npm test`) |
 | S-09 `typing`/`feedback` sans token | token exigé et rattaché à la conversation | 400 sans token |
 | S-10 interpolation dans `.or()` | deux requêtes | typecheck |
-| S-11 RGPD | conservation 12 mois, effacement par token, mentions IA + confidentialité | 2 messages avant effacement → 0 après ; purge 403 sans admin, 401 sans secret. **Migration 0013 à appliquer en dashboard** |
+| S-11 RGPD | conservation 12 mois, effacement par token, mentions IA + confidentialité | 2 messages avant effacement → 0 après ; purge 403 sans admin, 401 sans secret. migration 0013 appliquée |
 | S-12 mot de passe seed versionné | variable d'environnement | — |
 | S-13 pièces jointes | signature réelle vérifiée, orphelins purgés, contrôle d'origine | 19/19 signatures, 4/4 origines |
 | S-14 droits Postgres | revoke sur `PUBLIC` + grant `service_role` | anon → 401, service_role → 200 |
@@ -256,12 +236,9 @@ Audit complet réalisé sur le commit `84f3d43`. 35 constats, référencés `S-`
 | D-06 tokens orphelins | `launcher` retiré, `halo` appliqué à l'orbe | halo conservé |
 | D-07 absence de CI et de linter | ESLint, script de validation Tailwind, workflow GitHub Actions automatisé | `npm run lint` + CI active |
 
-### Ce qui reste à valider à l'exécution / déploiement
+### Ce qui reste à valider
 
-- **Migrations 0013 et 0014** — à appliquer sur Supabase (Dashboard SQL Editor).
-- **Variables Vercel** — `WIDGET_ALLOWED_ORIGINS` et `CRON_SECRET` à renseigner.
-- **Anonymous Sign-ins** — à activer dans le Dashboard Supabase (Authentication → Providers).
-- **Le responsive et CSP** — à contrôler visuellement lors du premier déploiement.
+Voir « À faire — état opérationnel » (Anonymous sign-ins, responsive et CSP).
 
 ## Comptes agents
 
