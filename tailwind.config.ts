@@ -30,6 +30,20 @@ import type { Config } from 'tailwindcss';
  *  - Mouvement : 150-250 ms, courbe `ease-out-soft`. Jamais d'animation infinie
  *    hors indicateur d'activité réelle (saisie, génération IA).
  *
+ * Direction « verre liquide » (goutte d'eau) — où et pourquoi :
+ *  - Le contenu reste lumineux et OPAQUE (cartes, listes, bulles) : les
+ *    contrastes AA ont été validés sur blanc, et un flou sur chaque ligne de
+ *    liste coûte cher au rendu.
+ *  - Le verre (`.liquid-glass`, `.liquid-glass-ink`, globals.css) est réservé
+ *    aux couches qui FLOTTENT au-dessus du contenu : barre d'onglets mobile,
+ *    en-têtes collants, tiroir, menus, modales. Ailleurs, `backdrop-filter` ne
+ *    floute rien et ne fait que ralentir.
+ *  - La navigation bleu nuit porte l'élément liquide : goutte active qui glisse
+ *    avec un ressort (`LiquidIndicator`), liseré spéculaire, halo `aurora`.
+ *  - Teintes liquides : `lagoon` et `aurora` uniquement, jamais d'arc-en-ciel.
+ *  - Le fond de page `.caustic-canvas` ajoute une lumière d'eau très diffuse,
+ *    jamais derrière du texte au-delà de 10 % d'opacité.
+ *
  * Les couleurs d'accent du widget PUBLIC sont surchargées à la volée via
  * l'administration (bot_settings.accent_color) — jamais dupliquées ici.
  */

@@ -8,10 +8,13 @@
  *  - cinq groupes repliés par défaut, ouverts automatiquement autour de la
  *    rubrique active : la barre reste courte sans cacher de fonctionnalité ;
  *  - repli en rail d'icônes sur ordinateur, tiroir plein écran sur mobile ;
- *  - un seul badge numérique, celui des conversations réellement en attente.
+ *  - un seul badge numérique, celui des conversations réellement en attente ;
+ *  - l'entrée active est marquée par une goutte de verre liquide qui glisse
+ *    d'une rubrique à l'autre (`LiquidIndicator`) plutôt que par un aplat fixe.
  */
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { LiquidIndicator } from '@/components/liquid';
 import { BotOrb } from '@/components/widget/parts';
 import { Avatar } from '@/components/inbox/parts';
 import { Icon, type IconName } from '@/components/icons';
@@ -88,10 +91,14 @@ export function WorkspaceSidebar({
     onClose();
   }
 
+  const navRef = useRef<HTMLElement>(null);
+
   return (
     <div
       className={cn(
-        'flex h-full w-64 flex-col border-r border-white/10 bg-ink-950 text-white transition-[width] duration-200 ease-out',
+        'liquid-nav relative flex h-full w-64 flex-col text-white transition-[width] duration-200 ease-out-soft',
+        // Liseré spéculaire vertical : la tranche éclairée du verre.
+        'after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-gradient-to-b after:from-aurora-300/30 after:via-white/10 after:to-white/5',
         collapsed && 'md:w-[60px]'
       )}
     >
@@ -105,8 +112,8 @@ export function WorkspaceSidebar({
         >
           <BotOrb size={26} glow />
           <span className={cn('flex min-w-0 flex-col', collapsed && 'md:hidden')}>
-            <span className="truncate font-display text-[13.5px] font-bold leading-tight tracking-tight">Luminae</span>
-            <span className="truncate text-[10px] font-medium text-aurora-300">Support Hub</span>
+            <span className="truncate font-display text-sm font-semibold leading-tight tracking-tight">Luminae</span>
+            <span className="truncate text-2xs font-medium text-aurora-300">Support Hub</span>
           </span>
         </button>
 
@@ -134,7 +141,13 @@ export function WorkspaceSidebar({
         </button>
       </div>
 
-      <nav aria-label="Navigation principale" className="flex-1 overflow-y-auto overflow-x-hidden px-2 py-3">
+      <nav
+        ref={navRef}
+        aria-label="Navigation principale"
+        className="relative flex-1 overflow-y-auto overflow-x-hidden px-2 py-3"
+      >
+        <LiquidIndicator containerRef={navRef} watch={[current, openGroups, collapsed, agent.role]} />
+
         {/* Entrées principales, toujours accessibles */}
         <div className={cn('space-y-0.5', collapsed && 'md:hidden')}>
           {agent.role === 'admin' && (
@@ -207,19 +220,19 @@ export function WorkspaceSidebar({
                     aria-expanded={open}
                     className={cn(
                       'flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition-colors',
-                      active ? 'text-mist-200' : 'text-mist-500 hover:text-mist-300'
+                      active ? 'text-mist-200' : 'text-ink-300 hover:text-mist-200'
                     )}
                   >
                     <Icon name={GROUP_ICONS[group.id] ?? 'overview'} className="h-3.5 w-3.5 shrink-0" />
-                    <span className="flex-1 truncate text-[10px] font-bold uppercase tracking-[0.09em]">{group.label}</span>
+                    <span className="flex-1 truncate text-2xs font-semibold uppercase tracking-[0.08em]">{group.label}</span>
                     <Icon
                       name="chevron-down"
-                      className={cn('h-3 w-3 shrink-0 transition-transform', !open && '-rotate-90')}
+                      className={cn('h-3 w-3 shrink-0 transition-transform duration-200 ease-out-soft', !open && '-rotate-90')}
                     />
                   </button>
 
                   {open && (
-                    <ul className="mb-1.5 ml-[13px] mt-0.5 space-y-0.5 border-l border-white/10 pl-2">
+                    <ul className="mb-1.5 ml-[13px] mt-0.5 animate-fade-in space-y-0.5 border-l border-white/10 pl-2">
                       {group.items.map((item) => (
                         <li key={item.key}>
                           <SidebarLink item={item} active={current === item.key} onClick={() => go(item.key)} nested />
@@ -234,7 +247,7 @@ export function WorkspaceSidebar({
         )}
 
         {agent.role !== 'admin' && (
-          <p className={cn('mt-4 rounded-lg bg-white/5 px-2.5 py-2 text-[10.5px] leading-relaxed text-mist-400', collapsed && 'md:hidden')}>
+          <p className={cn('mt-4 rounded-lg bg-white/5 px-2.5 py-2 text-2xs text-ink-300', collapsed && 'md:hidden')}>
             Les réglages sont réservés aux administrateurs.
           </p>
         )}
@@ -245,8 +258,8 @@ export function WorkspaceSidebar({
         <div className={cn('flex items-center gap-2', collapsed && 'md:justify-center')}>
           <Avatar name={agent.full_name ?? agent.email} url={agent.avatar_url} size={28} online />
           <div className={cn('min-w-0 flex-1', collapsed && 'md:hidden')}>
-            <p className="truncate text-[11.5px] font-semibold text-white">{agent.full_name ?? agent.email}</p>
-            <p className="truncate text-[10px] text-aurora-300">{agent.role === 'admin' ? 'Administrateur' : 'Conseiller'}</p>
+            <p className="truncate text-xs font-semibold text-white">{agent.full_name ?? agent.email}</p>
+            <p className="truncate text-2xs text-aurora-300">{agent.role === 'admin' ? 'Administrateur' : 'Conseiller'}</p>
           </div>
           <button
             type="button"
@@ -281,23 +294,26 @@ function SidebarLink({
       type="button"
       onClick={onClick}
       aria-current={active ? 'page' : undefined}
+      data-liquid-active={active ? 'true' : undefined}
       title={item.description}
       className={cn(
-        'group flex w-full items-center gap-2.5 rounded-lg py-1.5 text-left text-[12.5px] transition-colors',
+        // Pas d'aplat actif : la goutte (LiquidIndicator) passe dessous.
+        'group relative flex w-full items-center gap-2.5 rounded-lg py-1.5 text-left text-ui transition-colors duration-150',
         nested ? 'px-2' : 'px-2.5',
-        active
-          ? 'bg-lagoon-500/15 font-semibold text-white ring-1 ring-inset ring-lagoon-400/25'
-          : 'text-mist-400 hover:bg-white/5 hover:text-white'
+        active ? 'font-medium text-white' : 'text-mist-400 hover:bg-white/5 hover:text-white'
       )}
     >
       <Icon
         name={item.icon}
-        className={cn('h-4 w-4 shrink-0', active ? 'text-aurora-300' : 'text-mist-500 group-hover:text-white')}
+        className={cn(
+          'h-4 w-4 shrink-0 transition-colors',
+          active ? 'text-aurora-300 drop-shadow-[0_0_6px_rgba(47,198,212,0.6)]' : 'text-ink-300 group-hover:text-white'
+        )}
       />
       <span className="truncate">{item.label}</span>
       {typeof badge === 'number' && badge > 0 && (
         <span
-          className="ml-auto shrink-0 rounded-full bg-sun-500 px-1.5 py-px text-[9.5px] font-bold tabular-nums text-ink-950"
+          className="ml-auto shrink-0 rounded-full bg-sun-500 px-1.5 text-2xs font-semibold leading-4 tabular-nums text-ink-950"
           aria-label={`${badge} en attente`}
         >
           {badge}
@@ -325,11 +341,10 @@ function RailButton({
       title={label}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
+      data-liquid-active={active ? 'true' : undefined}
       className={cn(
-        'flex h-9 w-9 items-center justify-center rounded-lg transition-colors',
-        active
-          ? 'bg-lagoon-500/20 text-aurora-300 ring-1 ring-inset ring-lagoon-400/30'
-          : 'text-mist-400 hover:bg-white/5 hover:text-white'
+        'relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150',
+        active ? 'text-aurora-300' : 'text-mist-400 hover:bg-white/5 hover:text-white'
       )}
     >
       <Icon name={icon} className="h-[17px] w-[17px]" />
