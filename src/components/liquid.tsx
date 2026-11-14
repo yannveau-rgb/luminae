@@ -187,6 +187,8 @@ export type FlowTab = {
   label: string;
   icon: IconName;
   badge?: number;
+  /** Bouton d'action (ouvre un tiroir) et non une page : pas d'`aria-current`. */
+  action?: boolean;
 };
 
 const BAR_H = 58; // hauteur de la barre (zone tactile ≥ 44 px)
@@ -254,6 +256,9 @@ export function FlowTabBar({
   const raf = useRef<number | null>(null);
   const placed = useRef(false);
   const activeIndex = tabs.findIndex((t) => t.key === active);
+  // La boucle d'animation lit la cible ici : un second toucher pendant le trajet
+  // redirige la goutte au lieu d'être ignoré par la boucle déjà lancée.
+  const activeRef = useRef(activeIndex);
 
   const draw = useCallback(() => {
     const w = navRef.current?.clientWidth ?? 0;
@@ -276,8 +281,9 @@ export function FlowTabBar({
     const tick = (now: number) => {
       const dt = Math.min((now - last) / 1000, 0.033);
       last = now;
-      const tx = centers.current[activeIndex] ?? 0;
-      const td = activeIndex >= 0 ? DOME : 0;
+      const i = activeRef.current;
+      const tx = centers.current[i] ?? 0;
+      const td = i >= 0 ? DOME : 0;
       stepSpring(x.current, tx, dt, 220, 22);
       // Ressort du ménisque plus souple : la goutte « tremble » en arrivant.
       stepSpring(dome.current, td, dt, 260, 15);
@@ -289,7 +295,7 @@ export function FlowTabBar({
       raf.current = requestAnimationFrame(tick);
     };
     if (raf.current === null) raf.current = requestAnimationFrame(tick);
-  }, [activeIndex, draw]);
+  }, [draw]);
 
   const measure = useCallback(() => {
     const nav = navRef.current;
@@ -304,6 +310,7 @@ export function FlowTabBar({
   }, []);
 
   useLayoutEffect(() => {
+    activeRef.current = activeIndex;
     measure();
     const tx = centers.current[activeIndex] ?? 0;
     if (!placed.current || prefersReducedMotion()) {
@@ -323,12 +330,15 @@ export function FlowTabBar({
     if (!nav || typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(() => {
       measure();
-      x.current = { x: centers.current[activeIndex] ?? 0, v: 0 };
+      // Pendant un trajet, la boucle lit déjà les nouveaux centres : ne pas la
+      // court-circuiter en posant la goutte d'un coup.
+      if (raf.current !== null) return;
+      x.current = { x: centers.current[activeRef.current] ?? 0, v: 0 };
       draw();
     });
     ro.observe(nav);
     return () => ro.disconnect();
-  }, [measure, draw, activeIndex]);
+  }, [measure, draw]);
 
   useEffect(
     () => () => {
@@ -409,7 +419,9 @@ export function FlowTabBar({
                 type="button"
                 onClick={() => onSelect(tab.key)}
                 aria-label={tab.badge ? `${tab.label} — ${tab.badge} en attente` : tab.label}
-                aria-current={isActive ? 'page' : undefined}
+                data-flow-key={tab.key}
+                aria-current={isActive && !tab.action ? 'page' : undefined}
+                aria-haspopup={tab.action ? 'dialog' : undefined}
                 className={cn(
                   'relative flex h-11 w-12 items-center justify-center rounded-xl transition-colors duration-200',
                   isActive ? 'text-white' : 'text-mist-400 active:text-white'

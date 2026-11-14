@@ -2,7 +2,7 @@
 
 /** Coquille unifiée Luminae : Navigation permanente à gauche (Rail / Développé / Mobile Drawer) + Conversations + Paramétrages. */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb } from '@/components/widget/parts';
@@ -103,6 +103,19 @@ export function InboxShell({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Le tiroir masque la barre d'onglets, donc le bouton « Plus » qui avait le
+  // focus : on place le focus dans le tiroir, puis on le rend à « Plus » à la
+  // fermeture, sans quoi il retombe sur <body> pour un utilisateur clavier.
+  const menuWasOpen = useRef(false);
+  useEffect(() => {
+    if (mobileMenuOpen) {
+      document.querySelector<HTMLButtonElement>('aside [aria-label="Fermer le menu"]')?.focus();
+    } else if (menuWasOpen.current) {
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-flow-key="more"]')?.focus());
+    }
+    menuWasOpen.current = mobileMenuOpen;
+  }, [mobileMenuOpen]);
 
   async function enableBrowserNotifications() {
     const perm = await requestNotificationPermission();
@@ -343,7 +356,7 @@ export function InboxShell({
     { key: 'inbox', label: 'Conversations', icon: 'inbox', badge: counts.waiting },
     { key: 'stats', label: 'Analyses', icon: 'stats' },
     { key: 'bot', label: 'Agent IA', icon: 'agent' },
-    { key: 'more', label: 'Toutes les rubriques', icon: 'menu' }
+    { key: 'more', label: 'Toutes les rubriques', icon: 'menu', action: true }
   ];
   const flowActive = (FLOW_KEYS as readonly string[]).includes(currentView) ? currentView : 'more';
   const showFlowBar = isAdmin && !(currentView === 'inbox' && selectedId) && !mobileMenuOpen;
@@ -887,11 +900,12 @@ export function InboxShell({
           <main
             className={cn(
               'caustic-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
-              showFlowBar && 'pb-[calc(84px+env(safe-area-inset-bottom))] md:pb-0'
+              showFlowBar &&
+                'pb-[calc(84px+env(safe-area-inset-bottom))] max-md:[--flow-offset:calc(84px+env(safe-area-inset-bottom))] md:pb-0'
             )}
           >
             {/* En-tête mobile collant : le contenu défile dessous, d'où le verre. */}
-            <div className="liquid-glass sticky top-0 z-10 flex items-center gap-2 border-x-0 border-t-0 px-3 py-2 md:hidden">
+            <div className="liquid-glass sticky top-0 z-10 flex items-center gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 py-2 md:hidden">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}

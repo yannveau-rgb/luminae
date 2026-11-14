@@ -114,7 +114,9 @@ export function PageHeader({
   return (
     <header className="flex flex-col gap-4 pb-6 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        {eyebrow && <p className="mb-1.5 text-2xs font-semibold uppercase tracking-[0.1em] text-ink-400">{eyebrow}</p>}
+        {/* ink-500 et non ink-400 : sur le fond mist-100 de la page, ink-400
+            tombe à 4,3:1 en 11 px, sous le seuil AA. */}
+        {eyebrow && <p className="mb-1.5 text-2xs font-semibold uppercase tracking-[0.1em] text-ink-500">{eyebrow}</p>}
         <div className="flex flex-wrap items-center gap-2">
           <h1 className="font-display text-title font-semibold text-ink">{title}</h1>
           {badge}
@@ -482,7 +484,9 @@ export function SaveBar({
 }) {
   if (!dirty && !error) return null;
   return (
-    <div className="sticky bottom-0 z-20 -mx-4 mt-6 animate-slide-up border-t border-mist-300 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+    // `--flow-offset` est posé par la coquille quand la barre d'onglets mobile
+    // flotte en bas : la barre d'enregistrement se colle au-dessus, pas dessous.
+    <div className="sticky bottom-[var(--flow-offset,0px)] z-20 -mx-4 mt-6 animate-slide-up border-t border-mist-300 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
       <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className={cn('text-xs', error ? 'font-medium text-coral-600' : 'text-ink-500')}>
           {error ?? hint ?? 'Modifications non enregistrées.'}
