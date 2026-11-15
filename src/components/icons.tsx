@@ -59,7 +59,10 @@ export type IconName =
   | 'more'
   | 'filter'
   | 'trend-up'
-  | 'trend-down';
+  | 'trend-down'
+  | 'phone'
+  | 'panel-right'
+  | 'pointer';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   overview: (
@@ -269,7 +272,17 @@ const PATHS: Record<IconName, React.ReactNode> = {
   ),
   filter: <path d="M4 5h16l-6 7.5V19l-4 1.5v-8Z" />,
   'trend-up': <path d="m3.5 16.5 6-6 4 4 7-7M15 7.5h5.5V13" />,
-  'trend-down': <path d="m3.5 7.5 6 6 4-4 7 7M15 16.5h5.5V11" />
+  'trend-down': <path d="m3.5 7.5 6 6 4-4 7 7M15 16.5h5.5V11" />,
+  phone: (
+    <path d="M6.5 3.5h3l1.5 4-2 1.3a10 10 0 0 0 6.2 6.2l1.3-2 4 1.5v3a2 2 0 0 1-2 2A16 16 0 0 1 4.5 5.5a2 2 0 0 1 2-2Z" />
+  ),
+  'panel-right': (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M15 4v16" />
+    </>
+  ),
+  pointer: <path d="m5 3 6.5 17 2.3-7.2L21 10.5Z" />
 };
 
 export function Icon({

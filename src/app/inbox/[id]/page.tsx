@@ -22,7 +22,9 @@ export default async function ConversationPage({ params }: { params: Promise<{ i
   return (
     <Suspense fallback={<div className="flex h-screen items-center justify-center bg-mist text-sm text-ink-400">Chargement…</div>}>
       <InboxShell agent={agent} selectedId={(await params).id}>
-        <ConversationView conversationId={(await params).id} agent={agent} />
+        {/* `key` : changer de conversation repart d’un état vierge (co-écran,
+            édition, Copilot) au lieu de garder celui de la précédente. */}
+        <ConversationView key={(await params).id} conversationId={(await params).id} agent={agent} />
       </InboxShell>
     </Suspense>
   );

@@ -14,22 +14,24 @@ export async function broadcast(topic: string, event: string, payload: unknown):
   if (!url || !anon || !service) return;
 
   try {
-    // On diffuse sur le topic brut et le topic préfixé 'realtime:' pour garantir
-    // la compatibilité à 100% avec toutes les versions du serveur Realtime Supabase.
-    await fetch(`${url}/realtime/v1/api/broadcast`, {
+    // `private: true` est INDISPENSABLE : sans lui, le message part sur le canal
+    // public homonyme, que n'importe quel détenteur de la clé anonyme (publique,
+    // elle est dans le widget) peut écouter — y compris `inbox:all`, qui donne
+    // l'identifiant de chaque conversation. Les canaux privés sont filtrés par
+    // les policies de `realtime.messages` (migrations 0010, 0014, 0015).
+    // Un abonné privé ne reçoit QUE les diffusions privées : client et serveur
+    // doivent donc changer ensemble (c'est leur désaccord qui avait fait croire,
+    // en août 2026, que le temps réel privé ne fonctionnait pas).
+    const res = await fetch(`${url}/realtime/v1/api/broadcast`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         apikey: anon,
         Authorization: `Bearer ${service}`
       },
-      body: JSON.stringify({
-        messages: [
-          { topic: `realtime:${topic}`, event, payload },
-          { topic: topic, event, payload }
-        ]
-      })
+      body: JSON.stringify({ messages: [{ topic, event, payload, private: true }] })
     });
+    if (!res.ok) console.error('[broadcast] refus', res.status, topic, event);
   } catch (err) {
     // Le temps réel ne doit jamais faire échouer une route API.
     console.error('[broadcast] échec', err);

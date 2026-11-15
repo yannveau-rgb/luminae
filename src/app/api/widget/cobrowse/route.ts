@@ -46,7 +46,7 @@ export async function POST(req: Request) {
 
     // Rate-limit anti-spam : seau dédié, pour ne pas partager le quota de la
     // saisie (changer l'un modifiait l'autre).
-    const limited = await enforce(WIDGET_RULES.cobrowse, req, token);
+    const limited = await enforce(action === 'sync' ? WIDGET_RULES.cobrowseSync : WIDGET_RULES.cobrowse, req, token);
     if (limited) return limited;
 
     const db = supabaseAdmin();
