@@ -614,7 +614,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               )}
             >
               <Icon name="mic" className="h-3.5 w-3.5" />
-              <span className="hidden lg:inline">{transcribing ? 'Transcription…' : isRecording ? 'Arrêter' : 'Dicter'}</span>
+              <span className="hidden 2xl:inline">{transcribing ? 'Transcription…' : isRecording ? 'Arrêter' : 'Dicter'}</span>
             </button>
             {uploading && <span className="ml-1 text-2xs font-medium text-lagoon-700">Envoi du fichier…</span>}
           </div>
