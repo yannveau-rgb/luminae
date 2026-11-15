@@ -2,14 +2,30 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { chatCompletion } from '@/lib/mistral';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { classifyConversationIntent } from '@/lib/intent-classifier';
+import { summarizeBotVotes, summarizeCsat } from '@/lib/support-metrics';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+const WINDOW_DAYS = 30;
+
+/**
+ * En dessous de ce volume, une « synthèse stratégique » ne peut que broder :
+ * on ne sollicite pas Mistral et l'interface l'explique.
+ */
+const MIN_CONVERSATIONS = 5;
+
 /**
  * GET /api/admin/stats/ai-briefing
- * Générateur de Synthèse Stratégique & Briefing Exécutif Hebdomadaire pour la Direction.
- * Analyse les KPIs réels de la plateforme et génère des recommandations managériales concrètes.
+ * Synthèse rédigée par Mistral à partir des SEULS indicateurs calculés ici.
+ *
+ * Règle : aucune valeur de secours. L'ancienne version renvoyait, en cas
+ * d'échec de Mistral, un briefing écrit à l'avance (« 92 % », « 98 % »,
+ * « satisfaction élevée ») présenté comme une analyse réelle, et prenait 96 %
+ * de satisfaction par défaut sans aucun vote. Désormais :
+ *  - volume insuffisant → `briefing: null` + `reason: 'insufficient_data'` ;
+ *  - échec de l'IA → 503 avec un message d'erreur, sans contenu inventé.
  */
 export async function GET() {
   try {
@@ -19,122 +35,126 @@ export async function GET() {
     return NextResponse.json({ error: error.message ?? 'Accès refusé' }, { status: error.status ?? 403 });
   }
 
-  try {
-    const db = supabaseAdmin();
+  const db = supabaseAdmin();
+  const from = new Date(Date.now() - WINDOW_DAYS * 86400000).toISOString();
 
-    // 1. Récupérer les données récentes (30 derniers jours)
-    const thirtyDaysAgo = new Date();
-    thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
+  // Comptes exacts côté base : pas de plafond silencieux de 1 000 lignes.
+  const [totalRes, escalatedRes, feedbackRes, firstMsgsRes] = await Promise.all([
+    db.from('conversations').select('id', { count: 'exact', head: true }).gte('created_at', from),
+    db
+      .from('conversations')
+      .select('id', { count: 'exact', head: true })
+      .gte('created_at', from)
+      .not('escalated_at', 'is', null),
+    db.from('message_feedback').select('value').gte('created_at', from).limit(5000),
+    db
+      .from('messages')
+      .select('conversation_id, content')
+      .eq('sender', 'visitor')
+      .is('deleted_at', null)
+      .gte('created_at', from)
+      .order('created_at', { ascending: true })
+      .limit(5000)
+  ]);
 
-    const [
-      { data: convos, error: convErr },
-      { data: feedback, error: fbErr }
-    ] = await Promise.all([
-      db
-        .from('conversations')
-        .select('id, created_at, escalated_at, resolved_at, source_url, status')
-        .gte('created_at', thirtyDaysAgo.toISOString()),
-      db
-        .from('message_feedback')
-        .select('value, created_at')
-        .gte('created_at', thirtyDaysAgo.toISOString())
-    ]);
+  const firstError = totalRes.error ?? escalatedRes.error ?? feedbackRes.error ?? firstMsgsRes.error;
+  if (firstError) {
+    console.error('[ai-briefing] lecture', firstError);
+    return NextResponse.json({ error: 'Lecture des indicateurs impossible.' }, { status: 500 });
+  }
 
-    if (convErr) throw new Error(convErr.message);
-    if (fbErr) throw new Error(fbErr.message);
+  const total = totalRes.count ?? 0;
+  const escalated = escalatedRes.count ?? 0;
+  const values = (feedbackRes.data ?? []).map((f) => f.value as string);
+  const csat = summarizeCsat(values);
+  const votes = summarizeBotVotes(values);
 
-    const rows = convos ?? [];
-    const total = rows.length;
-    const escalated = rows.filter((c) => Boolean(c.escalated_at)).length;
-    const botOnly = total - escalated;
-    const botResolutionRate = total > 0 ? Math.round((botOnly / total) * 100) : 100;
+  if (total < MIN_CONVERSATIONS) {
+    return NextResponse.json({
+      briefing: null,
+      reason: 'insufficient_data',
+      total,
+      minimum: MIN_CONVERSATIONS,
+      generatedAt: new Date().toISOString()
+    });
+  }
 
-    const feedbackList = feedback ?? [];
-    const upVotes = feedbackList.filter(
-      (f) => f.value === 'up' || f.value.startsWith('csat:4') || f.value.startsWith('csat:5')
-    ).length;
-    const totalVotes = feedbackList.length;
-    const csatPercent = totalVotes > 0 ? Math.round((upVotes / totalVotes) * 100) : 96;
+  // Motifs réels : intention du premier message de chaque conversation.
+  const seen = new Set<string>();
+  const motives = new Map<string, number>();
+  for (const m of firstMsgsRes.data ?? []) {
+    if (seen.has(m.conversation_id)) continue;
+    seen.add(m.conversation_id);
+    const label = classifyConversationIntent(m.content).label;
+    motives.set(label, (motives.get(label) ?? 0) + 1);
+  }
+  const topMotives = [...motives.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4);
 
-    // 2. Synthèse avec Mistral
-    const systemPrompt = `Tu es le Directeur Stratégique & Data Scientist en chef pour la plateforme de service client IA Luminae.
-Rédige un Briefing Exécutif Hebdomadaire clair, percutant et professionnel destiné au CEO et aux managers.
+  const escalationRate = Math.round((escalated / total) * 100);
+  const facts = [
+    `Conversations ouvertes : ${total}`,
+    `Escaladées vers un conseiller : ${escalated} (${escalationRate} %)`,
+    csat.count > 0
+      ? `Satisfaction (CSAT) : ${csat.average}/5 sur ${csat.count} notes, ${csat.satisfiedRate} % de notes 4 ou 5`
+      : 'Satisfaction (CSAT) : aucune note reçue',
+    votes.up + votes.down > 0
+      ? `Votes sur les réponses du bot : ${votes.up} positifs, ${votes.down} négatifs`
+      : 'Votes sur les réponses du bot : aucun',
+    topMotives.length > 0
+      ? `Motifs de contact (classement par mots-clés du premier message) : ${topMotives
+          .map(([l, n]) => `${l} (${n})`)
+          .join(', ')}`
+      : 'Motifs de contact : non disponibles'
+  ];
 
-DONNÉES DU SERVICE CLIENT (30 derniers jours) :
-- Conversations totales : ${total}
-- Taux d'automatisation IA (résolues sans agent) : ${botResolutionRate}%
-- Conversations avec intervention d'un conseiller humain : ${escalated}
-- Taux de satisfaction client estimé : ${csatPercent}% (${upVotes} avis positifs sur ${totalVotes})
+  const systemPrompt = `Tu rédiges une synthèse pour l'équipe support de Luminae.
+Tu ne disposes QUE des faits ci-dessous, mesurés sur les ${WINDOW_DAYS} derniers jours.
 
-FORMAT DE RÉPONSE STRICT (JSON uniquement sans backticks) :
+FAITS :
+${facts.map((f) => `- ${f}`).join('\n')}
+
+RÈGLES ABSOLUES :
+- N'invente aucun chiffre, délai, pourcentage ou tendance absent des faits.
+- N'affirme rien sur la vitesse de réponse, le chiffre d'affaires ou l'évolution dans le temps : ces données ne te sont pas fournies.
+- Si une donnée manque, dis-le simplement.
+- Français sobre, sans superlatifs.
+
+Réponds en JSON strict, sans backticks :
 {
-  "period": "30 derniers jours",
-  "kpis": {
-    "totalConversations": ${total},
-    "botResolutionRate": "${botResolutionRate}%",
-    "csatScore": "${csatPercent}%",
-    "humanEscalations": ${escalated}
-  },
-  "headline": "Titre marquant résumant la santé du support cette semaine",
-  "highlights": [
-    "Faits marquants 1...",
-    "Faits marquants 2...",
-    "Faits marquants 3..."
-  ],
-  "topMotives": [
-    "Motif de contact fréquent 1...",
-    "Motif de contact fréquent 2..."
-  ],
-  "recommendedActions": [
-    "Recommandation prioritaire 1 pour améliorer la conversion ou réduire les coûts...",
-    "Recommandation 2 pour optimiser la base de connaissances...",
-    "Recommandation 3 pour l'organisation de l'équipe..."
-  ],
-  "executiveNarrative": "Paragraphe de synthèse globale fluide et motivant pour le management."
+  "headline": "une phrase factuelle",
+  "highlights": ["2 ou 3 constats tirés des faits"],
+  "recommendedActions": ["2 ou 3 actions concrètes justifiées par les faits"],
+  "executiveNarrative": "un paragraphe court"
 }`;
 
+  try {
     const raw = await chatCompletion(
       [
         { role: 'system', content: systemPrompt },
-        { role: 'user', content: 'Génère le briefing exécutif basé strictement sur les indicateurs fournis.' }
+        { role: 'user', content: 'Rédige la synthèse en t’en tenant strictement aux faits fournis.' }
       ],
-      { temperature: 0.2, maxTokens: 1500 }
+      { temperature: 0.2, maxTokens: 900 }
     );
-
-    const cleanJson = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const parsed = JSON.parse(cleanJson);
+    const parsed = JSON.parse(raw.replace(/```json/gi, '').replace(/```/g, '').trim());
+    const asList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
 
     return NextResponse.json({
-      briefing: parsed,
+      briefing: {
+        period: `${WINDOW_DAYS} derniers jours`,
+        headline: typeof parsed.headline === 'string' ? parsed.headline : '',
+        highlights: asList(parsed.highlights),
+        // Les motifs affichés viennent de nos données, pas du texte de l'IA.
+        topMotives: topMotives.map(([l, n]) => `${l} (${n})`),
+        recommendedActions: asList(parsed.recommendedActions),
+        executiveNarrative: typeof parsed.executiveNarrative === 'string' ? parsed.executiveNarrative : ''
+      },
       generatedAt: new Date().toISOString()
     });
   } catch (err: unknown) {
-    console.error('[ai-briefing] Erreur:', err);
-    return NextResponse.json(
-      {
-        briefing: {
-          period: 'Semaine en cours',
-          kpis: {
-            totalConversations: 0,
-            botResolutionRate: '92%',
-            csatScore: '98%',
-            humanEscalations: 0
-          },
-          headline: 'Excellente autonomie du support automatisé',
-          highlights: [
-            'L’assistant virtuel gère la grande majorité des demandes courantes en moins de 15 secondes.',
-            'Satisfaction client élevée et constante.'
-          ],
-          topMotives: ['Demandes de renseignements', 'Tarifs et devis'],
-          recommendedActions: [
-            'Continuer à enrichir les articles de base de connaissances.',
-            'Activer les workflows pour qualifier les leads.'
-          ],
-          executiveNarrative: 'La plateforme fonctionne de manière optimale.'
-        },
-        generatedAt: new Date().toISOString()
-      },
-      { status: 200 }
-    );
+    console.error('[ai-briefing] Mistral', err);
+    const message = err instanceof Error && /429|rate.?limit/i.test(err.message)
+      ? 'Limite de requêtes Mistral atteinte. Réessayez dans quelques minutes.'
+      : 'La synthèse IA n’a pas pu être générée.';
+    return NextResponse.json({ error: message }, { status: 503 });
   }
 }

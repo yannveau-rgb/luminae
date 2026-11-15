@@ -169,17 +169,32 @@ export function StatsPanel() {
   const [loading, setLoading] = useState(true);
   const [briefing, setBriefing] = useState<any>(null);
   const [briefingBusy, setBriefingBusy] = useState(false);
+  // Sans synthèse, on dit pourquoi : jamais de texte de remplacement présenté
+  // comme une analyse.
+  const [briefingNote, setBriefingNote] = useState<string | null>(null);
 
   const loadBriefing = useCallback(async () => {
     setBriefingBusy(true);
     try {
       const res = await fetch('/api/admin/stats/ai-briefing', { cache: 'no-store' });
-      if (res.ok) {
-        const j = await res.json();
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBriefing(null);
+        setBriefingNote(j.error ?? 'La synthèse IA n’a pas pu être générée.');
+      } else if (!j.briefing) {
+        setBriefing(null);
+        setBriefingNote(
+          j.reason === 'insufficient_data'
+            ? `Pas encore assez de conversations pour une synthèse utile (${j.total} sur ${j.minimum} minimum, 30 derniers jours).`
+            : 'Aucune synthèse disponible.'
+        );
+      } else {
         setBriefing(j.briefing);
+        setBriefingNote(null);
       }
     } catch {
-      // ignore
+      setBriefing(null);
+      setBriefingNote('La synthèse IA n’a pas pu être générée (réseau).');
     } finally {
       setBriefingBusy(false);
     }
@@ -288,11 +303,11 @@ export function StatsPanel() {
                   Synthèse Stratégique & Briefing Exécutif (IA Mistral)
                 </h3>
                 <span className="rounded-full bg-lagoon-100 px-2 py-0.5 text-[10px] font-bold text-lagoon-700 border border-lagoon-200">
-                  {briefing?.period || 'Semaine en cours'}
+                  {briefing?.period || '30 derniers jours'}
                 </span>
               </div>
               <p className="text-xs text-ink-500">
-                {briefing?.headline || 'Audit automatique des performances du service client.'}
+                {briefing?.headline || 'Synthèse rédigée par l’IA à partir des seuls indicateurs mesurés.'}
               </p>
             </div>
           </div>
@@ -350,8 +365,8 @@ export function StatsPanel() {
             </div>
           </div>
         ) : (
-          <p className="text-xs text-ink-400 italic py-2">
-            Chargement de la synthèse managériale en cours…
+          <p className="py-2 text-xs text-ink-500">
+            {briefingBusy ? 'Génération de la synthèse…' : briefingNote ?? 'Aucune synthèse disponible.'}
           </p>
         )}
       </div>
@@ -368,9 +383,9 @@ export function StatsPanel() {
           subtext={`vs période précédente (${previous.conversations})`}
         />
         <StatTile
-          label="Résolues 100% par le Bot"
-          value={`${botResolutionRate} %`}
-          subtext={`${totals.bot_only} discussions sans intervention humaine`}
+          label="Sans escalade vers un conseiller"
+          value={totals.conversations > 0 ? `${botResolutionRate} %` : '—'}
+          subtext={`${totals.bot_only} conversations jamais escaladées (abandons compris)`}
         />
         <StatTile
           label="Escaladées à un Conseiller"
@@ -382,9 +397,9 @@ export function StatsPanel() {
           subtext={`${pct(totals.escalated, totals.conversations)} % du volume total`}
         />
         <StatTile
-          label="Satisfaction Visiteurs (CSAT)"
+          label="Avis positifs sur le bot"
           value={totalFeedback > 0 ? `${pct(totals.feedback_up, totalFeedback)} %` : '—'}
-          subtext={`${totals.feedback_up} avis positifs sur ${totalFeedback} votes`}
+          subtext={`${totals.feedback_up} 👍 sur ${totalFeedback} votes (hors note CSAT)`}
         />
       </div>
 
