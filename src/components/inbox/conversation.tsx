@@ -74,6 +74,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   // Copilot IA
   const [copilotOpen, setCopilotOpen] = useState(false);
   const [copilotBusy, setCopilotBusy] = useState(false);
+  const [copilotError, setCopilotError] = useState<string | null>(null);
   const [copilotText, setCopilotText] = useState('');
   const [copilotSources, setCopilotSources] = useState<{ id: string; title: string }[]>([]);
 
@@ -541,17 +542,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   async function runCopilot() {
     setCopilotOpen(true);
     setCopilotBusy(true);
-    setError(null);
+    setCopilotError(null);
     try {
       const res = await fetch(`/api/agent/conversations/${conversationId}/copilot`, { method: 'POST' });
-      const j = await res.json();
+      const j = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(j.error ?? 'Suggestion indisponible.');
       setCopilotText(j.suggestion ?? '');
       setCopilotSources(j.sources ?? []);
     } catch (e) {
+      // L'erreur reste DANS le panneau, avec sa cause : refermé, il laissait
+      // croire que le Copilot « n'affichait rien ».
       setCopilotText('');
-      setError(e instanceof Error ? e.message : 'Suggestion indisponible.');
-      setCopilotOpen(false);
+      setCopilotSources([]);
+      setCopilotError(e instanceof Error ? e.message : 'Suggestion indisponible.');
     } finally {
       setCopilotBusy(false);
     }
@@ -1066,6 +1069,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <div className="flex items-center gap-2 py-2 text-xs text-ink-500">
                   <TypingDots accent="#0B7A6E" />
                   <span>Lecture de la conversation et des articles…</span>
+                </div>
+              ) : copilotError ? (
+                <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-coral-300/70 bg-white px-3 py-2 text-xs text-coral-600">
+                  <span className="flex items-start gap-1.5">
+                    <Icon name="alert" className="mt-px h-3.5 w-3.5 shrink-0" />
+                    {copilotError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={runCopilot}
+                    className="flex h-7 items-center gap-1 rounded-md px-2 font-medium text-ink-700 hover:bg-mist-100"
+                  >
+                    <Icon name="refresh" className="h-3.5 w-3.5" />
+                    Réessayer
+                  </button>
                 </div>
               ) : (
                 <>
