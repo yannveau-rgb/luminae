@@ -11,7 +11,7 @@ import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
 import { formatAgentPublicName, sanitizeElementsSummary } from '@/lib/cobrowse';
 import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/types';
 import { Avatar, DayDivider, StatusBadge } from './parts';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
 import { MessageRow, htmlEnTexte } from './messages';
 import { CobrowseStage, type CobrowseViewport } from './cobrowse';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
@@ -133,6 +133,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   useEffect(() => {
     load();
   }, [load]);
+
+  // Sous 1280 px le contexte est un tiroir par-dessus la conversation : fermé
+  // par défaut, sinon il la masque dès l'ouverture (mobile et tablette).
+  useEffect(() => {
+    if (!window.matchMedia('(min-width: 1280px)').matches) setShowDrawer(false);
+  }, []);
 
   useEffect(() => {
     fetch('/api/agent/me', { cache: 'no-store' })
@@ -309,7 +315,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       return {
         label: 'Frustration / Urgence',
         icon: '😠',
-        cls: 'bg-coral-50 text-coral-600 border-coral-300',
+        cls: 'bg-white text-coral-600 border-coral-300',
         advice: 'Adopter un ton empathique, s’excuser pour la gêne et apporter une solution concrète sans délai.'
       };
     }
@@ -325,7 +331,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       return {
         label: 'Satisfait',
         icon: '😊',
-        cls: 'bg-lagoon-50 text-lagoon-700 border-lagoon-300',
+        cls: 'bg-lagoon-50 text-lagoon-700 border-lagoon-200',
         advice: 'Remercier chaleureusement et inviter à laisser une évaluation CSAT.'
       };
     }
@@ -660,7 +666,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       ) : (
         <Icon name="monitor" className="h-3.5 w-3.5" />
       )}
-      <span className="hidden sm:inline">
+      <span className="hidden 2xl:inline">
         {cobrowseStatus === 'active' ? 'Co-écran actif' : cobrowseStatus === 'requested' ? 'En attente…' : 'Co-écran'}
       </span>
     </button>
@@ -760,7 +766,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       <section className="flex min-w-0 flex-1 flex-col bg-mist">
         {/* En-tête : identité du visiteur, état, actions */}
         <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 bg-white/90 px-3 backdrop-blur-xl md:px-4">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+          <div className="flex min-w-[120px] flex-1 items-center gap-2.5">
             <Link
               href="/inbox"
               aria-label="Retour aux conversations"
@@ -772,8 +778,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             <Avatar name={visitor?.display_name ?? 'Visiteur'} size={32} className="shrink-0" />
 
             <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-center gap-1.5">
-                <h2 className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</h2>
+              {/* Le nom seul sur la première ligne : les badges ne l'écrasent plus. */}
+              <h2 className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</h2>
+              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 <StatusBadge status={conv.status} />
                 {visitorSentiment && visitorSentiment.label !== 'Neutre' && (
                   <span
@@ -795,11 +802,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     {csatScore}/5
                   </span>
                 )}
+                <span className="min-w-0 truncate text-2xs text-ink-500">
+                  {assignedName ? `Assignée à ${assignedName}` : canTake ? 'Non assignée' : 'En cours'}
+                  {conv.escalated_at ? ` · escaladée ${timeAgo(conv.escalated_at)}` : ''}
+                </span>
               </div>
-              <p className="truncate text-2xs text-ink-500">
-                {assignedName ? `Assignée à ${assignedName}` : canTake ? 'Non assignée' : 'En cours'}
-                {conv.escalated_at ? ` · escaladée ${timeAgo(conv.escalated_at)}` : ''}
-              </p>
             </div>
           </div>
 
@@ -809,7 +816,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               <a
                 href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
                 title={`Appeler ${detectedPhone}`}
-                className="hidden h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-mist-400 hover:bg-mist-50 lg:flex"
+                className="hidden h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-mist-400 hover:bg-mist-50 2xl:flex"
               >
                 <Icon name="phone" className="h-3.5 w-3.5" />
                 {detectedPhone}
@@ -834,7 +841,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   onChange={(e) => e.target.value && doAction('assign', e.target.value)}
                   aria-label="Assigner à un conseiller"
                   title="Assigner à un conseiller"
-                  className="hidden h-8 max-w-[130px] cursor-pointer truncate rounded-lg border border-mist-300 bg-white px-2 text-xs text-ink-700 shadow-card outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500 sm:block"
+                  className="hidden h-8 w-[104px] cursor-pointer truncate rounded-lg border border-mist-300 bg-white px-2 text-xs text-ink-700 shadow-card outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500 sm:block"
                 >
                   <option value="">Assigner…</option>
                   {team.map((t) => (
@@ -851,7 +858,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-lagoon-200 hover:bg-lagoon-50 hover:text-lagoon-700"
                 >
                   <Icon name="check" className="h-3.5 w-3.5" />
-                  <span className="hidden sm:inline">Résoudre</span>
+                  <span className="hidden 2xl:inline">Résoudre</span>
                 </button>
               </>
             ) : (
@@ -931,19 +938,26 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           </div>
         )}
 
-        {/* Résumé automatique de prise en charge */}
+        {/* Résumé de prise en charge, rédigé par l'IA au moment de l'escalade */}
         {conv.summary && (
-          <div className="shrink-0 flex items-start gap-2 border-b border-aurora-300/60 bg-gradient-to-r from-aurora-100/50 to-white px-4 py-2">
-            <span className="text-xs mt-0.5">✨</span>
-            <p className="text-xs leading-snug text-ink-700 line-clamp-2">
-              <span className="font-bold text-lagoon-700 mr-1.5">Résumé IA :</span>
+          <div className="flex shrink-0 items-start gap-2 border-b border-aurora-300/50 bg-aurora-100/40 px-4 py-2">
+            <Icon name="sparkles" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-aurora-600" />
+            <p className="line-clamp-2 text-xs text-ink-700">
+              <span className="mr-1 font-semibold text-aurora-600">Résumé IA</span>
               {conv.summary}
             </p>
           </div>
         )}
 
-        {/* Fil de discussion (espace maximal garanti) */}
-        <div ref={listRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3 md:px-5 space-y-2">
+        {/* Fil de discussion */}
+        <div
+          ref={listRef}
+          role="log"
+          aria-label="Messages de la conversation"
+          aria-live="polite"
+          className="caustic-canvas min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-6"
+        >
+          <div className="mx-auto w-full max-w-3xl space-y-1">
           {messages.map((m, i) => {
             if (!m) return null;
             const prev = messages[i - 1];
@@ -972,80 +986,92 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           })}
 
           {messages.length === 0 && (
-            <p className="py-12 text-center text-xs text-ink-400">Aucun message pour le moment.</p>
+            <div className="flex flex-col items-center py-16 text-center">
+              <Icon name="inbox" className="h-5 w-5 text-ink-400" />
+              <p className="mt-2 text-xs text-ink-500">Aucun message pour le moment.</p>
+            </div>
           )}
 
           {visitorTyping && (
-            <div className="flex items-center gap-2 pt-2 text-xs text-ink-500">
+            <div className="flex items-center gap-2 pl-9 pt-1 text-2xs text-ink-500">
               <TypingDots accent="#0B7A6E" />
-              <span className="italic">Le visiteur est en train d’écrire…</span>
+              <span>Le visiteur écrit…</span>
             </div>
           )}
+          </div>
         </div>
 
-        {/* Panneau de suggestion Copilot IA (affiché uniquement lorsqu'il est ouvert) */}
+        {/* Suggestion du Copilot (ouverte à la demande) */}
         {!resolved && copilotOpen && (
-          <div className="shrink-0 border-t border-aurora-300/80 bg-aurora-100/30 px-3.5 py-2.5 animate-slide-up">
-            <div className="rounded-xl border border-aurora-300/80 bg-white p-3 shadow-glow-sm">
-              <div className="mb-1.5 flex items-center justify-between">
-                <div className="flex items-center gap-1.5">
-                  <span className="text-xs">✨</span>
-                  <span className="font-display text-[11px] font-bold uppercase tracking-wider text-lagoon-700">
-                    Suggestion Copilot IA (RAG Hybride)
-                  </span>
-                </div>
+          <div className="shrink-0 animate-slide-up border-t border-mist-200 bg-white px-3 pt-3">
+            <div className="mx-auto max-w-3xl rounded-xl border border-aurora-300/60 bg-gradient-to-b from-aurora-100/40 to-white p-3 shadow-card">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                  <Icon name="sparkles" className="h-3.5 w-3.5 text-aurora-600" />
+                  Suggestion du Copilot
+                  <span className="font-normal text-ink-500">· d’après vos articles</span>
+                </span>
                 <button
+                  type="button"
                   onClick={() => setCopilotOpen(false)}
-                  className="rounded-md px-1.5 py-0.5 text-[11px] text-ink-400 hover:bg-mist hover:text-ink"
+                  aria-label="Fermer la suggestion"
+                  className="flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-mist-100 hover:text-ink"
                 >
-                  ✕ Fermer
+                  <Icon name="close" className="h-3.5 w-3.5" />
                 </button>
               </div>
 
               {copilotBusy ? (
                 <div className="flex items-center gap-2 py-2 text-xs text-ink-500">
                   <TypingDots accent="#0B7A6E" />
-                  <span>Analyse de la conversation et des articles…</span>
+                  <span>Lecture de la conversation et des articles…</span>
                 </div>
               ) : (
                 <>
-                  <p className="max-h-28 overflow-y-auto whitespace-pre-wrap rounded-lg bg-mist-50 p-2.5 text-xs leading-relaxed text-ink-800 border border-mist-200">
+                  <p className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-mist-200 bg-white p-2.5 text-ui text-ink">
                     {copilotText}
                   </p>
 
                   {copilotSources.length > 0 && (
-                    <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10.5px] text-ink-500">
-                      <span className="font-semibold uppercase text-ink-400">Sources :</span>
+                    <div className="mt-2 flex flex-wrap items-center gap-1 text-2xs text-ink-500">
+                      <span>Sources :</span>
                       {copilotSources.map((s) => (
                         <span
                           key={s.id}
-                          className="inline-flex items-center gap-1 rounded border border-mist-300 bg-white px-1.5 py-0.5 text-[10.5px] text-ink-700 font-medium"
+                          className="inline-flex items-center gap-1 rounded-md border border-mist-300/80 bg-white px-1.5 py-0.5 font-medium text-ink-700"
                         >
-                          📖 {s.title}
+                          <Icon name="knowledge" className="h-3 w-3" />
+                          {s.title}
                         </span>
                       ))}
                     </div>
                   )}
 
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
                     <button
+                      type="button"
                       onClick={insertCopilot}
                       disabled={!copilotText}
-                      className="rounded-lg bg-lagoon-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-40"
+                      className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-3 text-xs font-medium text-white shadow-card transition-colors hover:bg-lagoon-700 disabled:opacity-40"
                     >
-                      Insérer dans l&apos;éditeur &rarr;
+                      Insérer dans la réponse
+                      <Icon name="arrow-right" className="h-3.5 w-3.5" />
                     </button>
                     <button
+                      type="button"
                       onClick={sendCopilotNow}
                       disabled={!copilotText || sending}
-                      className="rounded-lg border border-lagoon-300 bg-lagoon-50 px-2.5 py-1.5 text-xs font-semibold text-lagoon-700 transition hover:bg-lagoon-100 disabled:opacity-40"
+                      className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50 disabled:opacity-40"
                     >
-                      ⚡ Envoyer direct
+                      <Icon name="send" className="h-3.5 w-3.5" />
+                      Envoyer tel quel
                     </button>
                     <button
+                      type="button"
                       onClick={runCopilot}
-                      className="rounded-lg border border-mist-300 bg-white px-2.5 py-1.5 text-xs font-medium text-ink-600 transition hover:bg-mist"
+                      className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink-600 transition-colors hover:bg-mist-100"
                     >
+                      <Icon name="refresh" className="h-3.5 w-3.5" />
                       Régénérer
                     </button>
                   </div>
@@ -1055,26 +1081,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           </div>
         )}
 
-        {/* Composeur de message compact & unifié */}
+        {/* Zone de réponse : ambre en mode note, pour qu'on ne se trompe pas de destinataire */}
         <div
           className={cn(
-            'shrink-0 border-t px-3.5 py-2 transition-colors',
-            noteMode ? 'border-sun-300 bg-sun-50/70' : 'border-mist-300 bg-white'
+            'shrink-0 border-t px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 transition-colors duration-200',
+            noteMode ? 'border-sun-300/70 bg-sun-50' : 'border-mist-200 bg-white'
           )}
         >
+          <div className="mx-auto max-w-3xl">
           {resolved ? (
-            <div className="flex items-center justify-center gap-3 py-1.5 text-xs text-ink-500">
+            <div className="flex items-center justify-center gap-3 py-2 text-xs text-ink-500">
+              <Icon name="check" className="h-4 w-4 text-lagoon-600" />
               <span>Conversation résolue.</span>
-              <button
-                onClick={() => doAction('reopen')}
-                className="font-semibold text-lagoon-600 hover:underline"
-              >
+              <button type="button" onClick={() => doAction('reopen')} className="font-medium text-lagoon-700 hover:underline">
                 Rouvrir pour répondre
               </button>
             </div>
           ) : (
             <>
-              {error && <p className="mb-1 text-xs text-coral-600 font-medium">{error}</p>}
+              {error && (
+                <p role="alert" className="mb-1.5 flex items-center gap-1.5 text-xs font-medium text-coral-600">
+                  <Icon name="alert" className="h-3.5 w-3.5" />
+                  {error}
+                </p>
+              )}
               <Composer
                 ref={composerRef}
                 conversationId={conversationId}
@@ -1090,75 +1120,96 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               />
             </>
           )}
+          </div>
         </div>
       </section>
 
-      {/* ── Tiroir Latéral Droit : Contexte Client & Intelligence Haute Définition (Slide-over Mobile & Desktop) ────────────── */}
+      {/* ── Contexte du visiteur : panneau fixe dès 1280 px, tiroir en dessous ── */}
       {showDrawer && (
         <>
-          {/* Backdrop mobile & tablette */}
           <div
-            className="fixed inset-0 z-40 bg-ink-950/40 backdrop-blur-xs xl:hidden"
+            className="fixed inset-0 z-40 animate-fade-in bg-ink-950/40 backdrop-blur-[2px] xl:hidden"
             onClick={() => setShowDrawer(false)}
             aria-hidden
           />
           <aside
+            aria-label="Contexte du visiteur"
             className={cn(
-              'fixed inset-y-0 right-0 z-50 flex flex-col border-l border-mist-300 bg-white p-3.5 shadow-2xl xl:static xl:shadow-none xl:z-auto xl:bg-mist-50/50 overflow-y-auto space-y-3 transition-all duration-200 animate-slide-left',
-              cobrowseStatus === 'active' && cobrowseScreenOpen
-                ? 'w-[440px] max-w-[95vw]'
-                : 'w-[265px] max-w-[85vw]'
+              'fixed inset-y-0 right-0 z-50 flex animate-slide-left flex-col overflow-y-auto overscroll-contain border-l border-mist-200 bg-mist-50 shadow-panel xl:static xl:z-auto xl:shadow-none',
+              cobrowseStatus === 'active' && cobrowseScreenOpen ? 'w-[440px] max-w-[95vw]' : 'w-[300px] max-w-[88vw]'
             )}
           >
-            {/* Header du panneau */}
-            <div className="flex items-center justify-between pb-2 border-b border-mist-200">
-              <div className="flex items-center gap-2">
-                <span className="font-display text-xs font-bold uppercase tracking-wider text-ink-700">
-                  Profil Visiteur
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full bg-lagoon-50 px-2 py-0.5 text-[10px] font-bold text-lagoon-700 border border-lagoon-200">
-                  <span className="h-1.5 w-1.5 rounded-full bg-lagoon-500 animate-pulse" />
-                  En direct
-                </span>
-              </div>
+            <div className="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between border-b border-mist-200 bg-mist-50/90 px-4 backdrop-blur-xl">
+              <h2 className="text-sm font-semibold text-ink">Contexte</h2>
               <button
+                type="button"
                 onClick={() => setShowDrawer(false)}
-                className="text-ink-400 hover:text-ink text-xs p-1 rounded-lg hover:bg-mist transition"
-                title="Fermer le panneau"
+                aria-label="Fermer le panneau de contexte"
+                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-mist-200/70 hover:text-ink"
               >
-                ✕
+                <Icon name="close" />
               </button>
             </div>
 
-            {/* Carte 1 : Identité Principale (compacte horizontale) */}
-            <div className="rounded-xl border border-mist-300/80 bg-white p-3 shadow-sm">
-              <div className="flex items-center gap-2.5">
-                <Avatar name={visitor?.display_name ?? 'Visiteur'} size={36} className="shrink-0" />
-                <div className="min-w-0 flex-1">
-                  <h4 className="font-display text-xs font-bold text-ink truncate">
-                    {visitor?.display_name ?? 'Visiteur anonyme'}
-                  </h4>
-                  <div className="mt-0.5 flex items-center gap-1.5">
-                    <StatusBadge status={conv.status} />
+            <div className="space-y-3 p-3">
+              {/* Identité */}
+              <section className="rounded-xl border border-mist-300/70 bg-white p-3.5 shadow-card">
+                <div className="flex items-center gap-3">
+                  <Avatar name={visitor?.display_name ?? 'Visiteur'} size={40} className="shrink-0" />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</p>
+                    <div className="mt-1">
+                      <StatusBadge status={conv.status} />
+                    </div>
                   </div>
                 </div>
-              </div>
-
-              {detectedPhone && (
-                <div className="mt-2.5 pt-2.5 border-t border-mist-100">
-                  <div className="flex items-center justify-between text-[11px] mb-1">
-                    <span className="text-ink-400 font-medium">Téléphone</span>
-                    <span className="font-mono text-xs font-bold text-ink">{detectedPhone}</span>
-                  </div>
-                  <a
-                    href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
-                    className="mt-1.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:bg-lagoon-500"
-                  >
-                    <span>📞 Appeler via Quicktalk</span>
-                  </a>
-                </div>
-              )}
-            </div>
+                {/* Assignation : sur mobile, le menu de l'en-tête est masqué faute de place. */}
+                {!resolved && (
+                  <label className="mt-3 flex items-center justify-between gap-2 text-xs sm:hidden">
+                    <span className="text-ink-500">Assignée à</span>
+                    <select
+                      value={conv.assigned_agent_id ?? ''}
+                      onChange={(e) => e.target.value && doAction('assign', e.target.value)}
+                      className="h-8 max-w-[60%] rounded-lg border border-mist-300 bg-white px-2 text-xs text-ink-700 outline-none focus:border-lagoon-500"
+                    >
+                      <option value="">Personne</option>
+                      {team.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.full_name ?? t.id}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {visitor?.subject && (
+                  <p className="mt-3 rounded-lg bg-mist-50 px-2.5 py-2 text-xs text-ink-700">
+                    <span className="block text-2xs text-ink-500">Objet de la demande</span>
+                    {visitor.subject}
+                  </p>
+                )}
+                {(visitor?.email || visitor?.phone || detectedPhone || visitor?.company) && (
+                  <dl className="mt-3 space-y-1.5 border-t border-mist-200 pt-3 text-xs">
+                    {visitor?.email && (
+                      <DataRow label="E-mail">
+                        <a href={`mailto:${visitor.email}`} className="truncate font-medium text-lagoon-700 hover:underline">
+                          {visitor.email}
+                        </a>
+                      </DataRow>
+                    )}
+                    {(visitor?.phone || detectedPhone) && (
+                      <DataRow label="Téléphone">
+                        <a
+                          href={`tel:${(visitor?.phone || detectedPhone || '').replace(/[\s.-]/g, '')}`}
+                          className="font-medium tabular-nums text-lagoon-700 hover:underline"
+                        >
+                          {visitor?.phone || detectedPhone}
+                        </a>
+                      </DataRow>
+                    )}
+                    {visitor?.company && <DataRow label="Société">{visitor.company}</DataRow>}
+                  </dl>
+                )}
+              </section>
 
             {/* Co-écran en direct */}
             {cobrowseStatus === 'active' && (
@@ -1204,196 +1255,83 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </section>
             )}
 
-            {/* Carte 2 : Navigation & Contexte en direct */}
-            <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel space-y-3">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                <span>🧭</span>
-                <span>Navigation en direct</span>
-              </div>
-
-              {conv.source_url ? (() => {
-                const nav = parseNavigationDetails(`🧭 Page consultée : ${conv.source_url}`);
-                return (
-                  <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-3 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="block text-[10px] font-bold uppercase tracking-wider text-lagoon-700">
-                        Page en cours de visite
-                      </span>
-                      {nav && (
-                        <span className="rounded bg-white px-1.5 py-0.5 text-[9.5px] font-mono text-ink-600 border border-lagoon-200">
-                          {nav.hostname}
-                        </span>
-                      )}
-                    </div>
-
-                    <a
-                      href={safeHref(conv.source_url)}
-                      target="_blank"
-                      rel="noreferrer"
-                      title={`Ouvrir dans un nouvel onglet :\n${conv.source_url}`}
-                      className="group block rounded-lg bg-white p-2 border border-lagoon-200/80 hover:border-lagoon-400 hover:shadow-sm transition"
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <span className="text-xs font-mono font-semibold text-lagoon-700 break-all group-hover:underline">
-                          {nav ? nav.pathname || '/' : conv.source_url}
-                        </span>
-                        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-lagoon-600">
-                          <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6M15 3h6v6M10 14L21 3" />
-                        </svg>
-                      </div>
-                      {nav?.search && (
-                        <div className="mt-1 text-[10.5px] font-mono text-sun-600 break-all">
-                          {nav.search}
-                        </div>
-                      )}
-                    </a>
-
-                    <div className="text-[10px] font-mono text-ink-400 truncate">
-                      {conv.source_url}
-                    </div>
-                  </div>
-                );
-              })() : (
-                <p className="text-xs text-ink-400 italic">Aucune page source enregistrée.</p>
-              )}
-
-              <div className="grid grid-cols-2 gap-2 text-xs pt-1">
-                {visitor && (
-                  <>
-                    <div className="rounded-xl bg-mist-50 p-2 border border-mist-200">
-                      <span className="block text-[10px] text-ink-400 font-medium">1ère visite</span>
-                      <span className="font-semibold text-ink-800">
-                        {visitor.first_seen_at && !isNaN(new Date(visitor.first_seen_at).getTime())
-                          ? new Date(visitor.first_seen_at).toLocaleDateString('fr-FR')
-                          : 'Récemment'}
-                      </span>
-                    </div>
-                    <div className="rounded-xl bg-mist-50 p-2 border border-mist-200">
-                      <span className="block text-[10px] text-ink-400 font-medium">Dernier passage</span>
-                      <span className="font-semibold text-ink-800">
-                        {visitor.last_seen_at ? timeAgo(visitor.last_seen_at) : 'En cours'}
-                      </span>
-                    </div>
-                  </>
-                )}
-              </div>
-
-              {conv.escalated_at && (
-                <div className="rounded-xl bg-aurora-100/60 p-2 border border-aurora-300 text-xs">
-                  <span className="block text-[10px] text-lagoon-700 font-bold uppercase">Escalade vers agent</span>
-                  <span className="font-semibold text-ink-800">{timeAgo(conv.escalated_at)}</span>
-                </div>
-              )}
-            </div>
-
-            {/* Coordonnées déclarées dans le pré-chat (colonnes dédiées, migration 0017) */}
-            {visitor && (visitor.subject || visitor.email || visitor.phone || visitor.company) && (
-              <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel space-y-2.5">
-                <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                  <span>👤</span>
-                  <span>Coordonnées du visiteur</span>
-                </div>
-                <div className="space-y-1.5 text-xs">
-                  {visitor.subject && (
-                    <div className="rounded-xl bg-mist-50 p-2 border border-mist-200">
-                      <span className="block text-[10px] text-ink-400 font-medium">Objet de la demande</span>
-                      <span className="font-semibold text-ink-800">{visitor.subject}</span>
-                    </div>
-                  )}
-                  {visitor.email && (
-                    <div className="flex items-center justify-between gap-2 py-1 border-b border-mist-100">
-                      <span className="text-ink-400">E-mail</span>
-                      <a href={`mailto:${visitor.email}`} className="font-medium text-lagoon-700 hover:underline truncate">
-                        {visitor.email}
-                      </a>
-                    </div>
-                  )}
-                  {visitor.phone && (
-                    <div className="flex items-center justify-between gap-2 py-1 border-b border-mist-100">
-                      <span className="text-ink-400">Téléphone</span>
+              {/* Navigation */}
+              <DrawerSection icon="globe" title="Page consultée">
+                {conv.source_url ? (
+                  (() => {
+                    const nav = parseNavigationDetails(`🧭 Page consultée : ${conv.source_url}`);
+                    return (
                       <a
-                        href={`tel:${visitor.phone.replace(/[\s.-]/g, '')}`}
-                        className="font-mono font-medium text-lagoon-700 hover:underline"
+                        href={safeHref(conv.source_url)}
+                        target="_blank"
+                        rel="noreferrer"
+                        title={conv.source_url}
+                        className="group flex items-start justify-between gap-2 rounded-lg border border-mist-200 bg-mist-50 px-2.5 py-2 transition-colors hover:border-lagoon-200 hover:bg-lagoon-50"
                       >
-                        {visitor.phone}
+                        <span className="min-w-0">
+                          <span className="block truncate text-xs font-medium text-ink group-hover:text-lagoon-700">
+                            {nav?.title || (nav ? nav.pathname || '/' : conv.source_url)}
+                          </span>
+                          <span className="block truncate text-2xs text-ink-500">
+                            {nav ? `${nav.hostname}${nav.pathname || ''}${nav.search || ''}` : conv.source_url}
+                          </span>
+                        </span>
+                        <Icon name="external" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-400 group-hover:text-lagoon-600" />
                       </a>
-                    </div>
+                    );
+                  })()
+                ) : (
+                  <p className="text-xs text-ink-500">Aucune page enregistrée.</p>
+                )}
+                <dl className="mt-2.5 space-y-1.5 text-xs">
+                  {visitor?.first_seen_at && !isNaN(new Date(visitor.first_seen_at).getTime()) && (
+                    <DataRow label="Première visite">{new Date(visitor.first_seen_at).toLocaleDateString('fr-FR')}</DataRow>
                   )}
-                  {visitor.company && (
-                    <div className="flex items-center justify-between gap-2 py-1">
-                      <span className="text-ink-400">Société</span>
-                      <span className="font-medium text-ink-700">{visitor.company}</span>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
+                  {visitor?.last_seen_at && <DataRow label="Dernier passage">{timeAgo(visitor.last_seen_at)}</DataRow>}
+                  {conv.escalated_at && <DataRow label="Escalade vers un conseiller">{timeAgo(conv.escalated_at)}</DataRow>}
+                </dl>
+              </DrawerSection>
 
-            {/* Carte 3 : Environnement Technique */}
-            <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel space-y-2.5">
-              <div className="flex items-center gap-1.5 text-xs font-bold text-ink">
-                <span>💻</span>
-                <span>Environnement technique</span>
-              </div>
+              {/* Environnement */}
+              <DrawerSection icon="monitor" title="Environnement">
+                <dl className="space-y-1.5 text-xs">
+                  <DataRow label="Système">{conv.os ?? 'Non renseigné'}</DataRow>
+                  <DataRow label="Navigateur">{conv.browser ?? 'Non renseigné'}</DataRow>
+                  <DataRow label="Appareil">{conv.device_type ?? 'Non renseigné'}</DataRow>
+                </dl>
+              </DrawerSection>
 
-              <div className="space-y-1.5 text-xs">
-                <div className="flex items-center justify-between py-1 border-b border-mist-100">
-                  <span className="text-ink-400">Système</span>
-                  <span className="font-mono font-medium text-ink-700">{conv.os ?? 'Non spécifié'}</span>
-                </div>
-                <div className="flex items-center justify-between py-1 border-b border-mist-100">
-                  <span className="text-ink-400">Navigateur</span>
-                  <span className="font-mono font-medium text-ink-700">{conv.browser ?? 'Web'}</span>
-                </div>
-                <div className="flex items-center justify-between py-1">
-                  <span className="text-ink-400">Appareil</span>
-                  <span className="font-mono font-medium text-ink-700">{conv.device_type ?? 'Ordinateur'}</span>
-                </div>
-              </div>
-            </div>
-
-            {/* Carte 4 : Analyse de Sentiment Client & Frustration (IA) */}
-            {visitorSentiment && (
-              <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel space-y-2.5">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-ink flex items-center gap-1.5">
-                    <span>🎭</span>
-                    <span>Sentiment Client (IA)</span>
-                  </span>
-                  <span
-                    className={cn(
-                      'rounded-full px-2 py-0.5 text-[10.5px] font-bold border flex items-center gap-1',
-                      visitorSentiment.cls
-                    )}
-                  >
-                    <span>{visitorSentiment.icon}</span>
-                    <span>{visitorSentiment.label}</span>
-                  </span>
-                </div>
-                <div className="rounded-xl border border-mist-200 bg-mist-50/70 p-2.5 text-[11px] leading-relaxed text-ink-700 space-y-1">
-                  <span className="font-bold text-lagoon-700 block">💡 Posture Conseillée :</span>
-                  <p className="italic">{visitorSentiment.advice}</p>
-                </div>
-              </div>
-            )}
-
-            {/* Carte 5 : Conformité & RGPD (réservée aux administrateurs) */}
-            {agent.role === 'admin' && visitor?.display_name && (
-              <div className="rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel">
-                <div className="flex items-center justify-between mb-2">
-                  <span className="text-xs font-bold text-ink">Sécurité & RGPD</span>
-                  <span className="text-[10px] text-ink-400">Droit à l&apos;oubli</span>
-                </div>
-                <button
-                  onClick={handlePurgeRgpd}
-                  className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-coral-300 bg-coral-50/70 px-3 py-2 text-xs font-semibold text-coral-600 shadow-sm transition hover:bg-coral-100"
-                  title="Anonymise ou supprime les données nominatives du visiteur"
+              {/* Tonalité : heuristique par mots-clés, présentée comme telle */}
+              {visitorSentiment && (
+                <DrawerSection
+                  icon="info"
+                  title="Tonalité des messages"
+                  aside={
+                    <span className={cn('inline-flex h-5 items-center rounded-md border px-1.5 text-2xs font-medium', visitorSentiment.cls)}>
+                      {visitorSentiment.label}
+                    </span>
+                  }
                 >
-                  <span>🔒</span>
-                  <span>Purger les données (RGPD)</span>
-                </button>
-              </div>
-            )}
+                  <p className="text-xs text-ink-700">{visitorSentiment.advice}</p>
+                  <p className="mt-1.5 text-2xs text-ink-500">Estimée à partir de mots-clés, sans IA : à prendre comme un indice.</p>
+                </DrawerSection>
+              )}
+
+              {/* RGPD (administrateurs) */}
+              {agent.role === 'admin' && visitor?.display_name && (
+                <DrawerSection icon="shield" title="Données personnelles">
+                  <p className="text-2xs text-ink-500">Droit à l’oubli : anonymise les données nominatives du visiteur.</p>
+                  <button
+                    type="button"
+                    onClick={handlePurgeRgpd}
+                    className="mt-2.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-coral-300 bg-white text-xs font-medium text-coral-600 transition-colors hover:bg-coral-50"
+                  >
+                    <Icon name="trash" className="h-3.5 w-3.5" />
+                    Anonymiser ce visiteur
+                  </button>
+                </DrawerSection>
+              )}
+            </div>
           </aside>
         </>
       )}
@@ -1537,6 +1475,42 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/* ── Panneau de contexte : briques ───────────────────────────────────────── */
+
+function DrawerSection({
+  icon,
+  title,
+  aside,
+  children
+}: {
+  icon: IconName;
+  title: string;
+  aside?: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <section className="rounded-xl border border-mist-300/70 bg-white p-3.5 shadow-card">
+      <div className="mb-2.5 flex items-center justify-between gap-2">
+        <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+          <Icon name={icon} className="h-3.5 w-3.5 text-ink-400" />
+          {title}
+        </h3>
+        {aside}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function DataRow({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex items-baseline justify-between gap-3">
+      <dt className="shrink-0 text-ink-500">{label}</dt>
+      <dd className="min-w-0 truncate text-right font-medium text-ink-700">{children}</dd>
     </div>
   );
 }

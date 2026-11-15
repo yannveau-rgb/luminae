@@ -72,6 +72,16 @@ export function InboxShell({
     (initialView === 'inbox' ? 'inbox' : (resolveTab(initialView) ?? 'overview'));
   const currentView: NavKey = isAdmin ? resolvedTab : 'inbox';
   const [railCollapsed, setRailCollapsed] = useState<boolean>(false);
+  // Tablette (768-1023 px) : la navigation complète (256 px) plus la liste ne
+  // laissaient que 232 px à la conversation. Elle passe en rail d'icônes.
+  const [isTablet, setIsTablet] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px) and (max-width: 1023px)');
+    const update = () => setIsTablet(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   const [tab, setTab] = useState<'open' | 'resolved'>('open');
@@ -327,8 +337,10 @@ export function InboxShell({
       // Le composeur et l'édition de message sont des `contentEditable` : sans
       // ce garde, taper « j »/« k » ou les flèches pendant la rédaction changeait
       // de conversation et perdait le texte saisi.
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
+      // La cible peut ne pas être un élément (événement émis sur window) :
+      // `closest` n'existerait pas et le gestionnaire planterait.
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (target.isContentEditable) return;
       if (target.closest('[contenteditable="true"], [role="textbox"], [role="dialog"]')) return;
@@ -402,7 +414,7 @@ export function InboxShell({
         <WorkspaceSidebar
           agent={agent}
           current={currentView}
-          collapsed={railCollapsed && !mobileMenuOpen}
+          collapsed={(railCollapsed || isTablet) && !mobileMenuOpen}
           waitingCount={counts.waiting}
           onNavigate={switchNav}
           onToggleCollapse={() => setRailCollapsed((c) => !c)}
