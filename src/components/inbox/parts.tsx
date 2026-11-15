@@ -6,10 +6,10 @@ import { cn, formatDay, initials } from '@/lib/utils';
 import type { ConversationStatus } from '@/lib/types';
 
 const STATUS_STYLES: Record<ConversationStatus, string> = {
-  bot: 'bg-aurora-100/90 text-aurora-600 border border-aurora-300',
-  waiting: 'bg-sun-100/90 text-sun-700 border border-sun-300',
-  assigned: 'bg-lagoon-100/90 text-lagoon-700 border border-lagoon-300',
-  resolved: 'bg-mist-200 text-ink-500 border border-mist-300'
+  bot: 'border-aurora-300/60 bg-aurora-100/60 text-aurora-600',
+  waiting: 'border-sun-300/60 bg-sun-50 text-sun-700',
+  assigned: 'border-lagoon-200/80 bg-lagoon-50 text-lagoon-700',
+  resolved: 'border-mist-300/80 bg-mist-100 text-ink-600'
 };
 
 const STATUS_TEXT: Record<ConversationStatus, string> = {
@@ -23,15 +23,16 @@ export function StatusBadge({ status, className }: { status: ConversationStatus;
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[10.5px] font-bold tracking-tight transition',
+        // Le libellé porte l'information ; la pastille ne fait que la doubler.
+        'inline-flex h-5 shrink-0 items-center gap-1 rounded-md border px-1.5 text-2xs font-medium',
         STATUS_STYLES[status] ?? STATUS_STYLES.resolved,
         className
       )}
     >
       <span
         className={cn(
-          'h-1.5 w-1.5 rounded-full shrink-0',
-          status === 'bot' && 'bg-aurora-500 animate-pulse',
+          'h-1.5 w-1.5 shrink-0 rounded-full',
+          status === 'bot' && 'bg-aurora-500',
           status === 'waiting' && 'bg-sun-500',
           status === 'assigned' && 'bg-lagoon-500',
           status === 'resolved' && 'bg-ink-400'
@@ -91,7 +92,7 @@ export function DayDivider({ iso }: { iso: string }) {
   return (
     <div className="my-4 flex items-center gap-3" role="separator">
       <div className="h-px flex-1 bg-mist-300/80" />
-      <span className="rounded-full border border-mist-300 bg-white px-3 py-0.5 text-[10.5px] font-bold uppercase tracking-wider text-ink-400 shadow-sm">
+      <span className="rounded-full border border-mist-300/80 bg-white px-2.5 py-0.5 text-2xs font-medium text-ink-500 shadow-card">
         {formatDay(iso)}
       </span>
       <div className="h-px flex-1 bg-mist-300/80" />
@@ -102,7 +103,12 @@ export function DayDivider({ iso }: { iso: string }) {
 export function UnreadBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-coral-500 px-1 text-[10px] font-bold text-white shadow-glow-sm animate-pulse">
+    // lagoon-600 (blanc à 5,4:1) : « à lire », pas une alerte ; pas de
+    // clignotement permanent, la graisse du nom signale déjà le non-lu.
+    <span
+      className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-lagoon-600 px-1 text-2xs font-semibold text-white tabular-nums"
+      aria-label={`${count} message${count > 1 ? 's' : ''} non lu${count > 1 ? 's' : ''}`}
+    >
       {count > 99 ? '99+' : count}
     </span>
   );
