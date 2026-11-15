@@ -9,6 +9,8 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { Badge, Button, IconButton, Notice, Input, Select, Textarea } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import type { Agent, CannedResponse } from '@/lib/types';
 
 interface FormState {
@@ -120,20 +122,22 @@ export function CannedPanel({
       {!form ? (
         <>
           <div className="mb-3 flex items-center justify-between">
-            <p className="text-sm text-ink-500">
+            <p className="text-ui text-ink-500">
               {loading ? 'Chargement…' : `${items.length} réponse${items.length > 1 ? 's' : ''}`}
             </p>
-            <button
-              onClick={() => setForm(EMPTY(isAdmin))}
-              className="rounded-xl bg-lagoon-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-lagoon-700"
-            >
-              + Nouvelle réponse
-            </button>
+            <Button type="button" variant="primary" size="sm" onClick={() => setForm(EMPTY(isAdmin))}>
+              <Icon name="plus" className="h-3.5 w-3.5" />
+              Nouvelle réponse
+            </Button>
           </div>
-          {error && <p className="mb-3 rounded-lg bg-coral-50 px-3 py-2 text-xs text-coral-600">{error}</p>}
+          {error && (
+            <div className="mb-3">
+              <Notice kind="error">{error}</Notice>
+            </div>
+          )}
 
           {!loading && items.length === 0 && (
-            <p className="rounded-2xl bg-white p-6 text-center text-sm text-ink-400 shadow-panel">
+            <p className="rounded-xl border border-mist-300/70 bg-white p-6 text-center text-ui text-ink-500 shadow-card">
               Aucune réponse prédéfinie. Créez-en une pour l’insérer avec « / » dans le composeur.
             </p>
           )}
@@ -141,41 +145,32 @@ export function CannedPanel({
           <div className="space-y-5">
             {Object.entries(grouped).map(([folder, list]) => (
               <div key={folder}>
-                <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-ink-400">{folder}</h4>
+                <h4 className="mb-1.5 text-2xs font-semibold uppercase tracking-wider text-ink-500">{folder}</h4>
                 <ul className="space-y-1.5">
                   {list.map((c) => (
-                    <li key={c.id} className="flex items-center gap-3 rounded-xl bg-white px-3.5 py-2.5 shadow-panel">
+                    <li key={c.id} className="flex items-center gap-3 rounded-xl border border-mist-300/70 bg-white px-3.5 py-2.5 shadow-card">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-lagoon-50 px-1.5 py-0.5 font-mono text-[11px] text-lagoon-700">
+                          <span className="rounded-md bg-lagoon-50 px-1.5 py-0.5 font-mono text-2xs text-lagoon-700">
                             /{c.shortcode}
                           </span>
-                          <p className="truncate text-sm font-medium">{c.title}</p>
-                          <span
-                            className={cn(
-                              'shrink-0 rounded-full px-2 py-0.5 text-[10px] font-semibold uppercase',
-                              c.visibility === 'shared' ? 'bg-aurora-100 text-lagoon-700' : 'bg-mist text-ink-500'
-                            )}
-                          >
+                          <p className="truncate text-ui font-medium text-ink">{c.title}</p>
+                          <Badge tone={c.visibility === 'shared' ? 'info' : 'neutral'} className="shrink-0">
                             {c.visibility === 'shared' ? 'Partagée' : 'Personnelle'}
-                          </span>
+                          </Badge>
                         </div>
-                        <p className="mt-0.5 truncate text-xs text-ink-400">{c.content}</p>
+                        <p className="mt-0.5 truncate text-xs text-ink-500">{c.content}</p>
                       </div>
                       {canEdit(c) && (
                         <div className="flex shrink-0 items-center gap-1">
-                          <button
-                            onClick={() => startEdit(c)}
-                            className="rounded-full px-2.5 py-1 text-xs font-medium text-lagoon-700 transition hover:bg-lagoon-50"
-                          >
+                          <Button type="button" size="sm" variant="ghost" onClick={() => startEdit(c)}>
+                            <Icon name="edit" className="h-3.5 w-3.5" />
                             Modifier
-                          </button>
-                          <button
-                            onClick={() => remove(c.id)}
-                            className="rounded-full px-2.5 py-1 text-xs font-medium text-ink-500 transition hover:bg-coral-50 hover:text-coral-600"
-                          >
+                          </Button>
+                          <Button type="button" size="sm" variant="dangerGhost" onClick={() => remove(c.id)}>
+                            <Icon name="trash" className="h-3.5 w-3.5" />
                             Supprimer
-                          </button>
+                          </Button>
                         </div>
                       )}
                     </li>
@@ -190,18 +185,17 @@ export function CannedPanel({
           <div className="space-y-3">
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Titre</span>
-                <input
-                  className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-sm outline-none focus:border-lagoon-400"
+                <span className="mb-1 block text-xs font-semibold text-ink-700">Titre</span>
+                <Input
                   value={form.title}
                   onChange={(e) => setForm({ ...form, title: e.target.value })}
                   required
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Raccourci (après « / »)</span>
-                <input
-                  className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-sm font-mono outline-none focus:border-lagoon-400"
+                <span className="mb-1 block text-xs font-semibold text-ink-700">Raccourci (après « / »)</span>
+                <Input
+                  className="font-mono"
                   value={form.shortcode}
                   onChange={(e) => setForm({ ...form, shortcode: e.target.value })}
                   placeholder="bienvenue"
@@ -211,55 +205,48 @@ export function CannedPanel({
             </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Dossier</span>
-                <input
-                  className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-sm outline-none focus:border-lagoon-400"
+                <span className="mb-1 block text-xs font-semibold text-ink-700">Dossier</span>
+                <Input
                   value={form.folder}
                   onChange={(e) => setForm({ ...form, folder: e.target.value })}
                 />
               </label>
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Visibilité</span>
-                <select
-                  className="w-full rounded-xl border border-mist-300 bg-white px-3.5 py-2.5 text-sm outline-none focus:border-lagoon-400"
+                <span className="mb-1 block text-xs font-semibold text-ink-700">Visibilité</span>
+                <Select
                   value={form.visibility}
                   onChange={(e) => setForm({ ...form, visibility: e.target.value as 'personal' | 'shared' })}
                 >
                   <option value="personal">Personnelle (moi uniquement)</option>
                   {isAdmin && <option value="shared">Partagée (toute l’équipe)</option>}
-                </select>
+                </Select>
               </label>
             </div>
             <label className="block">
-              <span className="mb-1 block text-xs font-medium text-ink-600">
-                Contenu — variables : <code className="rounded bg-mist px-1">{'{{contact}}'}</code>{' '}
-                <code className="rounded bg-mist px-1">{'{{agent}}'}</code>
+              <span className="mb-1 block text-xs font-semibold text-ink-700">
+                Contenu — variables : <code className="rounded bg-mist-100 px-1 font-mono">{'{{contact}}'}</code>{' '}
+                <code className="rounded bg-mist-100 px-1 font-mono">{'{{agent}}'}</code>
               </span>
-              <textarea
+              <Textarea
                 rows={5}
-                className="w-full resize-y rounded-xl border border-mist-300 px-3.5 py-2.5 text-sm outline-none focus:border-lagoon-400"
                 value={form.content}
                 onChange={(e) => setForm({ ...form, content: e.target.value })}
                 required
               />
             </label>
           </div>
-          {error && <p className="mt-3 rounded-lg bg-coral-50 px-3 py-2 text-xs text-coral-600">{error}</p>}
+          {error && (
+            <div className="mt-3">
+              <Notice kind="error">{error}</Notice>
+            </div>
+          )}
           <div className="mt-4 flex items-center gap-2">
-            <button
-              type="submit"
-              disabled={busy}
-              className="rounded-xl bg-lagoon-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-lagoon-700 disabled:opacity-50"
-            >
+            <Button type="submit" variant="primary" loading={busy} disabled={busy}>
               {busy ? 'Enregistrement…' : 'Enregistrer'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setForm(null)}
-              className="rounded-xl border border-mist-300 px-5 py-2.5 text-sm font-medium text-ink-600 transition hover:bg-mist"
-            >
+            </Button>
+            <Button type="button" onClick={() => setForm(null)}>
               Annuler
-            </button>
+            </Button>
           </div>
         </form>
       )}
@@ -269,8 +256,8 @@ export function CannedPanel({
   if (variant === 'inline') {
     return (
       <div>
-        <h3 className="mb-1 font-display text-lg font-semibold">Réponses rapides</h3>
-        <p className="mb-4 text-sm text-ink-500">
+        <h3 className="mb-1 text-sm font-semibold text-ink">Réponses rapides</h3>
+        <p className="mb-4 text-ui text-ink-500">
           Insérables dans le composeur avec « / » suivi du raccourci. Les réponses partagées sont visibles par toute
           l’équipe.
         </p>
@@ -284,21 +271,19 @@ export function CannedPanel({
       role="dialog"
       aria-modal="true"
       aria-labelledby="canned-modal-title"
-      className="fixed inset-0 z-50 flex items-start justify-end bg-ink/40 p-4"
+      className="fixed inset-0 z-50 flex items-start justify-end bg-ink-950/40 p-4"
       onKeyDown={(e) => {
         if (e.key === 'Escape') onClose?.();
       }}
     >
-      <div className="flex h-full w-full max-w-md flex-col overflow-hidden rounded-2xl bg-mist shadow-panel">
+      <div className="flex h-full w-full max-w-md flex-col overflow-hidden rounded-2xl border border-mist-300 bg-mist-100 shadow-panel">
         <div className="flex items-center justify-between border-b border-mist-300 bg-white px-5 py-4">
-          <h3 id="canned-modal-title" className="font-display text-base font-semibold">Réponses rapides</h3>
-          <button
-            onClick={onClose}
-            aria-label="Fermer"
-            className="rounded-full p-1.5 text-ink-400 transition hover:bg-mist hover:text-ink"
-          >
-            ✕
-          </button>
+          <h3 id="canned-modal-title" className="text-sm font-semibold text-ink">
+            Réponses rapides
+          </h3>
+          <IconButton type="button" onClick={onClose} aria-label="Fermer" label="Fermer">
+            <Icon name="close" />
+          </IconButton>
         </div>
         <div className="flex-1 overflow-y-auto p-4">{body}</div>
       </div>

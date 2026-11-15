@@ -1410,7 +1410,7 @@ export default function WidgetPage() {
             <div className="animate-fade-in">
               <MessageRow bot accent={accent} name={botName}>
                 <span>{streamingBotText}</span>
-                <span className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-xs bg-lagoon-500 align-middle" />
+                <span className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-sm bg-lagoon-500 align-middle" />
               </MessageRow>
             </div>
           ) : (

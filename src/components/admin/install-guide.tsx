@@ -10,13 +10,13 @@
 
 import { useEffect, useState } from 'react';
 import { Badge, Button, Card, Field, Input, Notice, Section } from '@/components/ui';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
 import { cn } from '@/lib/utils';
 
 interface Platform {
   id: string;
   name: string;
-  icon: string;
+  icon: IconName;
   badge: string;
   instructions: string;
 }
@@ -25,7 +25,7 @@ const PLATFORMS: Platform[] = [
   {
     id: 'html',
     name: 'HTML / JavaScript',
-    icon: '🌐',
+    icon: 'globe',
     badge: 'Universel',
     instructions:
       'Collez le script juste avant la fermeture de la balise </body>, sur toutes les pages où le widget doit apparaître.'
@@ -33,7 +33,7 @@ const PLATFORMS: Platform[] = [
   {
     id: 'shopify',
     name: 'Shopify',
-    icon: '🛍️',
+    icon: 'canned',
     badge: 'E-commerce',
     instructions:
       'Boutique en ligne > Thèmes > « … » > Modifier le code > theme.liquid > collez le script juste au-dessus de </body> > Enregistrer.'
@@ -41,7 +41,7 @@ const PLATFORMS: Platform[] = [
   {
     id: 'wordpress',
     name: 'WordPress / WooCommerce',
-    icon: '🟣',
+    icon: 'integrations',
     badge: 'Populaire',
     instructions:
       'Apparence > Éditeur de thème > footer.php, ou une extension d’insertion de scripts : placez le script avant </body>.'
@@ -49,7 +49,7 @@ const PLATFORMS: Platform[] = [
   {
     id: 'webflow',
     name: 'Webflow',
-    icon: '🌀',
+    icon: 'workflow',
     badge: 'No-code',
     instructions:
       'Project Settings > Custom Code > Footer Code (avant </body>) > collez le script > Publish.'
@@ -57,7 +57,7 @@ const PLATFORMS: Platform[] = [
   {
     id: 'nextjs',
     name: 'Next.js / React',
-    icon: '⚡',
+    icon: 'code',
     badge: 'Frameworks',
     instructions: 'Dans app/layout.tsx, ajoutez le composant Script avec la stratégie « lazyOnload ».',
     // remplacé plus bas par le script exact, pour éviter un domaine codé en dur
@@ -65,7 +65,7 @@ const PLATFORMS: Platform[] = [
   {
     id: 'wix',
     name: 'Wix / Squarespace',
-    icon: '📦',
+    icon: 'monitor',
     badge: 'Site Builder',
     instructions:
       'Paramètres du site > Code personnalisé > ajoutez le script dans « Body — fin » > appliquez à toutes les pages.'
@@ -171,10 +171,8 @@ export function InstallGuidePanel() {
                 )}
               >
                 <span className="flex w-full items-center justify-between">
-                  <span aria-hidden className="text-base leading-none">
-                    {p.icon}
-                  </span>
-                  <span className="text-[9.5px] font-semibold text-ink-400">{p.badge}</span>
+                  <Icon name={p.icon} className={cn('h-4 w-4', selected ? 'text-lagoon-600' : 'text-ink-400')} />
+                  <span className="text-2xs font-semibold text-ink-500">{p.badge}</span>
                 </span>
                 <span className={cn('text-xs font-semibold', selected ? 'text-lagoon-700' : 'text-ink')}>{p.name}</span>
               </button>
@@ -194,13 +192,13 @@ export function InstallGuidePanel() {
           </Button>
         }
       >
-        <pre className="overflow-x-auto rounded-lg border border-mist-300 bg-ink-950 p-3.5 font-mono text-[11.5px] leading-relaxed text-aurora-300">
+        <pre className="overflow-x-auto rounded-lg border border-mist-300 bg-ink-950 p-3.5 font-mono text-xs leading-relaxed text-aurora-300">
           {code}
         </pre>
 
-        <div className="mt-3 rounded-lg border border-mist-200 bg-mist-50/60 p-3">
+        <div className="mt-3 rounded-lg border border-mist-200 bg-mist-50 p-3">
           <p className="text-xs font-semibold text-ink">Sur {activePlat.name}</p>
-          <p className="mt-1 text-[11.5px] leading-relaxed text-ink-600">
+          <p className="mt-1 text-xs leading-relaxed text-ink-600">
             {activePlat.instructions}
             {activePlat.id === 'nextjs' && (
               <>
@@ -212,7 +210,7 @@ export function InstallGuidePanel() {
         </div>
 
         {!appUrl && (
-          <p className="mt-2 text-[11px] text-sun-700">
+          <p className="mt-2 text-2xs text-sun-700">
             NEXT_PUBLIC_APP_URL n’est pas définie : remplacez le domaine du script par l’adresse publique de votre
             instance.
           </p>
@@ -252,9 +250,9 @@ export function InstallGuidePanel() {
                   <Badge tone={verifyResult.verified ? 'success' : 'warning'} dot>
                     {verifyResult.verified ? 'Widget détecté' : 'Widget non détecté'}
                   </Badge>
-                  {verifyResult.targetHost && <span className="text-[11px] text-ink-500">{verifyResult.targetHost}</span>}
+                  {verifyResult.targetHost && <span className="text-2xs text-ink-500">{verifyResult.targetHost}</span>}
                   {typeof verifyResult.httpStatus === 'number' && verifyResult.httpStatus > 0 && (
-                    <span className="text-[11px] text-ink-400">HTTP {verifyResult.httpStatus}</span>
+                    <span className="text-2xs text-ink-500">HTTP {verifyResult.httpStatus}</span>
                   )}
                 </div>
 
@@ -285,7 +283,7 @@ export function InstallGuidePanel() {
                 </div>
 
                 {!verifyResult.verified && (
-                  <p className="text-[11px] leading-relaxed text-ink-400">
+                  <p className="text-2xs leading-relaxed text-ink-500">
                     Si le script est injecté dynamiquement par un gestionnaire de balises, il peut être présent sans
                     être visible dans le HTML initial. Vérifiez alors la console du navigateur sur votre site.
                   </p>
@@ -310,7 +308,7 @@ function CheckLine({
 }) {
   return (
     <Card className="px-3 py-2.5">
-      <p className="text-[10.5px] font-medium text-ink-500">{label}</p>
+      <p className="text-2xs font-medium text-ink-500">{label}</p>
       <p
         className={cn(
           'mt-0.5 flex items-center gap-1.5 text-xs font-semibold',

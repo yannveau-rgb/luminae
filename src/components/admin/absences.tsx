@@ -5,6 +5,8 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Agent, AgentAbsence } from '@/lib/types';
 import { Card, Field, FormNotice, SectionHeader, inputCls } from './parts';
+import { Badge, Button } from '@/components/ui';
+import { Icon } from '@/components/icons';
 
 type AbsenceRow = AgentAbsence & { agent_name: string | null };
 
@@ -89,7 +91,7 @@ export function AbsencesPanel() {
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
       <Card className="mt-3">
-        <h2 className="mb-4 text-sm font-semibold">Déclarer une absence</h2>
+        <h2 className="mb-4 text-sm font-semibold text-ink">Déclarer une absence</h2>
         <form onSubmit={add} className="grid gap-3 sm:grid-cols-2">
           <Field label="Agent">
             <select className={inputCls} value={agentId} onChange={(e) => setAgentId(e.target.value)}>
@@ -110,35 +112,31 @@ export function AbsencesPanel() {
             <input type="datetime-local" className={inputCls} value={ends} onChange={(e) => setEnds(e.target.value)} required />
           </Field>
           <div className="sm:col-span-2">
-            <button
-              type="submit"
-              disabled={busy || !agentId || !starts || !ends}
-              className="rounded-xl bg-lagoon-600 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-lagoon-700 disabled:opacity-50"
-            >
+            <Button type="submit" variant="primary" loading={busy} disabled={busy || !agentId || !starts || !ends}>
               {busy ? 'Enregistrement…' : 'Enregistrer l’absence'}
-            </button>
+            </Button>
           </div>
         </form>
       </Card>
 
-      <h2 className="mb-2 mt-6 text-sm font-semibold">Absences déclarées</h2>
+      <h2 className="mb-2 mt-6 text-sm font-semibold text-ink">Absences déclarées</h2>
       {loading ? (
-        <p className="text-sm text-ink-400">Chargement…</p>
+        <p className="text-ui text-ink-500">Chargement…</p>
       ) : absences.length === 0 ? (
-        <p className="rounded-2xl bg-white p-5 text-sm text-ink-400 shadow-panel">Aucune absence déclarée.</p>
+        <Card className="p-5 text-center text-ui text-ink-500">Aucune absence déclarée.</Card>
       ) : (
         <ul className="space-y-2">
           {absences.map((a) => {
             const active = new Date(a.starts_at).getTime() <= now && now < new Date(a.ends_at).getTime();
             return (
-              <li key={a.id} className="flex items-center gap-3 rounded-2xl bg-white px-4 py-3 shadow-panel">
+              <li key={a.id} className="flex items-center gap-3 rounded-xl border border-mist-300/70 bg-white px-4 py-3 shadow-card">
                 <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm font-medium">
+                  <p className="truncate text-ui font-medium text-ink">
                     {a.agent_name ?? 'Agent'}
                     {active && (
-                      <span className="ml-2 rounded-full bg-sun-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-sun-600">
+                      <Badge tone="warning" dot className="ml-2 align-middle">
                         En cours
-                      </span>
+                      </Badge>
                     )}
                   </p>
                   <p className="text-xs text-ink-500">
@@ -146,12 +144,10 @@ export function AbsencesPanel() {
                     {a.reason ? ` — ${a.reason}` : ''}
                   </p>
                 </div>
-                <button
-                  onClick={() => remove(a.id)}
-                  className="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium text-ink-500 transition hover:bg-coral-50 hover:text-coral-600"
-                >
+                <Button type="button" size="sm" variant="dangerGhost" onClick={() => remove(a.id)} className="shrink-0">
+                  <Icon name="trash" className="h-3.5 w-3.5" />
                   Supprimer
-                </button>
+                </Button>
               </li>
             );
           })}

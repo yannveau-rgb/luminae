@@ -4,14 +4,58 @@
  * Panneau de Santé du Système & Diagnostics en temps réel.
  * Permet à l'administrateur de surveiller l'état des composants critiques :
  * Supabase DB, Mistral AI, Stockage de pièces jointes, Sécurité et Réseau.
+ *
+ * ÉCRAN DE RÉFÉRENCE du lot 6 de la refonte : il montre l'application des
+ * règles du design system (tailwind.config.ts) aux panneaux d'administration —
+ * Card / Badge / Notice / Button des primitives, échelle `text-2xs/xs/ui/sm`,
+ * statut porté par un libellé ET une couleur Lumen, icônes du jeu commun.
  */
 
 import { useEffect, useState } from 'react';
 import { Card, SectionHeader, SkeletonCard } from './parts';
-import { Button } from '@/components/ui';
-import { Icon } from '@/components/icons';
+import { Badge, Button, Notice, type BadgeTone } from '@/components/ui';
+import { Icon, type IconName } from '@/components/icons';
+import { humanizeProbe } from './overview';
 import { cn } from '@/lib/utils';
 import type { DiagnosticCheck, SystemHealthReport } from '@/app/api/admin/diagnostics/route';
+
+const STATUS: Record<DiagnosticCheck['status'], { label: string; tone: BadgeTone; dot: string }> = {
+  healthy: { label: 'Opérationnel', tone: 'success', dot: 'bg-lagoon-500' },
+  degraded: { label: 'Dégradé', tone: 'warning', dot: 'bg-sun-500' },
+  warning: { label: 'À vérifier', tone: 'warning', dot: 'bg-sun-500' },
+  down: { label: 'Hors service', tone: 'danger', dot: 'bg-coral-500' }
+};
+
+const OVERALL: Record<SystemHealthReport['overallStatus'], { title: string; badge: string; tone: BadgeTone; icon: IconName; box: string }> = {
+  healthy: {
+    title: 'Tous les systèmes sont opérationnels',
+    badge: 'Opérationnel',
+    tone: 'success',
+    icon: 'check',
+    box: 'border-lagoon-200/80 bg-lagoon-50 text-lagoon-700'
+  },
+  degraded: {
+    title: 'Fonctionnement dégradé : un composant demande votre attention',
+    badge: 'Attention requise',
+    tone: 'warning',
+    icon: 'alert',
+    box: 'border-sun-300/60 bg-sun-50 text-sun-700'
+  },
+  down: {
+    title: 'Un ou plusieurs composants critiques sont indisponibles',
+    badge: 'Critique',
+    tone: 'danger',
+    icon: 'alert',
+    box: 'border-coral-300/70 bg-coral-50 text-coral-600'
+  }
+};
+
+const CATEGORY_ICON: Record<string, IconName> = {
+  database: 'overview',
+  ai: 'agent',
+  storage: 'knowledge',
+  security: 'shield'
+};
 
 export function SystemHealthPanel() {
   const [report, setReport] = useState<SystemHealthReport | null>(null);
@@ -44,7 +88,7 @@ export function SystemHealthPanel() {
 
   if (loading) {
     return (
-      <div className="space-y-4 animate-fade-in max-w-4xl mx-auto">
+      <div className="mx-auto max-w-4xl animate-fade-in space-y-4">
         <SectionHeader
           title="Santé du Système & Diagnostics"
           description="Contrôle en direct de l'état opérationnel des sous-systèmes Luminae."
@@ -55,131 +99,94 @@ export function SystemHealthPanel() {
     );
   }
 
-  return (
-    <div className="space-y-5 animate-fade-in max-w-4xl mx-auto">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-mist-200 pb-3">
-        <p className="text-xs text-ink-500">
-          Supervision en temps réel des bases de données, modèles d&apos;IA, stockage et règles de sécurité.
-        </p>
+  const overall = report ? OVERALL[report.overallStatus] : null;
 
+  return (
+    <div className="mx-auto max-w-4xl animate-fade-in space-y-4">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-ui text-ink-500">
+          Bases de données, modèles d’IA, stockage et règles de sécurité, testés en direct.
+        </p>
         <Button size="sm" onClick={checkHealth} loading={refreshing} className="self-start sm:self-auto">
-          <Icon name="refresh" className="h-3.5 w-3.5" />
+          {!refreshing && <Icon name="refresh" className="h-3.5 w-3.5" />}
           {refreshing ? 'Diagnostic en cours…' : 'Tester maintenant'}
         </Button>
       </div>
 
       {error && (
-        <div className="rounded-xl border border-coral-300 bg-coral-50 p-3 text-xs text-coral-600 flex items-center justify-between">
-          <span>⚠️ {error}</span>
-          <button onClick={checkHealth} className="underline font-semibold ml-2">
-            Réessayer
-          </button>
-        </div>
+        <Notice
+          kind="error"
+          title="Diagnostic impossible"
+          action={
+            <Button size="sm" variant="ghost" onClick={checkHealth}>
+              Réessayer
+            </Button>
+          }
+        >
+          {error}
+        </Notice>
       )}
 
-      {report && (
+      {report && overall && (
         <>
-          {/* Bannière d'état global */}
-          <div
-            className={cn(
-              'rounded-2xl border p-4 sm:p-5 flex items-center justify-between gap-4 transition shadow-sm',
-              report.overallStatus === 'healthy'
-                ? 'border-emerald-200 bg-emerald-50/70 text-emerald-900'
-                : report.overallStatus === 'degraded'
-                ? 'border-sun-300 bg-sun-50/70 text-sun-700'
-                : 'border-coral-300 bg-coral-50/70 text-coral-600'
-            )}
-          >
-            <div className="flex items-center gap-3.5">
-              <span className="text-2xl sm:text-3xl">
-                {report.overallStatus === 'healthy' && '✅'}
-                {report.overallStatus === 'degraded' && '⚠️'}
-                {report.overallStatus === 'down' && '❌'}
+          {/* État global : icône + titre + badge, jamais la couleur seule */}
+          <div className={cn('flex items-center justify-between gap-4 rounded-xl border p-4', overall.box)}>
+            <div className="flex min-w-0 items-center gap-3">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/80 shadow-card">
+                <Icon name={overall.icon} className="h-4 w-4" />
               </span>
-              <div>
-                <h3 className="font-display text-sm sm:text-base font-bold">
-                  {report.overallStatus === 'healthy' && 'Tous les systèmes sont opérationnels'}
-                  {report.overallStatus === 'degraded' && 'Fonctionnement dégradé ou avertissement détecté'}
-                  {report.overallStatus === 'down' && 'Un ou plusieurs sous-systèmes critiques sont indisponibles'}
-                </h3>
-                <p className="text-xs opacity-80 mt-0.5">
-                  Dernier contrôle : {new Date(report.timestamp).toLocaleTimeString('fr-FR')} (rafraîchissement automatique toutes les 30s)
+              <div className="min-w-0">
+                <h3 className="text-sm font-semibold">{overall.title}</h3>
+                <p className="mt-0.5 text-xs text-ink-600">
+                  Dernier contrôle à {new Date(report.timestamp).toLocaleTimeString('fr-FR')} · actualisé toutes les 30 s
                 </p>
               </div>
             </div>
-
-            <span
-              className={cn(
-                'rounded-full px-3 py-1 text-xs font-bold shrink-0',
-                report.overallStatus === 'healthy'
-                  ? 'bg-emerald-200 text-emerald-800'
-                  : report.overallStatus === 'degraded'
-                  ? 'bg-sun-100 text-sun-700'
-                  : 'bg-coral-100 text-coral-600'
-              )}
-            >
-              {report.overallStatus === 'healthy' ? '100% Fonctionnel' : report.overallStatus === 'degraded' ? 'Attention requise' : 'Critique'}
-            </span>
+            <Badge tone={overall.tone} dot className="shrink-0">
+              {overall.badge}
+            </Badge>
           </div>
 
-          {/* Grille des vérifications détaillées */}
+          {/* Détail par composant */}
           <div className="grid gap-3 sm:grid-cols-2">
-            {report.checks.map((c) => (
-              <Card key={c.id} className="p-4 space-y-2 bg-white/90">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <span
-                      className={cn(
-                        'h-2.5 w-2.5 rounded-full shrink-0',
-                        c.status === 'healthy'
-                          ? 'bg-emerald-500 ring-2 ring-emerald-200'
-                          : c.status === 'degraded'
-                          ? 'bg-sun-500 ring-2 ring-sun-100'
-                          : c.status === 'warning'
-                          ? 'bg-amber-500 ring-2 ring-sun-100'
-                          : 'bg-coral-500 ring-2 ring-coral-100'
-                      )}
-                    />
-                    <h4 className="font-display text-xs font-bold text-ink truncate">{c.name}</h4>
+            {report.checks.map((c) => {
+              const st = STATUS[c.status];
+              return (
+                <Card key={c.id} className="space-y-2.5 p-4">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <Icon name={CATEGORY_ICON[c.category] ?? 'health'} className="h-4 w-4 shrink-0 text-ink-400" />
+                      <h4 className="truncate text-ui font-semibold text-ink">{c.name}</h4>
+                    </div>
+                    <Badge tone={st.tone} dot className="shrink-0">
+                      {st.label}
+                    </Badge>
                   </div>
-
-                  <span className="font-mono text-[10px] text-ink-400">
-                    {c.latencyMs > 0 ? `${c.latencyMs} ms` : '—'}
-                  </span>
-                </div>
-
-                <p className="text-xs text-ink-600 leading-relaxed">{c.message}</p>
-
-                <div className="pt-1 flex items-center justify-between text-[10px] text-ink-400 border-t border-mist-100">
-                  <span className="uppercase tracking-wider font-semibold">
-                    Catégorie : {c.category}
-                  </span>
-                  <span
-                    className={cn(
-                      'font-semibold capitalize',
-                      c.status === 'healthy' && 'text-emerald-600',
-                      c.status === 'degraded' && 'text-sun-700',
-                      c.status === 'warning' && 'text-sun-600',
-                      c.status === 'down' && 'text-coral-600'
-                    )}
-                  >
-                    {c.status === 'healthy' ? 'Opérationnel' : c.status === 'degraded' ? 'Dégradé' : c.status === 'warning' ? 'À vérifier' : 'Hors service'}
-                  </span>
-                </div>
-              </Card>
-            ))}
+                  {/* Message lisible ; le message brut (parfois du JSON d'API) reste en infobulle. */}
+                  <p className="text-xs text-ink-600" title={c.message}>
+                    {humanizeProbe(c.message)}
+                  </p>
+                  <div className="flex items-center justify-between border-t border-mist-200 pt-2 text-2xs text-ink-500">
+                    <span>Catégorie : {c.category}</span>
+                    <span className="tabular-nums">{c.latencyMs > 0 ? `${c.latencyMs} ms` : '—'}</span>
+                  </div>
+                </Card>
+              );
+            })}
           </div>
 
-          {/* Consignes pour l'administrateur */}
-          <div className="rounded-2xl border border-lagoon-200 bg-lagoon-50/40 p-4 text-xs text-ink-600 flex items-start gap-3">
-            <span className="text-xl">🛡️</span>
+          <Card className="flex items-start gap-3 p-4">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-600">
+              <Icon name="shield" />
+            </span>
             <div>
-              <p className="font-bold text-ink-900">Résilience & Haute Disponibilité</p>
-              <p className="mt-0.5 text-lagoon-700 leading-relaxed">
-                Même si l&apos;API Mistral rencontre une dégradation passagère, le serveur bascule automatiquement sur les conseillers humains et la messagerie instantanée reste 100% active sans perte de données.
+              <p className="text-ui font-semibold text-ink">Si l’IA est indisponible</p>
+              <p className="mt-0.5 text-xs text-ink-600">
+                Les demandes sont orientées vers les conseillers humains : la messagerie et la boîte de réception
+                continuent de fonctionner, sans perte de messages.
               </p>
             </div>
-          </div>
+          </Card>
         </>
       )}
     </div>

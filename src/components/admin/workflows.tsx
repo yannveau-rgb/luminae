@@ -10,6 +10,8 @@ import { Card, EmptyState, Field, FormNotice, SaveButton, SectionHeader, Skeleto
 import { type WorkflowActionType, type WorkflowRule, type WorkflowTriggerType, WORKFLOW_TEMPLATES } from '@/lib/workflow-types';
 import { type VisualWorkflow, VISUAL_WORKFLOW_TEMPLATES } from '@/lib/visual-workflow';
 import { FlowCanvas } from './flow-canvas';
+import { Badge, Button, IconButton, Modal } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import { cn, timeAgo } from '@/lib/utils';
 
 export function WorkflowsPanel() {
@@ -89,7 +91,7 @@ export function WorkflowsPanel() {
     };
     const updated = [clone, ...workflows];
     saveWorkflowsList(updated);
-    setNotice({ kind: 'ok', text: `✨ Workflow « ${clone.name} » dupliqué.` });
+    setNotice({ kind: 'ok', text: `Workflow « ${clone.name} » dupliqué.` });
   }
 
   function exportAllWorkflows() {
@@ -158,7 +160,7 @@ export function WorkflowsPanel() {
           saveWorkflowsList(mergedRules, mergedVisual);
           setNotice({
             kind: 'ok',
-            text: `🎉 Catalogue importé : +${newRules.length} règles et +${newVisual.length} scénarios visuels.`
+            text: `Catalogue importé : +${newRules.length} règles et +${newVisual.length} scénarios visuels.`
           });
           return;
         }
@@ -173,7 +175,7 @@ export function WorkflowsPanel() {
           } else {
             const rule = { ...parsed.workflow, id: `wf_${Date.now()}` };
             saveWorkflowsList([rule, ...workflows]);
-            setNotice({ kind: 'ok', text: `✨ Scénario « ${rule.name} » importé avec succès.` });
+            setNotice({ kind: 'ok', text: `Scénario « ${rule.name} » importé avec succès.` });
           }
           return;
         }
@@ -292,30 +294,27 @@ export function WorkflowsPanel() {
     );
   }
 
+
   // ── VUE ÉDITEUR CLASSIQUE ──────────────────────────────────────────────────
   if (editingWf) {
     return (
-      <form onSubmit={saveEdited} className="space-y-4 animate-fade-in max-w-4xl mx-auto">
+      <form onSubmit={saveEdited} className="mx-auto max-w-4xl animate-fade-in space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionHeader
             title={editingWf.name || 'Éditer le workflow'}
             description="Définissez les conditions et les actions automatisées."
           />
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setEditingWf(null)}
-              className="rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink-600 transition hover:bg-mist"
-            >
+            <Button type="button" size="sm" onClick={() => setEditingWf(null)}>
               Annuler
-            </button>
+            </Button>
             <SaveButton busy={busy} label="Enregistrer" />
           </div>
         </div>
 
         <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
-        <Card className="p-4 space-y-3.5">
+        <Card className="space-y-3.5 p-4">
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Nom du workflow" required>
               <input
@@ -337,15 +336,13 @@ export function WorkflowsPanel() {
           </div>
 
           {/* Déclencheur */}
-          <div className="rounded-xl border border-mist-200 bg-mist-50/50 p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-ink flex items-center gap-1.5">
-                <span className="flex h-5 w-5 items-center justify-center rounded-md bg-sun-100 text-sun-700 text-[11px] font-bold">
-                  1
-                </span>
-                <span>⚡ Déclencheur</span>
-              </p>
-            </div>
+          <div className="space-y-2.5 rounded-lg border border-mist-200 bg-mist-50 p-3">
+            <p className="flex items-center gap-2 text-ui font-semibold text-ink">
+              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-sun-100 text-2xs font-semibold text-sun-700">
+                1
+              </span>
+              <span>Déclencheur</span>
+            </p>
 
             <select
               className={inputCls}
@@ -357,11 +354,11 @@ export function WorkflowsPanel() {
                 })
               }
             >
-              <option value="message_received">💬 Message visiteur reçu</option>
-              <option value="intent_detected">🎯 Intention spécifique détectée par l’IA</option>
-              <option value="page_visited">🌐 Visite d’une page (/panier, /tarifs)</option>
-              <option value="after_hours">🌙 Hors horaires d’ouverture</option>
-              <option value="conversation_escalated">⚡ Escalade vers un conseiller</option>
+              <option value="message_received">Message visiteur reçu</option>
+              <option value="intent_detected">Intention spécifique détectée par l’IA</option>
+              <option value="page_visited">Visite d’une page (/panier, /tarifs)</option>
+              <option value="after_hours">Hors horaires d’ouverture</option>
+              <option value="conversation_escalated">Escalade vers un conseiller</option>
             </select>
 
             {editingWf.trigger === 'intent_detected' && (
@@ -371,11 +368,11 @@ export function WorkflowsPanel() {
                   value={editingWf.trigger_value ?? 'pricing_subscription'}
                   onChange={(e) => setEditingWf({ ...editingWf, trigger_value: e.target.value })}
                 >
-                  <option value="pricing_subscription">🎯 Tarifs, Forfaits & Devis</option>
-                  <option value="orders_shipping">📦 Suivi de Commande & Livraison</option>
-                  <option value="refunds_returns">↩️ Retours & Remboursements</option>
-                  <option value="tech_support_access">🔧 Support Technique</option>
-                  <option value="security_gdpr">🔒 Données & RGPD</option>
+                  <option value="pricing_subscription">Tarifs, Forfaits & Devis</option>
+                  <option value="orders_shipping">Suivi de Commande & Livraison</option>
+                  <option value="refunds_returns">Retours & Remboursements</option>
+                  <option value="tech_support_access">Support Technique</option>
+                  <option value="security_gdpr">Données & RGPD</option>
                 </select>
               </Field>
             )}
@@ -393,12 +390,12 @@ export function WorkflowsPanel() {
           </div>
 
           {/* Conditions */}
-          <div className="rounded-xl border border-mist-200 bg-mist-50/50 p-3 space-y-2.5">
-            <p className="text-xs font-bold text-ink flex items-center gap-1.5">
-              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-aurora-100 text-lagoon-700 text-[11px] font-bold">
+          <div className="space-y-2.5 rounded-lg border border-mist-200 bg-mist-50 p-3">
+            <p className="flex items-center gap-2 text-ui font-semibold text-ink">
+              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-aurora-100 text-2xs font-semibold text-aurora-600">
                 2
               </span>
-              <span>🔍 Conditions (Mots-clés / URL)</span>
+              <span>Conditions (mots-clés / URL)</span>
             </p>
 
             <div className="grid gap-3 sm:grid-cols-2">
@@ -436,35 +433,33 @@ export function WorkflowsPanel() {
           </div>
 
           {/* Actions */}
-          <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/30 p-3 space-y-2.5">
-            <div className="flex items-center justify-between">
-              <p className="text-xs font-bold text-ink flex items-center gap-1.5">
-                <span className="flex h-5 w-5 items-center justify-center rounded-md bg-lagoon-600 text-white text-[11px] font-bold">
-                  3
-                </span>
-                <span>🚀 Actions exécutées</span>
-              </p>
-            </div>
+          <div className="space-y-2.5 rounded-lg border border-lagoon-200/80 bg-lagoon-50 p-3">
+            <p className="flex items-center gap-2 text-ui font-semibold text-ink">
+              <span className="flex h-5 w-5 items-center justify-center rounded-md bg-lagoon-600 text-2xs font-semibold text-white">
+                3
+              </span>
+              <span>Actions exécutées</span>
+            </p>
 
             <div className="space-y-2">
               {editingWf.actions.map((act, idx) => (
-                <div key={idx} className="rounded-lg border border-mist-200 bg-white p-2.5 shadow-sm space-y-1.5">
+                <div key={idx} className="space-y-1.5 rounded-lg border border-mist-200 bg-white p-2.5">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-bold text-lagoon-700">
-                      {act.type === 'send_message' && '💬 Message automatique'}
-                      {act.type === 'add_tag' && '🏷️ Taguer la conversation'}
-                      {act.type === 'add_internal_note' && '🔒 Note interne privée'}
-                      {act.type === 'suggest_call' && '📞 Appel Quicktalk'}
-                      {act.type === 'send_webhook' && '🌐 Webhook'}
+                    <span className="text-xs font-semibold text-lagoon-700">
+                      {act.type === 'send_message' && 'Message automatique'}
+                      {act.type === 'add_tag' && 'Taguer la conversation'}
+                      {act.type === 'add_internal_note' && 'Note interne privée'}
+                      {act.type === 'suggest_call' && 'Appel Quicktalk'}
+                      {act.type === 'send_webhook' && 'Webhook'}
                     </span>
 
-                    <button
-                      type="button"
+                    <IconButton
+                      label="Retirer l’action"
                       onClick={() => removeAction(idx)}
-                      className="text-ink-400 hover:text-coral-600 text-xs px-1"
+                      className="h-6 w-6 hover:text-coral-600"
                     >
-                      ✕
-                    </button>
+                      <Icon name="close" className="h-3.5 w-3.5" />
+                    </IconButton>
                   </div>
 
                   {act.type === 'send_message' && (
@@ -519,42 +514,27 @@ export function WorkflowsPanel() {
               ))}
             </div>
 
-            <div className="flex flex-wrap gap-1 pt-1">
-              <button
-                type="button"
-                onClick={() => addAction('send_message')}
-                className="rounded-lg border border-mist-300 bg-white px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-mist"
-              >
-                + 💬 Message
-              </button>
-              <button
-                type="button"
-                onClick={() => addAction('add_tag')}
-                className="rounded-lg border border-mist-300 bg-white px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-mist"
-              >
-                + 🏷️ Tag
-              </button>
-              <button
-                type="button"
-                onClick={() => addAction('add_internal_note')}
-                className="rounded-lg border border-mist-300 bg-white px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-mist"
-              >
-                + 🔒 Note
-              </button>
-              <button
-                type="button"
-                onClick={() => addAction('suggest_call')}
-                className="rounded-lg border border-mist-300 bg-white px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-mist"
-              >
-                + 📞 Appel
-              </button>
-              <button
-                type="button"
-                onClick={() => addAction('send_webhook')}
-                className="rounded-lg border border-mist-300 bg-white px-2 py-1 text-[11px] font-semibold text-ink-700 hover:bg-mist"
-              >
-                + 🌐 Webhook
-              </button>
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              <Button type="button" size="sm" onClick={() => addAction('send_message')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Message
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('add_tag')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Tag
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('add_internal_note')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Note
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('suggest_call')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Appel
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('send_webhook')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Webhook
+              </Button>
             </div>
           </div>
         </Card>
@@ -562,116 +542,100 @@ export function WorkflowsPanel() {
     );
   }
 
-  // ── VUE LISTE DES WORKFLOWS (ÉPURÉE & AÉRÉE) ───────────────────────────────
+  // ── VUE LISTE DES WORKFLOWS ────────────────────────────────────────────────
   return (
-    <div className="space-y-4 animate-fade-in max-w-5xl mx-auto">
+    <div className="mx-auto max-w-5xl animate-fade-in space-y-4">
       {/* Barre d'actions — le titre de page est porté par la coquille */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-mist-200 pb-3.5">
-        <p className="text-xs text-ink-500">
+      <div className="flex flex-col gap-3 border-b border-mist-200 pb-3.5 sm:flex-row sm:items-center sm:justify-between">
+        <p className="text-ui text-ink-500">
           Concevez et pilotez vos arbres conversationnels et règles de routage.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Bouton principal pour ouvrir le Studio Visuel */}
-          <button
+          {/* Action principale : ouvrir le Studio Visuel */}
+          <Button
             type="button"
+            variant="primary"
+            size="sm"
             onClick={() => setActiveVisualWf(visualWorkflows[0] || VISUAL_WORKFLOW_TEMPLATES[0])}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-lagoon-700 transition active:scale-95"
           >
-            <span>🎨</span>
-            <span>Studio Visuel (Flow Canvas)</span>
-          </button>
+            <Icon name="workflow" className="h-3.5 w-3.5" />
+            Studio Visuel (Flow Canvas)
+          </Button>
 
-          <button
-            type="button"
-            onClick={() => setTemplatePickerOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist active:scale-95"
-          >
-            <span>✨ Modèles</span>
-          </button>
+          <Button type="button" size="sm" onClick={() => setTemplatePickerOpen(true)}>
+            <Icon name="sparkles" className="h-3.5 w-3.5" />
+            Modèles
+          </Button>
 
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={exportAllWorkflows}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist active:scale-95"
             title="Télécharger l'ensemble des workflows en un seul fichier JSON"
           >
-            <span>💾 Exporter Tout</span>
-          </button>
+            <Icon name="download" className="h-3.5 w-3.5" />
+            Exporter tout
+          </Button>
 
-          <label className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist active:scale-95 cursor-pointer">
-            <span>📥 Importer JSON</span>
+          <label className="inline-flex h-8 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-mist-400 hover:bg-mist-50 hover:text-ink focus-within:ring-[3px] focus-within:ring-lagoon-500/15">
+            <Icon name="upload" className="h-3.5 w-3.5" />
+            <span>Importer JSON</span>
             <input
               type="file"
               accept=".json"
               onChange={handleImportCatalogue}
-              className="hidden"
+              className="sr-only"
             />
           </label>
 
-          <button
-            type="button"
-            onClick={createNew}
-            className="inline-flex items-center gap-1 rounded-xl bg-ink-900 border border-ink-950 px-3 py-1.5 text-xs font-semibold text-white hover:bg-ink-800 transition active:scale-95"
-          >
-            + Nouveau
-          </button>
+          <Button type="button" size="sm" onClick={createNew}>
+            <Icon name="plus" className="h-3.5 w-3.5" />
+            Nouveau
+          </Button>
         </div>
       </div>
 
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
       {/* ── MODALE MODÈLES ─────────────────────────────────────────────────── */}
-      {templatePickerOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/60 backdrop-blur-xs p-4 animate-fade-in">
-          <div className="w-full max-w-2xl rounded-2xl border border-mist-300 bg-white p-5 shadow-2xl space-y-3.5 max-h-[80vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-mist-200 pb-2.5">
+      <Modal
+        open={templatePickerOpen}
+        onClose={() => setTemplatePickerOpen(false)}
+        title="Modèles prêts à l'emploi"
+        description="Chargez un arbre visuel ou une règle en 1 clic."
+        size="lg"
+      >
+        <div className="grid gap-2.5 sm:grid-cols-2">
+          {VISUAL_WORKFLOW_TEMPLATES.map((tmpl) => (
+            <div
+              key={tmpl.id}
+              className="flex flex-col justify-between rounded-lg border border-mist-200 bg-mist-50 p-3 transition-colors hover:border-lagoon-300 hover:bg-white"
+            >
               <div>
-                <h3 className="font-display text-sm font-bold text-ink">
-                  ✨ Modèles Prêts à l'Emploi
-                </h3>
-                <p className="text-[11px] text-ink-500">
-                  Chargez un arbre visuel ou une règle en 1 clic.
+                <Badge tone="info" className="mb-1.5">
+                  {tmpl.nodes.length} blocs
+                </Badge>
+                <h4 className="text-ui font-semibold text-ink">{tmpl.name}</h4>
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-500">
+                  {tmpl.description}
                 </p>
               </div>
-              <button
+
+              <Button
                 type="button"
-                onClick={() => setTemplatePickerOpen(false)}
-                className="rounded-lg p-1 text-ink-400 hover:text-ink hover:bg-mist"
+                variant="primary"
+                size="sm"
+                onClick={() => openVisualTemplate(tmpl)}
+                className="mt-2.5 w-full"
               >
-                ✕
-              </button>
+                Ouvrir
+                <Icon name="arrow-right" className="h-3.5 w-3.5" />
+              </Button>
             </div>
-
-            <div className="grid gap-2.5 sm:grid-cols-2">
-              {VISUAL_WORKFLOW_TEMPLATES.map((tmpl) => (
-                <div
-                  key={tmpl.id}
-                  className="flex flex-col justify-between rounded-xl border border-mist-200 bg-mist-50/40 p-3 transition hover:border-lagoon-300 hover:bg-white"
-                >
-                  <div>
-                    <div className="text-[10px] font-bold text-lagoon-700 mb-0.5">
-                      🎨 {tmpl.nodes.length} blocs
-                    </div>
-                    <h4 className="font-display text-xs font-bold text-ink">{tmpl.name}</h4>
-                    <p className="mt-1 text-[11px] text-ink-500 line-clamp-2 leading-relaxed">
-                      {tmpl.description}
-                    </p>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => openVisualTemplate(tmpl)}
-                    className="mt-2.5 w-full rounded-lg bg-lagoon-600 py-1.5 text-xs font-semibold text-white transition hover:bg-lagoon-500 shadow-sm"
-                  >
-                    Ouvrir &rarr;
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))}
         </div>
-      )}
+      </Modal>
 
       {loading && (
         <div className="space-y-2">
@@ -682,47 +646,47 @@ export function WorkflowsPanel() {
 
       {!loading && workflows.length === 0 && (
         <EmptyState
-          icon="⚡"
+          icon={<Icon name="workflow" className="h-5 w-5" />}
           title="Aucun workflow actif"
           description="Créez votre premier scénario ou choisissez un modèle prêt à l'emploi."
           action={
-            <button
-              onClick={() => setTemplatePickerOpen(true)}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
-            >
-              <span>✨ Explorer les modèles</span>
-            </button>
+            <Button type="button" variant="primary" size="sm" onClick={() => setTemplatePickerOpen(true)}>
+              <Icon name="sparkles" className="h-3.5 w-3.5" />
+              Explorer les modèles
+            </Button>
           }
         />
       )}
 
-      {/* ── LISTE ÉPURÉE DES WORKFLOWS ────────────────────────────────────── */}
+      {/* ── LISTE DES WORKFLOWS ───────────────────────────────────────────── */}
       {!loading && workflows.length > 0 && (
         <div className="space-y-2">
           {workflows.map((wf) => (
-            <Card key={wf.id} className="p-3 transition hover:border-mist-400 bg-white/90">
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <Card key={wf.id} className="p-3 transition-colors hover:border-mist-400">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-1">
                   <div className="flex items-center gap-2">
                     <span
+                      aria-hidden
                       className={cn(
-                        'h-2 w-2 rounded-full shrink-0',
+                        'h-2 w-2 shrink-0 rounded-full',
                         wf.enabled ? 'bg-lagoon-500 ring-2 ring-lagoon-200' : 'bg-mist-400'
                       )}
                     />
-                    <h3 className="font-display text-xs font-bold text-ink truncate">{wf.name}</h3>
-                    <span className="text-[10px] text-ink-400 font-mono">
+                    <h3 className="truncate text-ui font-semibold text-ink">{wf.name}</h3>
+                    <span className="text-2xs tabular-nums text-ink-500">
                       · {wf.execution_count} exec
                     </span>
                   </div>
 
-                  <p className="text-[11px] text-ink-500 truncate">{wf.description}</p>
+                  <p className="truncate text-xs text-ink-500">{wf.description}</p>
                 </div>
 
                 {/* Boutons d'actions compacts */}
-                <div className="flex shrink-0 items-center gap-1.5 self-end sm:self-center">
-                  <button
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
+                  <Button
                     type="button"
+                    size="sm"
                     onClick={() => {
                       const exactMatch = visualWorkflows.find(
                         (v) => v.id === `vwf_${wf.id}` || v.id === wf.id || v.name === wf.name
@@ -784,58 +748,59 @@ export function WorkflowsPanel() {
                         edges
                       });
                     }}
-                    className="rounded-lg border border-lagoon-200 bg-lagoon-50/70 px-2.5 py-1 text-[11px] font-semibold text-lagoon-700 hover:bg-lagoon-100 transition"
                   >
-                    🎨 Studio
-                  </button>
+                    <Icon name="workflow" className="h-3.5 w-3.5" />
+                    Studio
+                  </Button>
 
-                  <button
-                    type="button"
-                    onClick={() => setEditingWf(wf)}
-                    className="rounded-lg border border-mist-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink-600 hover:bg-mist transition"
-                  >
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setEditingWf(wf)}>
+                    <Icon name="edit" className="h-3.5 w-3.5" />
                     Éditer
-                  </button>
+                  </Button>
 
-                  <button
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="ghost"
                     onClick={() => duplicateWorkflow(wf)}
-                    className="rounded-lg border border-mist-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink-600 hover:bg-mist transition"
                     title="Dupliquer le workflow"
                   >
-                    📑 Dupliquer
-                  </button>
+                    <Icon name="copy" className="h-3.5 w-3.5" />
+                    Dupliquer
+                  </Button>
 
-                  <button
+                  <Button
                     type="button"
+                    size="sm"
+                    variant="ghost"
                     onClick={() => exportSingleRule(wf)}
-                    className="rounded-lg border border-mist-200 bg-white px-2 py-1 text-[11px] font-semibold text-ink-600 hover:bg-mist transition"
                     title="Télécharger en fichier JSON"
                   >
-                    💾 Export
-                  </button>
+                    <Icon name="download" className="h-3.5 w-3.5" />
+                    Exporter
+                  </Button>
 
                   <button
                     type="button"
+                    aria-pressed={wf.enabled}
                     onClick={() => toggleWorkflow(wf.id)}
                     className={cn(
-                      'rounded-lg px-2 py-1 text-[10.5px] font-semibold transition',
+                      'h-8 rounded-lg px-2.5 text-xs font-medium transition-colors',
                       wf.enabled
                         ? 'bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                        : 'bg-mist-100 text-ink-500 hover:bg-mist-200'
+                        : 'bg-mist-100 text-ink-600 hover:bg-mist-200'
                     )}
                   >
                     {wf.enabled ? 'Actif' : 'Pause'}
                   </button>
 
-                  <button
-                    type="button"
+                  <IconButton
+                    label="Supprimer"
                     onClick={() => removeWorkflow(wf.id)}
-                    className="rounded-lg p-1 text-ink-300 hover:text-coral-600 transition"
-                    title="Supprimer"
+                    className="hover:text-coral-600"
                   >
-                    🗑️
-                  </button>
+                    <Icon name="trash" />
+                  </IconButton>
                 </div>
               </div>
             </Card>

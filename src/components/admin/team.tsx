@@ -6,6 +6,8 @@ import { useCallback, useEffect, useState } from 'react';
 import type { Agent } from '@/lib/types';
 import { Card, FormNotice, SectionHeader, SkeletonList, inputCls } from './parts';
 import { cn } from '@/lib/utils';
+import { Badge, Button, IconButton, Notice } from '@/components/ui';
+import { Icon } from '@/components/icons';
 
 function generateSecurePassword() {
   const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#$%&*';
@@ -116,7 +118,7 @@ export function TeamPanel({ selfId }: { selfId: string }) {
     }
   }
 
-  if (loading) return <p className="text-sm text-ink-400">Chargement…</p>;
+  if (loading) return <p className="text-ui text-ink-500">Chargement…</p>;
 
   return (
     <div>
@@ -125,20 +127,19 @@ export function TeamPanel({ selfId }: { selfId: string }) {
           title="Équipe"
           description="Création, rôles, disponibilité et suppression des membres de l'équipe."
         />
-        <button
+        <Button
           type="button"
+          variant="primary"
+          size="sm"
           onClick={() => {
             setAddError(null);
             setNewPassword(generateSecurePassword());
             setAddModalOpen(true);
           }}
-          className="flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-lagoon-700"
         >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
-          </svg>
+          <Icon name="plus" className="h-3.5 w-3.5" />
           Ajouter un membre
-        </button>
+        </Button>
       </div>
 
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
@@ -151,18 +152,11 @@ export function TeamPanel({ selfId }: { selfId: string }) {
             <div className="flex flex-wrap items-center gap-3">
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
-                  <p className="truncate text-sm font-semibold">
+                  <p className="truncate text-ui font-semibold text-ink">
                     {a.full_name ?? a.email}
-                    {a.id === selfId && <span className="ml-2 text-xs font-normal text-ink-400">(vous)</span>}
+                    {a.id === selfId && <span className="ml-2 text-xs font-normal text-ink-500">(vous)</span>}
                   </p>
-                  <span
-                    className={cn(
-                      'rounded-full px-2 py-0.5 text-[10px] font-medium',
-                      a.role === 'admin' ? 'bg-aurora-100 text-aurora-600' : 'bg-mist-100 text-ink-600'
-                    )}
-                  >
-                    {a.role === 'admin' ? 'Admin' : 'Agent'}
-                  </span>
+                  <Badge tone={a.role === 'admin' ? 'info' : 'neutral'}>{a.role === 'admin' ? 'Admin' : 'Agent'}</Badge>
                 </div>
                 <p className="truncate text-xs text-ink-500">{a.email}</p>
               </div>
@@ -170,7 +164,7 @@ export function TeamPanel({ selfId }: { selfId: string }) {
               <select
                 value={a.role}
                 onChange={(e) => patch(a.id, { role: e.target.value }, 'Rôle mis à jour.')}
-                className="rounded-lg border border-mist-300 px-2.5 py-1.5 text-xs"
+                className="h-8 rounded-lg border border-mist-300 bg-white px-2.5 text-xs text-ink outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500 disabled:cursor-not-allowed disabled:bg-mist-100 disabled:text-ink-500"
                 disabled={a.id === selfId}
                 title="Modifier le rôle"
               >
@@ -189,21 +183,23 @@ export function TeamPanel({ selfId }: { selfId: string }) {
               </label>
 
               {a.id !== selfId && (
-                <button
+                <Button
                   type="button"
+                  size="sm"
+                  variant="dangerGhost"
                   onClick={() => {
                     setDeleteError(null);
                     setAgentToDelete(a);
                   }}
-                  className="rounded-lg border border-coral-300 px-2.5 py-1.5 text-xs font-medium text-coral-600 transition hover:bg-coral-50"
                   title="Supprimer ce membre"
                 >
+                  <Icon name="trash" className="h-3.5 w-3.5" />
                   Supprimer
-                </button>
+                </Button>
               )}
             </div>
 
-            <div className="mt-3 grid gap-3 border-t border-mist-300/60 pt-3 sm:grid-cols-2">
+            <div className="mt-3 grid gap-3 border-t border-mist-200 pt-3 sm:grid-cols-2">
               <label className="block text-xs font-medium text-ink-600">
                 Nom affiché
                 <input
@@ -228,7 +224,7 @@ export function TeamPanel({ selfId }: { selfId: string }) {
                   ).map(([key, label]) => (
                     <label
                       key={key}
-                      className="flex cursor-pointer items-center gap-1.5 rounded-full border border-mist-300 px-2.5 py-1 font-normal"
+                      className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-mist-300 px-2.5 py-1 font-normal transition-colors hover:bg-mist-100"
                     >
                       <input
                         type="checkbox"
@@ -258,38 +254,37 @@ export function TeamPanel({ selfId }: { selfId: string }) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="add-member-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/40 p-4"
           onKeyDown={(e) => {
             if (e.key === 'Escape' && !creating) setAddModalOpen(false);
           }}
         >
           <form
             onSubmit={handleCreateAgent}
-            className="w-full max-w-md animate-slide-up rounded-2xl bg-white p-6 shadow-panel"
+            className="w-full max-w-md animate-slide-up rounded-2xl border border-mist-300 bg-white p-6 shadow-panel"
           >
             <div className="flex items-center justify-between">
-              <h3 id="add-member-title" className="font-display text-base font-semibold text-ink">
+              <h3 id="add-member-title" className="text-sm font-semibold text-ink">
                 Ajouter un membre à l&apos;équipe
               </h3>
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(false)}
-                disabled={creating}
-                className="text-ink-400 hover:text-ink"
-              >
-                ✕
-              </button>
+              <IconButton type="button" label="Fermer" onClick={() => setAddModalOpen(false)} disabled={creating}>
+                <Icon name="close" />
+              </IconButton>
             </div>
 
             <p className="mt-1 text-xs text-ink-500">
               Crée le compte d&apos;accès et accorde les permissions d&apos;agent ou d&apos;administrateur.
             </p>
 
-            {addError && <p className="mt-3 rounded-lg bg-coral-50 px-3 py-2 text-xs text-coral-600">{addError}</p>}
+            {addError && (
+              <div className="mt-3">
+                <Notice kind="error">{addError}</Notice>
+              </div>
+            )}
 
             <div className="mt-4 space-y-3">
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Nom complet</span>
+                <span className="mb-1 block text-xs font-semibold text-ink-700">Nom complet</span>
                 <input
                   type="text"
                   required
@@ -301,7 +296,7 @@ export function TeamPanel({ selfId }: { selfId: string }) {
               </label>
 
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Adresse e-mail</span>
+                <span className="mb-1 block text-xs font-semibold text-ink-700">Adresse e-mail</span>
                 <input
                   type="email"
                   required
@@ -313,7 +308,7 @@ export function TeamPanel({ selfId }: { selfId: string }) {
               </label>
 
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Rôle</span>
+                <span className="mb-1 block text-xs font-semibold text-ink-700">Rôle</span>
                 <select
                   value={newRole}
                   onChange={(e) => setNewRole(e.target.value as 'agent' | 'admin')}
@@ -326,14 +321,11 @@ export function TeamPanel({ selfId }: { selfId: string }) {
 
               <div>
                 <div className="mb-1 flex items-center justify-between">
-                  <span className="text-xs font-medium text-ink-600">Mot de passe temporaire</span>
-                  <button
-                    type="button"
-                    onClick={() => setNewPassword(generateSecurePassword())}
-                    className="text-xs text-lagoon-600 hover:underline"
-                  >
+                  <span className="text-xs font-semibold text-ink-700">Mot de passe temporaire</span>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setNewPassword(generateSecurePassword())}>
+                    <Icon name="refresh" className="h-3.5 w-3.5" />
                     Générer
-                  </button>
+                  </Button>
                 </div>
                 <input
                   type="text"
@@ -344,28 +336,19 @@ export function TeamPanel({ selfId }: { selfId: string }) {
                   className={inputCls}
                   placeholder="Au moins 8 caractères"
                 />
-                <span className="mt-1 block text-[11px] text-ink-400">
+                <span className="mt-1 block text-2xs text-ink-500">
                   Transmettez ce mot de passe à l&apos;utilisateur. Il pourra le modifier à tout moment.
                 </span>
               </div>
             </div>
 
-            <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-mist-300/60 pt-4">
-              <button
-                type="button"
-                onClick={() => setAddModalOpen(false)}
-                disabled={creating}
-                className="rounded-xl border border-mist-300 px-4 py-2 text-xs font-semibold text-ink hover:bg-mist-50"
-              >
+            <div className="mt-6 flex items-center justify-end gap-2.5 border-t border-mist-200 pt-4">
+              <Button type="button" onClick={() => setAddModalOpen(false)} disabled={creating}>
                 Annuler
-              </button>
-              <button
-                type="submit"
-                disabled={creating}
-                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-lagoon-700 disabled:opacity-50"
-              >
+              </Button>
+              <Button type="submit" variant="primary" loading={creating} disabled={creating}>
                 {creating ? 'Création…' : 'Créer le membre'}
-              </button>
+              </Button>
             </div>
           </form>
         </div>
@@ -377,45 +360,37 @@ export function TeamPanel({ selfId }: { selfId: string }) {
           role="dialog"
           aria-modal="true"
           aria-labelledby="delete-agent-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/40 p-4"
           onKeyDown={(e) => {
             if (e.key === 'Escape' && !deleting) setAgentToDelete(null);
           }}
         >
-          <div className="w-full max-w-sm animate-slide-up rounded-2xl bg-white p-6 shadow-panel">
-            <h3 id="delete-agent-title" className="font-display text-base font-semibold text-coral-600">
+          <div className="w-full max-w-sm animate-slide-up rounded-2xl border border-mist-300 bg-white p-6 shadow-panel">
+            <h3 id="delete-agent-title" className="text-sm font-semibold text-coral-600">
               Supprimer ce membre ?
             </h3>
             <p className="mt-2 text-xs text-ink-600">
               Êtes-vous sûr de vouloir supprimer définitivement{' '}
               <strong>{agentToDelete.full_name || agentToDelete.email}</strong> ({agentToDelete.email}) ?
             </p>
-            <p className="mt-1 text-[11px] text-ink-400">
+            <p className="mt-1 text-2xs text-ink-500">
               Son accès à la plateforme et son compte d&apos;authentification seront immédiatement révoqués. Les
               conversations passées restent conservées.
             </p>
 
             {deleteError && (
-              <p className="mt-3 rounded-lg bg-coral-50 px-3 py-2 text-xs text-coral-600">{deleteError}</p>
+              <div className="mt-3">
+                <Notice kind="error">{deleteError}</Notice>
+              </div>
             )}
 
             <div className="mt-5 flex items-center justify-end gap-2.5">
-              <button
-                type="button"
-                onClick={() => setAgentToDelete(null)}
-                disabled={deleting}
-                className="rounded-xl border border-mist-300 px-4 py-2 text-xs font-semibold text-ink hover:bg-mist-50"
-              >
+              <Button type="button" onClick={() => setAgentToDelete(null)} disabled={deleting}>
                 Annuler
-              </button>
-              <button
-                type="button"
-                onClick={handleDeleteAgent}
-                disabled={deleting}
-                className="rounded-xl bg-coral-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-coral-500 disabled:opacity-50"
-              >
+              </Button>
+              <Button type="button" variant="danger" onClick={handleDeleteAgent} loading={deleting} disabled={deleting}>
                 {deleting ? 'Suppression…' : 'Confirmer la suppression'}
-              </button>
+              </Button>
             </div>
           </div>
         </div>

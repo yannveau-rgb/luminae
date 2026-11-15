@@ -15,12 +15,23 @@ import {
 } from '@/lib/visual-workflow';
 import { cn } from '@/lib/utils';
 import { BotOrb } from '@/components/widget/parts';
+import { Icon, type IconName } from '@/components/icons';
 
 interface FlowCanvasProps {
   workflow: VisualWorkflow;
   onSave: (wf: VisualWorkflow) => void;
   onClose: () => void;
 }
+
+// Identité visuelle d'un type de nœud : icône + libellé texte (la couleur seule ne suffit pas,
+// car buttons et action partagent la teinte aurora).
+const NODE_TYPE_META: Record<string, { icon: IconName; label: string }> = {
+  trigger: { icon: 'play', label: 'Déclencheur' },
+  message: { icon: 'send', label: 'Message' },
+  buttons: { icon: 'pointer', label: 'Choix' },
+  condition: { icon: 'clock', label: 'Condition' },
+  action: { icon: 'workflow', label: 'Action' }
+};
 
 export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasProps) {
   const [workflow, setWorkflowState] = useState<VisualWorkflow>(initialWf);
@@ -332,7 +343,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
     if (!aiGeneratedWf) return;
     setWorkflow(aiGeneratedWf);
     setAiArchitectOpen(false);
-    setSaveFeedback(`✨ « ${aiGeneratedWf.name} » chargé !`);
+    setSaveFeedback(`« ${aiGeneratedWf.name} » chargé !`);
     setTimeout(() => setSaveFeedback(null), 2500);
     setTimeout(() => {
       autoLayoutTree();
@@ -382,7 +393,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
           const importedWf = parsed.workflow;
           if (Array.isArray(importedWf.nodes)) {
             setWorkflow(importedWf);
-            setSaveFeedback('✨ Workflow importé avec succès !');
+            setSaveFeedback('Workflow importé avec succès !');
             setTimeout(() => setSaveFeedback(null), 2500);
             return;
           }
@@ -391,7 +402,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
         // Si import brut hérité
         if (parsed.nodes && Array.isArray(parsed.nodes)) {
           setWorkflow(parsed);
-          setSaveFeedback('✨ Import réussi !');
+          setSaveFeedback('Import réussi !');
           setTimeout(() => setSaveFeedback(null), 2500);
           return;
         }
@@ -468,7 +479,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
       newNode = {
         id,
         type: 'message',
-        title: '💬 Message Bot',
+        title: 'Message Bot',
         position: { x, y },
         data: { message: 'Bonjour ! Comment pouvons-nous vous aider ?' }
       };
@@ -476,7 +487,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
       newNode = {
         id,
         type: 'buttons',
-        title: '🔘 Choix Visiteur',
+        title: 'Choix Visiteur',
         position: { x, y },
         data: {
           question: 'Votre choix :',
@@ -490,7 +501,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
       newNode = {
         id,
         type: 'condition',
-        title: '🔀 Horaires',
+        title: 'Horaires',
         position: { x, y },
         data: { conditionType: 'business_hours' }
       };
@@ -498,7 +509,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
       newNode = {
         id,
         type: 'action',
-        title: '🚀 Action',
+        title: 'Action',
         position: { x, y },
         data: { actionType: 'add_tag', actionPayload: 'Tag' }
       };
@@ -560,7 +571,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
       });
       setSimHistory((prev) => [
         ...prev,
-        { sender: 'bot', text: `🚨 ERREUR : Bloc cible introuvable.`, isError: true }
+        { sender: 'bot', text: `ERREUR : Bloc cible introuvable.`, isError: true }
       ]);
       return;
     }
@@ -601,7 +612,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
         ...prev,
         {
           sender: 'bot',
-          text: `🔀 [${node.title}] ➔ Mode : ${isHoursOpen ? '☀️ Ouvert' : '🌙 Nuit'}`
+          text: `[${node.title}] - Mode : ${isHoursOpen ? 'Ouvert' : 'Nuit'}`
         }
       ]);
 
@@ -618,7 +629,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
     } else if (node.type === 'action') {
       setSimHistory((prev) => [
         ...prev,
-        { sender: 'bot', text: `🚀 [Action] : ${node.title} (${node.data.actionPayload || ''})` }
+        { sender: 'bot', text: `[Action] : ${node.title} (${node.data.actionPayload || ''})` }
       ]);
       const nextEdge = workflow.edges.find((e) => e.source === node.id);
       if (nextEdge) {
@@ -653,7 +664,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
         ...prev,
         {
           sender: 'bot',
-          text: `🚨 IMPASSE : Le bouton « ${option.label} » n'est relié à aucun bloc.`,
+          text: `IMPASSE : Le bouton « ${option.label} » n'est relié à aucun bloc.`,
           isError: true
         }
       ]);
@@ -665,7 +676,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
   const nodeHeight = 85;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-slate-950 text-white select-none overflow-hidden animate-fade-in font-sans">
+    <div className="fixed inset-0 z-50 flex flex-col bg-ink-950 text-white select-none overflow-hidden animate-fade-in font-sans">
       <input
         ref={fileInputRef}
         type="file"
@@ -675,14 +686,14 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
       />
 
       {/* ── BARRE D'OUTILS SUPÉRIEURE ÉPURÉE ────────────────────────────────── */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-slate-900/90 px-3.5 backdrop-blur-md z-30">
+      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-ink-900/90 px-3.5 backdrop-blur-md z-30">
         <div className="flex items-center gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-[11px] font-semibold text-white/90 hover:bg-white/10 hover:text-white transition active:scale-95"
+            className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-2xs font-semibold text-white/90 hover:bg-white/10 hover:text-white transition"
           >
-            <span>&larr;</span>
+            <Icon name="arrow-left" className="h-3.5 w-3.5" />
             <span>Retour</span>
           </button>
 
@@ -692,19 +703,21 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               type="button"
               onClick={undo}
               disabled={historyIdx === 0}
-              className="px-1.5 py-0.5 text-[11px] text-white/70 hover:text-white disabled:opacity-25 rounded hover:bg-white/10"
+              className="px-1.5 py-0.5 text-2xs text-white/70 hover:text-white disabled:opacity-25 rounded-lg hover:bg-white/10"
               title="Annuler (Ctrl+Z)"
+              aria-label="Annuler"
             >
-              ↩️
+              <Icon name="arrow-left" className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
               onClick={redo}
               disabled={historyIdx >= history.length - 1}
-              className="px-1.5 py-0.5 text-[11px] text-white/70 hover:text-white disabled:opacity-25 rounded hover:bg-white/10"
+              className="px-1.5 py-0.5 text-2xs text-white/70 hover:text-white disabled:opacity-25 rounded-lg hover:bg-white/10"
               title="Rétablir (Ctrl+Y)"
+              aria-label="Rétablir"
             >
-              ↪️
+              <Icon name="arrow-right" className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -716,7 +729,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               type="text"
               value={workflow.name}
               onChange={(e) => setWorkflow({ ...workflow, name: e.target.value })}
-              className="bg-transparent font-display text-xs font-bold text-white outline-none border-b border-transparent hover:border-white/30 focus:border-lagoon-400 px-1 py-0.5 max-w-[160px] sm:max-w-xs truncate"
+              className="bg-transparent font-display text-xs font-semibold text-white outline-none border-b border-transparent hover:border-white/30 focus:border-lagoon-400 px-1 py-0.5 max-w-[160px] sm:max-w-xs truncate"
             />
           </div>
 
@@ -725,13 +738,14 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             type="button"
             onClick={() => setWorkflow({ ...workflow, enabled: !workflow.enabled })}
             className={cn(
-              'flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-medium border transition active:scale-95',
+              'flex items-center gap-1 rounded-lg px-2 py-0.5 text-2xs font-medium border transition',
               workflow.enabled
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                ? 'border-lagoon-500/40 bg-lagoon-500/15 text-lagoon-300'
+                : 'border-sun-500/40 bg-sun-500/15 text-sun-300'
             )}
           >
-            <span>{workflow.enabled ? '● En ligne' : '○ Brouillon'}</span>
+            <span aria-hidden className={cn('h-1.5 w-1.5 rounded-full', workflow.enabled ? 'bg-lagoon-400' : 'bg-sun-500')} />
+            <span>{workflow.enabled ? 'En ligne' : 'Brouillon'}</span>
           </button>
 
           {/* Diagnostic Santé */}
@@ -739,13 +753,13 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             type="button"
             onClick={() => setDiagnosticsOpen((o) => !o)}
             className={cn(
-              'hidden md:flex items-center gap-1 rounded-lg px-2 py-0.5 text-[10.5px] font-medium border transition',
+              'hidden md:flex items-center gap-1 rounded-lg px-2 py-0.5 text-2xs font-medium border transition',
               diagnostics.length === 0
-                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300'
-                : 'border-rose-500/50 bg-rose-500/20 text-rose-300 animate-pulse'
+                ? 'border-lagoon-500/30 bg-lagoon-500/10 text-lagoon-300'
+                : 'border-coral-500/50 bg-coral-500/20 text-coral-300 animate-pulse'
             )}
           >
-            <span>{diagnostics.length === 0 ? '✓' : '⚠️'}</span>
+            <Icon name={diagnostics.length === 0 ? 'check' : 'alert'} className="h-3.5 w-3.5" />
             <span>{diagnostics.length === 0 ? 'Valide' : `${diagnostics.length} issue(s)`}</span>
           </button>
         </div>
@@ -755,9 +769,9 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
           <button
             type="button"
             onClick={() => setAiArchitectOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-amber-500 to-purple-600 px-2.5 py-1 text-[11px] font-bold text-white shadow hover:opacity-90 transition active:scale-95"
+            className="inline-flex items-center gap-1 rounded-lg border border-aurora-400/40 bg-aurora-500/15 px-2.5 py-1 text-2xs font-medium text-aurora-300 hover:bg-aurora-500/25 transition-colors"
           >
-            <span>✨</span>
+            <Icon name="sparkles" className="h-3.5 w-3.5" />
             <span>Architecte IA</span>
           </button>
 
@@ -765,45 +779,50 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
           <button
             type="button"
             onClick={autoLayoutTree}
-            className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 transition active:scale-95"
+            className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition"
           >
-            <span>✨ Aligner</span>
+            <Icon name="workflow" className="h-3.5 w-3.5" />
+            <span>Aligner</span>
           </button>
 
           {/* Export / Import */}
           <button
             type="button"
             onClick={exportWorkflowJson}
-            className="hidden lg:inline-flex rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10.5px] text-white/70 hover:bg-white/10 hover:text-white"
+            className="hidden lg:inline-flex rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xs text-white/70 hover:bg-white/10 hover:text-white"
             title="Exporter JSON"
+            aria-label="Exporter en JSON"
           >
-            📤
+            <Icon name="external" className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="hidden lg:inline-flex rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[10.5px] text-white/70 hover:bg-white/10 hover:text-white"
+            className="hidden lg:inline-flex rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xs text-white/70 hover:bg-white/10 hover:text-white"
             title="Importer JSON"
+            aria-label="Importer un JSON"
           >
-            📥
+            <Icon name="paperclip" className="h-3.5 w-3.5" />
           </button>
 
           {/* Ajouter Bloc */}
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-white/20 transition active:scale-95"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition"
           >
-            <span>+ Bloc</span>
+            <Icon name="plus" className="h-3.5 w-3.5" />
+            <span>Bloc</span>
           </button>
 
           {/* Tester */}
           <button
             type="button"
             onClick={startSimulator}
-            className="inline-flex items-center gap-1 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 px-3 py-1 text-[11px] font-semibold text-white shadow hover:from-blue-500 hover:to-indigo-500 transition active:scale-95"
+            className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-3 py-1 text-2xs font-medium text-white hover:bg-aurora-500 transition-colors"
           >
-            <span>🧪 Tester</span>
+            <Icon name="test" className="h-3.5 w-3.5" />
+            <span>Tester</span>
           </button>
 
           {/* Enregistrer */}
@@ -811,12 +830,12 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             type="button"
             onClick={() => {
               onSave(workflow);
-              setSaveFeedback('💾 Enregistré !');
+              setSaveFeedback('Enregistré !');
               setTimeout(() => setSaveFeedback(null), 2000);
             }}
-            className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-[11px] font-bold text-white shadow hover:bg-lagoon-500 transition active:scale-95"
+            className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-2xs font-semibold text-white hover:bg-lagoon-500 transition"
           >
-            <span>💾</span>
+            <Icon name="check" className="h-3.5 w-3.5" />
             <span>{workflow.enabled ? 'Publier' : 'Sauver'}</span>
           </button>
         </div>
@@ -824,7 +843,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
       {/* Toast confirmation */}
       {saveFeedback && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 rounded-xl border border-emerald-500/50 bg-emerald-950/90 px-3 py-1.5 text-xs font-bold text-emerald-200 shadow-xl backdrop-blur-md animate-slide-up">
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 rounded-xl border border-lagoon-500/50 bg-lagoon-700/90 px-3 py-1.5 text-xs font-semibold text-lagoon-100 shadow-pop backdrop-blur-md animate-slide-up">
           {saveFeedback}
         </div>
       )}
@@ -860,7 +879,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                 markerHeight="5"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1 L 8 5 L 0 9 z" fill="#38bdf8" />
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="#2FC6D4" />
               </marker>
 
               <marker
@@ -872,17 +891,17 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                 markerHeight="6"
                 orient="auto-start-reverse"
               >
-                <path d="M 0 1 L 8 5 L 0 9 z" fill="#10b981" />
+                <path d="M 0 1 L 8 5 L 0 9 z" fill="#0E8C7D" />
               </marker>
 
               <linearGradient id="cable-gradient-default" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#38bdf8" stopOpacity="0.75" />
-                <stop offset="100%" stopColor="#818cf8" stopOpacity="0.75" />
+                <stop offset="0%" stopColor="#2FC6D4" stopOpacity="0.75" />
+                <stop offset="100%" stopColor="#5BC4B5" stopOpacity="0.75" />
               </linearGradient>
 
               <linearGradient id="cable-gradient-active" x1="0%" y1="0%" x2="0%" y2="100%">
-                <stop offset="0%" stopColor="#10b981" stopOpacity="1" />
-                <stop offset="100%" stopColor="#34d399" stopOpacity="1" />
+                <stop offset="0%" stopColor="#0E8C7D" stopOpacity="1" />
+                <stop offset="100%" stopColor="#17A593" stopOpacity="1" />
               </linearGradient>
             </defs>
 
@@ -911,7 +930,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                     markerEnd={isEdgeActive ? 'url(#flow-arrow-active)' : 'url(#flow-arrow-default)'}
                     className={cn(
                       'transition-all duration-200 cursor-pointer',
-                      isEdgeActive && 'filter drop-shadow-[0_0_8px_#10b981]',
+                      isEdgeActive && 'filter drop-shadow-[0_0_8px_#0E8C7D]',
                       !isEdgeActive && 'hover:stroke-sun-500 hover:stroke-[2.5px]'
                     )}
                   />
@@ -919,7 +938,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                     cx={(x1 + x2) / 2}
                     cy={(y1 + y2) / 2}
                     r={isEdgeActive ? '4' : '2'}
-                    fill={isEdgeActive ? '#10b981' : '#38bdf8'}
+                    fill={isEdgeActive ? '#0E8C7D' : '#2FC6D4'}
                     className={isEdgeActive ? 'animate-ping' : 'animate-pulse'}
                   />
                 </g>
@@ -950,34 +969,31 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                     width: `${nodeWidth}px`
                   }}
                   className={cn(
-                    'flow-node absolute rounded-xl border transition-all duration-100 shadow-lg backdrop-blur-md cursor-pointer select-none',
-                    isTestActive && 'ring-3 ring-sky-400 border-sky-400 bg-slate-900 scale-102 z-30 shadow-[0_0_20px_#38bdf855]',
-                    isError && 'ring-3 ring-rose-500 border-rose-500 bg-rose-950/40 z-30 animate-pulse',
-                    isVisited && !isTestActive && !isError && 'border-emerald-500/70 bg-slate-900/90',
-                    isSelected && !isTestActive && !isError && 'border-lagoon-400 ring-2 ring-lagoon-400/40 bg-slate-900 scale-101 z-20',
-                    !isSelected && !isTestActive && !isVisited && !isError && 'border-white/10 bg-slate-900/80 hover:border-white/25 z-10'
+                    'flow-node absolute rounded-xl border transition-all duration-100 shadow-card backdrop-blur-md cursor-pointer select-none',
+                    isTestActive && 'ring-2 ring-aurora-400 border-aurora-400 bg-ink-900 scale-[1.02] z-30 shadow-[0_0_20px_#2FC6D455]',
+                    isError && 'ring-2 ring-coral-500 border-coral-500 bg-coral-600/20 z-30 animate-pulse',
+                    isVisited && !isTestActive && !isError && 'border-lagoon-500/70 bg-ink-900/90',
+                    isSelected && !isTestActive && !isError && 'border-lagoon-400 ring-2 ring-lagoon-400/40 bg-ink-900 scale-[1.01] z-20',
+                    !isSelected && !isTestActive && !isVisited && !isError && 'border-white/10 bg-ink-900/80 hover:border-white/25 z-10'
                   )}
                 >
                   {/* En-tête fin */}
                   <div
                     className={cn(
-                      'flex items-center justify-between rounded-t-xl px-2.5 py-1.5 text-[11px] font-bold border-b border-white/10',
-                      node.type === 'trigger' && 'bg-amber-500/15 text-amber-300',
-                      node.type === 'message' && 'bg-emerald-500/15 text-emerald-300',
-                      node.type === 'buttons' && 'bg-sky-500/15 text-sky-300',
-                      node.type === 'condition' && 'bg-rose-500/15 text-rose-300',
-                      node.type === 'action' && 'bg-purple-500/15 text-purple-300'
+                      'flex items-center justify-between rounded-t-xl px-2.5 py-1.5 text-2xs font-semibold border-b border-white/10',
+                      node.type === 'trigger' && 'bg-sun-500/15 text-sun-300',
+                      node.type === 'message' && 'bg-lagoon-500/15 text-lagoon-300',
+                      node.type === 'buttons' && 'bg-aurora-500/15 text-aurora-300',
+                      node.type === 'condition' && 'bg-coral-500/15 text-coral-300',
+                      node.type === 'action' && 'bg-aurora-500/15 text-aurora-300'
                     )}
                   >
                     <div className="flex items-center gap-1 truncate">
-                      <span>
-                        {node.type === 'trigger' && '⚡'}
-                        {node.type === 'message' && '💬'}
-                        {node.type === 'buttons' && '🔘'}
-                        {node.type === 'condition' && '🔀'}
-                        {node.type === 'action' && '🚀'}
+                      <Icon name={NODE_TYPE_META[node.type]?.icon ?? 'workflow'} className="h-3.5 w-3.5 shrink-0" />
+                      <span className="shrink-0 text-2xs font-medium uppercase tracking-wider opacity-80">
+                        {NODE_TYPE_META[node.type]?.label ?? node.type}
                       </span>
-                      <span className="truncate">{node.title}</span>
+                      <span className="truncate font-semibold">{node.title}</span>
                     </div>
 
                     <div className="flex items-center gap-0.5">
@@ -987,15 +1003,16 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                           e.stopPropagation();
                           duplicateNode(node.id);
                         }}
-                        className="text-white/30 hover:text-sky-300 px-0.5 text-[9px]"
+                        className="text-white/30 hover:text-aurora-300 px-0.5 text-2xs"
                         title="Dupliquer"
+                        aria-label="Dupliquer le bloc"
                       >
-                        📋
+                        <Icon name="copy" className="h-3.5 w-3.5" />
                       </button>
 
                       {hasIssues && (
-                        <span className="rounded-full bg-rose-500/30 text-rose-300 text-[9px] px-1 border border-rose-500/50">
-                          ⚠️
+                        <span className="rounded-full bg-coral-500/30 text-coral-300 text-2xs px-1 border border-coral-500/50">
+                          <Icon name="alert" className="h-3 w-3" />
                         </span>
                       )}
 
@@ -1005,31 +1022,32 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                           e.stopPropagation();
                           deleteNode(node.id);
                         }}
-                        className="text-white/30 hover:text-rose-400 px-0.5 text-[10px]"
+                        className="text-white/30 hover:text-coral-500 px-0.5 text-2xs"
                         title="Supprimer"
+                        aria-label="Supprimer le bloc"
                       >
-                        ✕
+                        <Icon name="close" className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   </div>
 
                   {/* Corps épuré */}
-                  <div className="p-2 text-[10.5px] space-y-1.5 text-white/80">
+                  <div className="p-2 text-2xs space-y-1.5 text-white/80">
                     {node.type === 'trigger' && (
-                      <span className="rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-mono text-amber-300 block truncate">
+                      <span className="rounded-lg bg-sun-500/15 px-1.5 py-0.5 text-2xs font-mono text-sun-300 block truncate">
                         {node.data.triggerValue || 'Intention IA'}
                       </span>
                     )}
 
                     {node.type === 'message' && (
-                      <p className="text-[10.5px] leading-snug text-white/85 line-clamp-2 italic">
+                      <p className="text-2xs leading-snug text-white/85 line-clamp-2 italic">
                         « {node.data.message || 'Message…'} »
                       </p>
                     )}
 
                     {node.type === 'buttons' && (
                       <div className="space-y-1">
-                        <p className="text-[10px] text-white/60 line-clamp-1">{node.data.question}</p>
+                        <p className="text-2xs text-white/60 line-clamp-1">{node.data.question}</p>
                         <div className="space-y-0.5">
                           {(node.data.options || []).map((opt) => {
                             const isOptionChosen = selectedOptionIds[node.id] === opt.id;
@@ -1041,16 +1059,16 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                               <div
                                 key={opt.id}
                                 className={cn(
-                                  'flex items-center justify-between rounded px-1.5 py-0.5 text-[9.5px] border transition-all',
+                                  'flex items-center justify-between rounded-lg px-1.5 py-0.5 text-2xs border transition-all',
                                   isOptionChosen
-                                    ? 'bg-emerald-500 text-slate-950 font-bold border-emerald-300'
+                                    ? 'bg-lagoon-500 text-ink-950 font-semibold border-lagoon-300'
                                     : isOptConnected
-                                      ? 'bg-sky-500/10 text-sky-200 border-sky-500/20'
-                                      : 'bg-rose-500/15 text-rose-200 border-rose-500/30 border-dashed'
+                                      ? 'bg-aurora-500/10 text-aurora-300 border-aurora-500/20'
+                                      : 'bg-coral-500/15 text-coral-300 border-coral-500/30 border-dashed'
                                 )}
                               >
                                 <span className="truncate">{opt.label}</span>
-                                <span className="text-[8px]">{isOptConnected ? '➔' : '⚠️'}</span>
+                                <Icon name={isOptConnected ? 'arrow-right' : 'alert'} className="h-3 w-3" />
                               </div>
                             );
                           })}
@@ -1059,13 +1077,13 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                     )}
 
                     {node.type === 'condition' && (
-                      <div className="rounded bg-rose-500/10 p-1 text-[10px] text-rose-200 border border-rose-500/20">
+                      <div className="rounded-lg bg-coral-500/10 p-1 text-2xs text-coral-300 border border-coral-500/20">
                         <span>Horaires : Ouvert / Fermé</span>
                       </div>
                     )}
 
                     {node.type === 'action' && (
-                      <div className="rounded bg-purple-500/10 p-1 text-[10px] text-purple-200 border border-purple-500/20 truncate">
+                      <div className="rounded-lg bg-aurora-500/10 p-1 text-2xs text-aurora-300 border border-aurora-500/20 truncate">
                         <span>{node.data.actionPayload || 'Action'}</span>
                       </div>
                     )}
@@ -1074,8 +1092,8 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   {/* Connecteur bas */}
                   <div
                     className={cn(
-                      'absolute -bottom-1.5 left-1/2 -translate-x-1/2 flex items-center justify-center h-3 w-3 rounded-full border border-slate-900 shadow-sm',
-                      isVisited ? 'bg-emerald-500' : 'bg-sky-500'
+                      'absolute -bottom-1.5 left-1/2 -translate-x-1/2 flex items-center justify-center h-3 w-3 rounded-full border border-ink-900 ',
+                      isVisited ? 'bg-lagoon-500' : 'bg-aurora-500'
                     )}
                   />
                 </div>
@@ -1085,11 +1103,12 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
         </div>
 
         {/* ── CONTRÔLES ZOOM DISCRETS ─────────────────────────────────────────── */}
-        <div className="canvas-ui absolute bottom-4 right-4 flex items-center gap-0.5 rounded-xl border border-white/10 bg-slate-900/90 p-1 shadow-xl backdrop-blur-md z-30 text-[11px]">
+        <div className="canvas-ui absolute bottom-4 right-4 flex items-center gap-0.5 rounded-xl border border-white/10 bg-ink-900/90 p-1 shadow-pop backdrop-blur-md z-30 text-2xs">
           <button
             type="button"
             onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.1).toFixed(2))))}
-            className="flex h-6 w-6 items-center justify-center rounded text-white/70 hover:bg-white/10 hover:text-white"
+            aria-label="Zoom arrière"
+            className="flex h-6 w-6 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white"
           >
             -
           </button>
@@ -1099,7 +1118,8 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
           <button
             type="button"
             onClick={() => setZoom((z) => Math.min(1.6, Number((z + 0.1).toFixed(2))))}
-            className="flex h-6 w-6 items-center justify-center rounded text-white/70 hover:bg-white/10 hover:text-white"
+            aria-label="Zoom avant"
+            className="flex h-6 w-6 items-center justify-center rounded-lg text-white/70 hover:bg-white/10 hover:text-white"
           >
             +
           </button>
@@ -1110,15 +1130,15 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               setZoom(0.95);
               setPan({ x: 40, y: 30 });
             }}
-            className="px-2 py-0.5 text-[10.5px] font-semibold text-white/70 hover:text-white hover:bg-white/10 rounded"
+            className="px-2 py-0.5 text-2xs font-semibold text-white/70 hover:text-white hover:bg-white/10 rounded-lg"
           >
             Centrer
           </button>
         </div>
 
         {/* ── MINI-MAP DISCRÈTE ───────────────────────────────────────────────── */}
-        <div className="canvas-ui absolute bottom-4 left-4 h-24 w-32 rounded-xl border border-white/10 bg-slate-900/90 p-1.5 shadow-xl backdrop-blur-md z-30 overflow-hidden hidden sm:block">
-          <p className="text-[8px] font-bold uppercase tracking-wider text-white/30 mb-0.5">Aperçu</p>
+        <div className="canvas-ui absolute bottom-4 left-4 h-24 w-32 rounded-xl border border-white/10 bg-ink-900/90 p-1.5 shadow-pop backdrop-blur-md z-30 overflow-hidden hidden sm:block">
+          <p className="text-2xs font-semibold uppercase tracking-wider text-white/30 mb-0.5">Aperçu</p>
           <div className="relative h-full w-full">
             {workflow.nodes.map((n) => (
               <div
@@ -1128,12 +1148,12 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   top: `${Math.min(95, Math.max(5, (n.position.y / 900) * 100))}%`
                 }}
                 className={cn(
-                  'absolute h-1.5 w-2.5 rounded-xs transition',
-                  n.type === 'trigger' && 'bg-amber-400',
-                  n.type === 'message' && 'bg-emerald-400',
-                  n.type === 'buttons' && 'bg-sky-400',
-                  n.type === 'condition' && 'bg-rose-400',
-                  n.type === 'action' && 'bg-purple-400'
+                  'absolute h-1.5 w-2.5 rounded-sm transition',
+                  n.type === 'trigger' && 'bg-sun-500',
+                  n.type === 'message' && 'bg-lagoon-400',
+                  n.type === 'buttons' && 'bg-aurora-400',
+                  n.type === 'condition' && 'bg-coral-500',
+                  n.type === 'action' && 'bg-aurora-400'
                 )}
               />
             ))}
@@ -1143,28 +1163,29 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
       {/* ── MODALE ARCHITECTE IA (PROMPT-TO-FLOW) ───────────────────────────── */}
       {aiArchitectOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-md p-4 animate-fade-in">
-          <div className="w-full max-w-xl rounded-2xl border border-white/15 bg-slate-900 shadow-2xl flex flex-col max-h-[80vh] overflow-hidden">
-            <div className="flex items-center justify-between border-b border-white/10 bg-slate-900/95 px-4 py-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/80 backdrop-blur-md p-4 animate-fade-in">
+          <div className="w-full max-w-xl rounded-2xl border border-white/15 bg-ink-900 shadow-panel flex flex-col max-h-[80vh] overflow-hidden">
+            <div className="flex items-center justify-between border-b border-white/10 bg-ink-900/95 px-4 py-3">
               <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-gradient-to-tr from-amber-500 to-purple-600 text-xs">
-                  ✨
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-aurora-600 text-white">
+                  <Icon name="sparkles" className="h-3.5 w-3.5" />
                 </span>
-                <h3 className="font-display text-xs font-bold text-white">Architecte IA Mistral</h3>
+                <h3 className="font-display text-xs font-semibold text-white">Architecte IA Mistral</h3>
               </div>
               <button
                 type="button"
                 onClick={() => setAiArchitectOpen(false)}
-                className="rounded p-1 text-white/40 hover:text-white"
+                aria-label="Fermer"
+                className="rounded-lg p-1 text-white/40 hover:text-white"
               >
-                ✕
+                <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
 
             {aiMessages.length <= 1 && (
-              <div className="bg-slate-950/40 p-2.5 border-b border-white/10 space-y-1">
-                <p className="text-[10px] font-bold text-white/40 uppercase tracking-wider">
-                  💡 Suggestions rapides :
+              <div className="bg-ink-950/40 p-2.5 border-b border-white/10 space-y-1">
+                <p className="text-2xs font-semibold text-white/40 uppercase tracking-wider">
+                  Suggestions rapides :
                 </p>
                 <div className="flex flex-wrap gap-1">
                   <button
@@ -1174,9 +1195,9 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                         'Je veux un scénario de qualification de devis : demander si Particulier ou Entreprise, le budget, puis taguer et alerter les commerciaux.'
                       )
                     }
-                    className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10.5px] text-white/80 hover:bg-white/15 transition text-left"
+                    className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-2xs text-white/80 hover:bg-white/15 transition text-left"
                   >
-                    🏢 Qualification Devis
+                    Qualification Devis
                   </button>
                   <button
                     type="button"
@@ -1185,9 +1206,9 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                         'Je veux un scénario e-commerce pour les retours produits 14 jours : vérifier l’état du colis, demander le numéro de commande et orienter.'
                       )
                     }
-                    className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-[10.5px] text-white/80 hover:bg-white/15 transition text-left"
+                    className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-2xs text-white/80 hover:bg-white/15 transition text-left"
                   >
-                    📦 Retours 14 Jours
+                    Retours 14 Jours
                   </button>
                 </div>
               </div>
@@ -1201,10 +1222,10 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                 >
                   <div
                     className={cn(
-                      'rounded-xl px-3 py-2 max-w-[85%] leading-relaxed text-[11.5px]',
+                      'rounded-xl px-3 py-2 max-w-[85%] leading-relaxed text-xs',
                       msg.role === 'user'
-                        ? 'bg-blue-600 text-white font-medium'
-                        : 'bg-slate-800 text-white/90 border border-white/10'
+                        ? 'bg-aurora-600 text-white font-medium'
+                        : 'bg-ink-800 text-white/90 border border-white/10'
                     )}
                   >
                     <p className="whitespace-pre-wrap">{msg.content}</p>
@@ -1213,27 +1234,27 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               ))}
 
               {aiLoading && (
-                <div className="flex items-center gap-2 text-[11px] text-white/60 p-1">
-                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-amber-400 border-t-transparent" />
+                <div className="flex items-center gap-2 text-2xs text-white/60 p-1">
+                  <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-sun-500 border-t-transparent" />
                   <span>Conception de l'arbre décisionnel en cours...</span>
                 </div>
               )}
 
               {aiGeneratedWf && !aiLoading && (
-                <div className="rounded-xl border border-emerald-500/40 bg-emerald-950/25 p-3 space-y-2 animate-slide-up">
+                <div className="rounded-xl border border-lagoon-500/40 bg-lagoon-700/25 p-3 space-y-2 animate-slide-up">
                   <div className="flex items-center justify-between">
-                    <h4 className="font-display text-xs font-bold text-white">{aiGeneratedWf.name}</h4>
-                    <span className="text-[10px] text-emerald-300">
+                    <h4 className="font-display text-xs font-semibold text-white">{aiGeneratedWf.name}</h4>
+                    <span className="text-2xs text-lagoon-300">
                       {aiGeneratedWf.nodes.length} blocs · {aiGeneratedWf.edges.length} liens
                     </span>
                   </div>
-                  <p className="text-[11px] text-white/70 line-clamp-2">{aiGeneratedWf.description}</p>
+                  <p className="text-2xs text-white/70 line-clamp-2">{aiGeneratedWf.description}</p>
                   <button
                     type="button"
                     onClick={applyGeneratedWorkflow}
-                    className="w-full rounded-lg bg-gradient-to-r from-emerald-500 to-lagoon-500 py-2 text-xs font-bold text-slate-950 transition hover:opacity-90 active:scale-98"
+                    className="w-full rounded-lg bg-lagoon-500 py-2 text-xs font-semibold text-ink-950 transition-colors hover:bg-lagoon-400"
                   >
-                    🚀 Déployer sur le Canvas & Tester en Direct &rarr;
+                    Déployer sur le Canvas & Tester en Direct &rarr;
                   </button>
                 </div>
               )}
@@ -1244,7 +1265,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                 e.preventDefault();
                 handleSendAiPrompt();
               }}
-              className="border-t border-white/10 bg-slate-900/95 p-2.5 flex items-center gap-1.5"
+              className="border-t border-white/10 bg-ink-900/95 p-2.5 flex items-center gap-1.5"
             >
               <input
                 type="text"
@@ -1252,12 +1273,12 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                 onChange={(e) => setAiInput(e.target.value)}
                 placeholder="Décrivez votre scénario..."
                 disabled={aiLoading}
-                className="flex-1 rounded-lg border border-white/15 bg-slate-800 px-3 py-2 text-xs text-white outline-none focus:border-lagoon-400"
+                className="flex-1 rounded-lg border border-white/15 bg-ink-800 px-3 py-2 text-xs text-white outline-none focus:border-lagoon-400"
               />
               <button
                 type="submit"
                 disabled={aiLoading || !aiInput.trim()}
-                className="rounded-lg bg-gradient-to-r from-amber-500 to-purple-600 px-3 py-2 text-xs font-bold text-white transition hover:opacity-90 disabled:opacity-40"
+                className="rounded-lg bg-aurora-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-aurora-500 disabled:opacity-40"
               >
                 Envoyer
               </button>
@@ -1268,38 +1289,39 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
       {/* ── TIROIR PROPRIÉTÉS DU BLOC SÉLECTIONNÉ ────────────────────────────── */}
       {selectedNode && (
-        <div className="absolute top-12 right-0 bottom-0 w-72 sm:w-80 border-l border-white/10 bg-slate-900/95 p-4 shadow-2xl backdrop-blur-xl z-40 overflow-y-auto space-y-3 animate-slide-left text-xs">
+        <div className="absolute top-12 right-0 bottom-0 w-72 sm:w-80 border-l border-white/10 bg-ink-900/95 p-4 shadow-panel backdrop-blur-xl z-40 overflow-y-auto space-y-3 animate-slide-left text-xs">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
-            <h3 className="font-display text-xs font-bold text-white">⚙️ Propriétés du bloc</h3>
+            <h3 className="text-xs font-semibold text-white">Propriétés du bloc</h3>
             <button
               type="button"
               onClick={() => setSelectedNodeId(null)}
-              className="rounded p-1 text-white/40 hover:text-white"
+              aria-label="Fermer les propriétés"
+              className="rounded-lg p-1 text-white/40 hover:text-white"
             >
-              ✕
+              <Icon name="close" className="h-4 w-4" />
             </button>
           </div>
 
           <div className="space-y-2.5">
             <div>
-              <label className="text-[11px] font-semibold text-white/80 block mb-1">Titre</label>
+              <label className="text-2xs font-semibold text-white/80 block mb-1">Titre</label>
               <input
                 type="text"
                 value={selectedNode.title}
                 onChange={(e) => updateSelectedNode({ title: e.target.value })}
-                className="w-full rounded-lg border border-white/15 bg-slate-800 px-2.5 py-1.5 text-xs text-white outline-none focus:border-lagoon-400"
+                className="w-full rounded-lg border border-white/15 bg-ink-800 px-2.5 py-1.5 text-xs text-white outline-none focus:border-lagoon-400"
               />
             </div>
 
             {selectedNode.type === 'message' && (
               <div>
-                <label className="text-[11px] font-semibold text-white/80 block mb-1">Message</label>
+                <label className="text-2xs font-semibold text-white/80 block mb-1">Message</label>
                 <textarea
                   rows={4}
                   value={selectedNode.data.message || ''}
                   onChange={(e) => updateSelectedData({ message: e.target.value })}
                   placeholder="Texte..."
-                  className="w-full rounded-lg border border-white/15 bg-slate-800 p-2.5 text-xs text-white outline-none focus:border-lagoon-400 leading-relaxed font-sans"
+                  className="w-full rounded-lg border border-white/15 bg-ink-800 p-2.5 text-xs text-white outline-none focus:border-lagoon-400 leading-relaxed font-sans"
                 />
               </div>
             )}
@@ -1307,22 +1329,22 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             {selectedNode.type === 'buttons' && (
               <div className="space-y-2.5">
                 <div>
-                  <label className="text-[11px] font-semibold text-white/80 block mb-1">Question</label>
+                  <label className="text-2xs font-semibold text-white/80 block mb-1">Question</label>
                   <input
                     type="text"
                     value={selectedNode.data.question || ''}
                     onChange={(e) => updateSelectedData({ question: e.target.value })}
-                    className="w-full rounded-lg border border-white/15 bg-slate-800 px-2.5 py-1.5 text-xs text-white outline-none focus:border-lagoon-400"
+                    className="w-full rounded-lg border border-white/15 bg-ink-800 px-2.5 py-1.5 text-xs text-white outline-none focus:border-lagoon-400"
                   />
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-white/80 block mb-1">
+                  <label className="text-2xs font-semibold text-white/80 block mb-1">
                     Boutons de choix
                   </label>
                   <div className="space-y-1.5">
                     {(selectedNode.data.options || []).map((opt, idx) => (
-                      <div key={opt.id} className="rounded-lg border border-white/10 bg-slate-800/80 p-2 space-y-1.5">
+                      <div key={opt.id} className="rounded-lg border border-white/10 bg-ink-800/80 p-2 space-y-1.5">
                         <div className="flex items-center gap-1.5">
                           <input
                             type="text"
@@ -1332,7 +1354,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                               newOpts[idx] = { ...opt, label: e.target.value };
                               updateSelectedData({ options: newOpts });
                             }}
-                            className="flex-1 rounded border border-white/15 bg-slate-900 px-2 py-0.5 text-xs text-white"
+                            className="flex-1 rounded-lg border border-white/15 bg-ink-900 px-2 py-0.5 text-xs text-white"
                           />
                           <button
                             type="button"
@@ -1340,13 +1362,14 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                               const newOpts = (selectedNode.data.options || []).filter((_, i) => i !== idx);
                               updateSelectedData({ options: newOpts });
                             }}
-                            className="text-white/40 hover:text-rose-400 text-xs px-0.5"
+                            aria-label="Supprimer ce choix"
+                            className="text-white/40 hover:text-coral-500 text-xs px-0.5"
                           >
-                            ✕
+                            <Icon name="close" className="h-3.5 w-3.5" />
                           </button>
                         </div>
 
-                        <div className="flex items-center gap-1 text-[10.5px] text-white/60">
+                        <div className="flex items-center gap-1 text-2xs text-white/60">
                           <span>Vers :</span>
                           <select
                             value={opt.targetNodeId || ''}
@@ -1371,7 +1394,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                                 return { ...prev, edges: filteredEdges };
                               });
                             }}
-                            className="flex-1 rounded border border-white/15 bg-slate-900 px-1.5 py-0.5 text-[10px] text-sky-300 truncate"
+                            className="flex-1 rounded-lg border border-white/15 bg-ink-900 px-1.5 py-0.5 text-2xs text-aurora-300 truncate"
                           >
                             <option value="">-- Non connecté --</option>
                             {workflow.nodes
@@ -1395,7 +1418,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                         ];
                         updateSelectedData({ options: newOpts });
                       }}
-                      className="w-full rounded-lg border border-dashed border-white/20 py-1 text-[11px] font-semibold text-white/70 hover:text-white transition"
+                      className="w-full rounded-lg border border-dashed border-white/20 py-1 text-2xs font-semibold text-white/70 hover:text-white transition"
                     >
                       + Ajouter un choix
                     </button>
@@ -1406,9 +1429,9 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
             {selectedNode.type === 'condition' && (
               <div className="space-y-2.5">
-                <div className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2.5 space-y-2">
-                  <label className="text-[11px] font-semibold text-rose-200 block">
-                    ☀️ Si Ouvert (Horaires d&apos;ouverture) :
+                <div className="rounded-lg border border-coral-500/20 bg-coral-500/10 p-2.5 space-y-2">
+                  <label className="text-2xs font-semibold text-coral-300 block">
+                    Si Ouvert (Horaires d&apos;ouverture) :
                   </label>
                   <select
                     value={
@@ -1427,14 +1450,14 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                             id: `edge_${selectedNode.id}_open_${Date.now()}`,
                             source: selectedNode.id,
                             sourceHandle: 'open',
-                            label: '☀️ Ouvert',
+                            label: 'Ouvert',
                             target: targetId
                           });
                         }
                         return { ...prev, edges: filtered };
                       });
                     }}
-                    className="w-full rounded border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-emerald-300"
+                    className="w-full rounded-lg border border-white/15 bg-ink-900 px-2 py-1 text-2xs text-lagoon-300"
                   >
                     <option value="">-- Fin du flux / Non connecté --</option>
                     {workflow.nodes
@@ -1447,9 +1470,9 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   </select>
                 </div>
 
-                <div className="rounded-lg border border-rose-500/20 bg-rose-500/10 p-2.5 space-y-2">
-                  <label className="text-[11px] font-semibold text-rose-200 block">
-                    🌙 Si Fermé (Nuit / Week-end) :
+                <div className="rounded-lg border border-coral-500/20 bg-coral-500/10 p-2.5 space-y-2">
+                  <label className="text-2xs font-semibold text-coral-300 block">
+                    Si Fermé (Nuit / Week-end) :
                   </label>
                   <select
                     value={
@@ -1468,14 +1491,14 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                             id: `edge_${selectedNode.id}_closed_${Date.now()}`,
                             source: selectedNode.id,
                             sourceHandle: 'closed',
-                            label: '🌙 Fermé',
+                            label: 'Fermé',
                             target: targetId
                           });
                         }
                         return { ...prev, edges: filtered };
                       });
                     }}
-                    className="w-full rounded border border-white/15 bg-slate-900 px-2 py-1 text-[11px] text-amber-300"
+                    className="w-full rounded-lg border border-white/15 bg-ink-900 px-2 py-1 text-2xs text-sun-300"
                   >
                     <option value="">-- Fin du flux / Non connecté --</option>
                     {workflow.nodes
@@ -1493,29 +1516,29 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             {selectedNode.type === 'action' && (
               <div className="space-y-2">
                 <div>
-                  <label className="text-[11px] font-semibold text-white/80 block mb-1">Action</label>
+                  <label className="text-2xs font-semibold text-white/80 block mb-1">Action</label>
                   <select
                     value={selectedNode.data.actionType || 'add_tag'}
                     onChange={(e) => updateSelectedData({ actionType: e.target.value as any })}
-                    className="w-full rounded-lg border border-white/15 bg-slate-800 px-2 py-1.5 text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-ink-800 px-2 py-1.5 text-xs text-white"
                   >
-                    <option value="add_tag">🏷️ Taguer</option>
-                    <option value="assign_agent">🧑‍💻 Assigner conseiller</option>
-                    <option value="add_internal_note">🔒 Note interne</option>
-                    <option value="suggest_call">📞 Proposer appel</option>
-                    <option value="send_webhook">🌐 Webhook</option>
-                    <option value="resolve_conversation">✅ Clôturer</option>
+                    <option value="add_tag">Taguer</option>
+                    <option value="assign_agent">Assigner conseiller</option>
+                    <option value="add_internal_note">Note interne</option>
+                    <option value="suggest_call">Proposer appel</option>
+                    <option value="send_webhook">Webhook</option>
+                    <option value="resolve_conversation">Clôturer</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-[11px] font-semibold text-white/80 block mb-1">Valeur</label>
+                  <label className="text-2xs font-semibold text-white/80 block mb-1">Valeur</label>
                   <input
                     type="text"
                     value={selectedNode.data.actionPayload || ''}
                     onChange={(e) => updateSelectedData({ actionPayload: e.target.value })}
                     placeholder="Nom du tag, texte..."
-                    className="w-full rounded-lg border border-white/15 bg-slate-800 px-2.5 py-1.5 text-xs text-white"
+                    className="w-full rounded-lg border border-white/15 bg-ink-800 px-2.5 py-1.5 text-xs text-white"
                   />
                 </div>
               </div>
@@ -1523,8 +1546,8 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
             {(selectedNode.type === 'trigger' || selectedNode.type === 'message' || selectedNode.type === 'action') && (
               <div className="pt-2 border-t border-white/10">
-                <label className="text-[11px] font-semibold text-white/80 block mb-1">
-                  🔗 Étape suivante (Vers le bloc)
+                <label className="text-2xs font-semibold text-white/80 block mb-1">
+                  Étape suivante (Vers le bloc)
                 </label>
                 <select
                   value={workflow.edges.find((ed) => ed.source === selectedNode.id)?.target || ''}
@@ -1542,7 +1565,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                       return { ...prev, edges: filtered };
                     });
                   }}
-                  className="w-full rounded-lg border border-white/15 bg-slate-800 px-2.5 py-1.5 text-xs text-sky-300 outline-none focus:border-lagoon-400"
+                  className="w-full rounded-lg border border-white/15 bg-ink-800 px-2.5 py-1.5 text-xs text-aurora-300 outline-none focus:border-lagoon-400"
                 >
                   <option value="">-- Fin du scénario (Non connecté) --</option>
                   {workflow.nodes
@@ -1561,16 +1584,17 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
       {/* ── MODALE PALETTE BLOCS ────────────────────────────────────────────── */}
       {paletteOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4 animate-fade-in">
-          <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-slate-900 p-4 shadow-2xl space-y-3">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/70 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="w-full max-w-sm rounded-2xl border border-white/15 bg-ink-900 p-4 shadow-panel space-y-3">
             <div className="flex items-center justify-between border-b border-white/10 pb-2">
-              <h3 className="font-display text-xs font-bold text-white">+ Ajouter un bloc</h3>
+              <h3 className="text-xs font-semibold text-white">Ajouter un bloc</h3>
               <button
                 type="button"
                 onClick={() => setPaletteOpen(false)}
-                className="rounded p-1 text-white/40 hover:text-white"
+                aria-label="Fermer"
+                className="rounded-lg p-1 text-white/40 hover:text-white"
               >
-                ✕
+                <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
 
@@ -1578,56 +1602,56 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               <button
                 type="button"
                 onClick={() => addNode('message')}
-                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-slate-800/80 p-2.5 text-left hover:border-emerald-400/50 hover:bg-emerald-500/10 transition"
+                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-ink-800/80 p-2.5 text-left hover:border-lagoon-400/50 hover:bg-lagoon-500/10 transition"
               >
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-emerald-500/20 text-sm">
-                  💬
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-lagoon-500/20 text-sm">
+                  <Icon name="send" className="h-4 w-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white">Message Bot</h4>
-                  <p className="text-[10px] text-white/50">Envoie une réponse textuelle.</p>
+                  <h4 className="text-xs font-semibold text-white">Message Bot</h4>
+                  <p className="text-2xs text-white/50">Envoie une réponse textuelle.</p>
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => addNode('buttons')}
-                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-slate-800/80 p-2.5 text-left hover:border-sky-400/50 hover:bg-sky-500/10 transition"
+                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-ink-800/80 p-2.5 text-left hover:border-aurora-400/50 hover:bg-aurora-500/10 transition"
               >
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-sky-500/20 text-sm">
-                  🔘
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-aurora-500/20 text-sm">
+                  <Icon name="pointer" className="h-4 w-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white">Question & Choix</h4>
-                  <p className="text-[10px] text-white/50">Boutons cliquables pour aiguiller.</p>
+                  <h4 className="text-xs font-semibold text-white">Question & Choix</h4>
+                  <p className="text-2xs text-white/50">Boutons cliquables pour aiguiller.</p>
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => addNode('condition')}
-                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-slate-800/80 p-2.5 text-left hover:border-rose-400/50 hover:bg-rose-500/10 transition"
+                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-ink-800/80 p-2.5 text-left hover:border-coral-500/50 hover:bg-coral-500/10 transition"
               >
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-500/20 text-sm">
-                  🔀
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-coral-500/20 text-sm">
+                  <Icon name="clock" className="h-4 w-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white">Condition Horaires</h4>
-                  <p className="text-[10px] text-white/50">Ouvert vs Nuit / Week-end.</p>
+                  <h4 className="text-xs font-semibold text-white">Condition Horaires</h4>
+                  <p className="text-2xs text-white/50">Ouvert vs Nuit / Week-end.</p>
                 </div>
               </button>
 
               <button
                 type="button"
                 onClick={() => addNode('action')}
-                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-slate-800/80 p-2.5 text-left hover:border-purple-400/50 hover:bg-purple-500/10 transition"
+                className="flex items-center gap-2.5 rounded-xl border border-white/10 bg-ink-800/80 p-2.5 text-left hover:border-aurora-400/50 hover:bg-aurora-500/10 transition"
               >
-                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-purple-500/20 text-sm">
-                  🚀
+                <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-aurora-500/20 text-sm">
+                  <Icon name="workflow" className="h-4 w-4" />
                 </div>
                 <div>
-                  <h4 className="text-xs font-bold text-white">Action Métier</h4>
-                  <p className="text-[10px] text-white/50">Taguer, assigner, note interne.</p>
+                  <h4 className="text-xs font-semibold text-white">Action Métier</h4>
+                  <p className="text-2xs text-white/50">Taguer, assigner, note interne.</p>
                 </div>
               </button>
             </div>
@@ -1637,50 +1661,53 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
       {/* ── MODALE DIAGNOSTICS & CHECKLIST DE PUBLICATION ───────────────────── */}
       {diagnosticsOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-xs p-4 animate-fade-in">
-          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-slate-900 p-5 shadow-2xl space-y-4 text-xs">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/70 backdrop-blur-xs p-4 animate-fade-in">
+          <div className="w-full max-w-md rounded-2xl border border-white/15 bg-ink-900 p-5 shadow-panel space-y-4 text-xs">
             <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
               <div className="flex items-center gap-2">
-                <span className="text-base">{diagnostics.length === 0 ? '✅' : '⚠️'}</span>
+                <span className={cn(diagnostics.length === 0 ? 'text-lagoon-400' : 'text-sun-500')}>
+                  <Icon name={diagnostics.length === 0 ? 'check' : 'alert'} className="h-5 w-5" />
+                </span>
                 <div>
-                  <h3 className="font-display text-xs font-bold text-white">Vérification du Workflow</h3>
-                  <p className="text-[10px] text-white/50">Checklist de cohérence avant publication</p>
+                  <h3 className="font-display text-xs font-semibold text-white">Vérification du Workflow</h3>
+                  <p className="text-2xs text-white/50">Checklist de cohérence avant publication</p>
                 </div>
               </div>
               <button
                 type="button"
                 onClick={() => setDiagnosticsOpen(false)}
-                className="rounded p-1 text-white/40 hover:text-white"
+                aria-label="Fermer"
+                className="rounded-lg p-1 text-white/40 hover:text-white"
               >
-                ✕
+                <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
 
             <div className="space-y-2">
-              <div className="rounded-xl border border-white/10 bg-slate-800/60 p-3 space-y-1.5">
+              <div className="rounded-xl border border-white/10 bg-ink-800/60 p-3 space-y-1.5">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-white/80">Déclencheur d’entrée</span>
-                  <span className={workflow.nodes.some((n) => n.type === 'trigger') ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                    {workflow.nodes.some((n) => n.type === 'trigger') ? '✓ Configuré' : '✗ Manquant'}
+                  <span className={workflow.nodes.some((n) => n.type === 'trigger') ? 'text-lagoon-400 font-semibold' : 'text-coral-500 font-semibold'}>
+                    {workflow.nodes.some((n) => n.type === 'trigger') ? 'Configuré' : 'Manquant'}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-white/80">Continuité des branches</span>
-                  <span className={diagnostics.length === 0 ? 'text-emerald-400 font-bold' : 'text-amber-400 font-bold'}>
-                    {diagnostics.length === 0 ? '✓ 100% Relié' : `⚠️ ${diagnostics.length} point(s) d’attention`}
+                  <span className={diagnostics.length === 0 ? 'text-lagoon-400 font-semibold' : 'text-sun-500 font-semibold'}>
+                    {diagnostics.length === 0 ? '100% Relié' : `${diagnostics.length} point(s) d’attention`}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-white/80">Contenu des messages</span>
-                  <span className={workflow.nodes.filter(n => n.type === 'message').every(n => !!n.data.message?.trim()) ? 'text-emerald-400 font-bold' : 'text-rose-400 font-bold'}>
-                    {workflow.nodes.filter(n => n.type === 'message').every(n => !!n.data.message?.trim()) ? '✓ Validé' : '✗ Message vide'}
+                  <span className={workflow.nodes.filter(n => n.type === 'message').every(n => !!n.data.message?.trim()) ? 'text-lagoon-400 font-semibold' : 'text-coral-500 font-semibold'}>
+                    {workflow.nodes.filter(n => n.type === 'message').every(n => !!n.data.message?.trim()) ? 'Validé' : 'Message vide'}
                   </span>
                 </div>
               </div>
 
               {diagnostics.length > 0 ? (
                 <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
-                  <p className="text-[11px] font-bold text-white/70">Points à corriger :</p>
+                  <p className="text-2xs font-semibold text-white/70">Points à corriger :</p>
                   {diagnostics.map((d, idx) => (
                     <div
                       key={idx}
@@ -1688,18 +1715,18 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                         focusOnNode(d.nodeId);
                         setDiagnosticsOpen(false);
                       }}
-                      className="cursor-pointer rounded-lg border border-rose-500/30 bg-rose-500/10 p-2 text-[11px] text-rose-200 hover:bg-rose-500/20 transition flex items-center justify-between"
+                      className="cursor-pointer rounded-lg border border-coral-500/30 bg-coral-500/10 p-2 text-2xs text-coral-300 hover:bg-coral-500/20 transition flex items-center justify-between"
                     >
                       <div className="truncate">
                         <span className="font-semibold">[{d.nodeTitle}]</span> : {d.message}
                       </div>
-                      <span className="text-[10px] text-rose-300 ml-2 shrink-0">Voir &rarr;</span>
+                      <span className="text-2xs text-coral-300 ml-2 shrink-0">Voir &rarr;</span>
                     </div>
                   ))}
                 </div>
               ) : (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-center text-emerald-200 text-xs">
-                  🎉 Le workflow est complet, parfaitement équilibré et prêt à être activé en production !
+                <div className="rounded-xl border border-lagoon-500/30 bg-lagoon-500/10 p-3 text-center text-lagoon-200 text-xs">
+                  Le workflow est complet, parfaitement équilibré et prêt à être activé en production !
                 </div>
               )}
             </div>
@@ -1718,11 +1745,11 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   setWorkflow({ ...workflow, enabled: true });
                   onSave({ ...workflow, enabled: true });
                   setDiagnosticsOpen(false);
-                  setSaveFeedback('🚀 Workflow publié et actif !');
+                  setSaveFeedback('Workflow publié et actif !');
                   setTimeout(() => setSaveFeedback(null), 2500);
                 }}
                 disabled={!workflow.nodes.some((n) => n.type === 'trigger')}
-                className="rounded-xl bg-emerald-600 px-3.5 py-1.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-500 transition disabled:opacity-50"
+                className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white  hover:bg-lagoon-500 transition disabled:opacity-50"
               >
                 Publier le workflow &rarr;
               </button>
@@ -1733,17 +1760,19 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
 
       {/* ── SIMULATEUR TEST COMPACT ─────────────────────────────────────────── */}
       {simulatorOpen && (
-        <div className="fixed top-14 right-4 z-50 w-80 rounded-2xl border border-white/15 bg-slate-900/95 shadow-2xl backdrop-blur-xl p-3 space-y-2 animate-slide-up flex flex-col max-h-[78vh] text-xs">
+        <div className="fixed top-14 right-4 z-50 w-80 rounded-2xl border border-white/15 bg-ink-900/95 shadow-panel backdrop-blur-xl p-3 space-y-2 animate-slide-up flex flex-col max-h-[78vh] text-xs">
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
             <div className="flex items-center gap-1.5">
-              <span className="flex h-5 w-5 items-center justify-center rounded bg-blue-500 text-[10px]">🧪</span>
-              <h3 className="font-display text-xs font-bold text-white">Test en Direct</h3>
+              <span className="flex h-5 w-5 items-center justify-center rounded-lg bg-aurora-600 text-white">
+                <Icon name="test" className="h-3 w-3" />
+              </span>
+              <h3 className="text-xs font-semibold text-white">Test en Direct</h3>
             </div>
             <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 onClick={startSimulator}
-                className="text-[10px] text-sky-400 hover:underline"
+                className="text-2xs text-aurora-400 hover:underline"
               >
                 Relancer
               </button>
@@ -1755,15 +1784,16 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   setActiveEdgeId(null);
                   setCurrentTestError(null);
                 }}
-                className="rounded p-0.5 text-white/40 hover:text-white"
+                aria-label="Fermer le test"
+                className="rounded-lg p-0.5 text-white/40 hover:text-white"
               >
-                ✕
+                <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
           </div>
 
-          <div className="rounded-lg border border-white/10 bg-slate-800/70 p-1.5 text-[10px] flex items-center justify-between">
-            <span className="text-white/60 font-semibold">🎭 Mode :</span>
+          <div className="rounded-lg border border-white/10 bg-ink-800/70 p-1.5 text-2xs flex items-center justify-between">
+            <span className="text-white/60 font-semibold">Mode :</span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
@@ -1772,13 +1802,13 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   setTimeout(startSimulator, 50);
                 }}
                 className={cn(
-                  'rounded px-1.5 py-0.5 text-[9.5px] font-bold transition',
+                  'rounded-lg px-1.5 py-0.5 text-2xs font-semibold transition',
                   simHoursMode === 'open'
-                    ? 'bg-emerald-500 text-slate-950'
-                    : 'bg-slate-700 text-white/60 hover:text-white'
+                    ? 'bg-lagoon-500 text-ink-950'
+                    : 'bg-ink-700 text-white/60 hover:text-white'
                 )}
               >
-                ☀️ Jour
+                Jour
               </button>
               <button
                 type="button"
@@ -1787,35 +1817,35 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                   setTimeout(startSimulator, 50);
                 }}
                 className={cn(
-                  'rounded px-1.5 py-0.5 text-[9.5px] font-bold transition',
+                  'rounded-lg px-1.5 py-0.5 text-2xs font-semibold transition',
                   simHoursMode === 'closed'
-                    ? 'bg-rose-500 text-white'
-                    : 'bg-slate-700 text-white/60 hover:text-white'
+                    ? 'bg-coral-500 text-white'
+                    : 'bg-ink-700 text-white/60 hover:text-white'
                 )}
               >
-                🌙 Nuit
+                Nuit
               </button>
             </div>
           </div>
 
           {currentTestError && (
-            <div className="rounded-lg border border-rose-500/50 bg-rose-500/20 p-2 text-[10.5px] text-rose-200 flex items-start gap-1.5">
-              <span>🚨</span>
+            <div className="rounded-lg border border-coral-500/50 bg-coral-500/20 p-2 text-2xs text-coral-300 flex items-start gap-1.5">
+              <Icon name="alert" className="h-3.5 w-3.5 shrink-0" />
               <span>{currentTestError.message}</span>
             </div>
           )}
 
-          <div className="flex-1 overflow-y-auto space-y-2 p-0.5 text-[11px]">
+          <div className="flex-1 overflow-y-auto space-y-2 p-0.5 text-2xs">
             {simHistory.map((item, idx) => (
               <div key={idx} className={cn('flex flex-col gap-0.5', item.sender === 'visitor' ? 'items-end' : 'items-start')}>
                 <div
                   className={cn(
                     'rounded-xl px-2.5 py-1.5 max-w-[90%] leading-relaxed',
                     item.sender === 'visitor'
-                      ? 'bg-blue-600 text-white font-medium'
+                      ? 'bg-aurora-600 text-white font-medium'
                       : item.isError
-                        ? 'bg-rose-950 border border-rose-500 text-rose-200'
-                        : 'bg-slate-800 text-white/90 border border-white/10'
+                        ? 'bg-coral-600/25 border border-coral-500 text-coral-300'
+                        : 'bg-ink-800 text-white/90 border border-white/10'
                   )}
                 >
                   <p className="whitespace-pre-wrap">{item.text}</p>
@@ -1828,10 +1858,10 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                         key={opt.id}
                         type="button"
                         onClick={() => handleSimChoice(opt)}
-                        className="w-full rounded-lg border border-sky-500/30 bg-sky-500/10 py-1.5 px-2.5 text-[10.5px] font-medium text-sky-200 hover:bg-sky-500/25 transition active:scale-98 text-left flex items-center justify-between"
+                        className="w-full rounded-lg border border-aurora-500/30 bg-aurora-500/10 py-1.5 px-2.5 text-2xs font-medium text-aurora-300 hover:bg-aurora-500/25 transition text-left flex items-center justify-between"
                       >
                         <span>{opt.label}</span>
-                        <span className="text-[9px] text-sky-400">➔</span>
+                        <Icon name="arrow-right" className="h-3 w-3 text-aurora-400" />
                       </button>
                     ))}
                   </div>

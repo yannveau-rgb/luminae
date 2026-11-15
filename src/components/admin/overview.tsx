@@ -97,7 +97,7 @@ export function formatDuration(ms: number | null) {
 
 /** Message de sonde lisible : on coupe le JSON brut renvoyé par certaines API
  *  (l'erreur Mistral entière s'affichait, et faisait déborder la page). */
-function humanizeProbe(message: string) {
+export function humanizeProbe(message: string) {
   if (/429|rate.?limit/i.test(message)) return 'Limite de requêtes atteinte — réessayez plus tard.';
   const cut = message.indexOf('{');
   return (cut > 0 ? message.slice(0, cut) : message).replace(/[\s:·-]+$/, '').trim() || message;

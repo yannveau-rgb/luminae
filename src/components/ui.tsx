@@ -527,10 +527,18 @@ export function Modal({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // `onClose` est souvent une fonction en ligne, recréée à chaque rendu : en
+  // dépendance de l'effet, elle relançait le focus sur le panneau à chaque
+  // frappe et volait le focus du champ en cours de saisie.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     }
     document.addEventListener('keydown', onKey);
     const previous = document.body.style.overflow;
@@ -540,7 +548,7 @@ export function Modal({
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previous;
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 

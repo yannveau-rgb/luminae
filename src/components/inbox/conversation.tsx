@@ -1072,9 +1072,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </div>
               ) : copilotError ? (
                 <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-coral-300/70 bg-white px-3 py-2 text-xs text-coral-600">
-                  <span className="flex items-start gap-1.5">
+                  <span className="flex min-w-0 flex-1 items-start gap-1.5">
                     <Icon name="alert" className="mt-px h-3.5 w-3.5 shrink-0" />
-                    {copilotError}
+                    <span className="min-w-0">{copilotError}</span>
                   </span>
                   <button
                     type="button"

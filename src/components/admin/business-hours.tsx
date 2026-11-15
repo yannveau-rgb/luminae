@@ -5,6 +5,8 @@
 import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, SkeletonCard, inputCls } from './parts';
 import { cn } from '@/lib/utils';
+import { Button, IconButton } from '@/components/ui';
+import { Icon } from '@/components/icons';
 
 type Weekly = Record<string, [string, string][]>;
 
@@ -115,21 +117,21 @@ export function BusinessHoursForm() {
         </Card>
 
         <Card>
-          <h2 className="mb-4 text-sm font-semibold">Créneaux hebdomadaires</h2>
+          <h2 className="mb-4 text-sm font-semibold text-ink">Créneaux hebdomadaires</h2>
           <div className="space-y-3">
             {DAYS.map(([key, label]) => {
               const slots = weekly[key] ?? [];
               const open = slots.length > 0;
               return (
                 <div key={key} className="flex flex-wrap items-center gap-2 border-b border-mist-300/60 pb-3 last:border-0 last:pb-0">
-                  <label className="flex w-28 items-center gap-2 text-sm">
+                  <label className="flex w-28 items-center gap-2 text-ui">
                     <input
                       type="checkbox"
                       checked={open}
                       onChange={(e) => setSlots(key, e.target.checked ? [['09:00', '12:00']] : [])}
                       className="h-4 w-4 accent-lagoon-600"
                     />
-                    <span className={cn(open ? 'font-medium text-ink' : 'text-ink-400')}>{label}</span>
+                    <span className={cn(open ? 'font-medium text-ink' : 'text-ink-500')}>{label}</span>
                   </label>
                   {open && (
                     <div className="flex flex-1 flex-wrap items-center gap-2">
@@ -139,33 +141,31 @@ export function BusinessHoursForm() {
                             type="time"
                             value={start}
                             onChange={(e) => setSlots(key, slots.map((s, j) => (j === i ? [e.target.value, s[1]] : s)))}
-                            className="rounded-lg border border-mist-300 px-2 py-1.5 text-sm"
+                            className="rounded-lg border border-mist-300 bg-white px-2 py-1.5 text-ui text-ink outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500"
                           />
-                          <span className="text-ink-400">–</span>
+                          <span className="text-ink-500">–</span>
                           <input
                             type="time"
                             value={end}
                             onChange={(e) => setSlots(key, slots.map((s, j) => (j === i ? [s[0], e.target.value] : s)))}
-                            className="rounded-lg border border-mist-300 px-2 py-1.5 text-sm"
+                            className="rounded-lg border border-mist-300 bg-white px-2 py-1.5 text-ui text-ink outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500"
                           />
-                          <button
+                          <IconButton
                             type="button"
                             onClick={() => setSlots(key, slots.filter((_, j) => j !== i))}
-                            className="ml-1 flex h-6 w-6 items-center justify-center rounded-full text-ink-400 transition hover:bg-coral-50 hover:text-coral-600"
+                            className="ml-1 hover:bg-coral-50 hover:text-coral-600"
                             title="Retirer ce créneau"
                             aria-label="Retirer ce créneau"
+                            label="Retirer ce créneau"
                           >
-                            ×
-                          </button>
+                            <Icon name="close" className="h-3.5 w-3.5" />
+                          </IconButton>
                         </div>
                       ))}
-                      <button
-                        type="button"
-                        onClick={() => setSlots(key, [...slots, ['14:00', '18:00']])}
-                        className="rounded-full border border-mist-300 px-2.5 py-1 text-xs font-medium text-ink-500 transition hover:border-lagoon-300 hover:text-lagoon-700"
-                      >
-                        + Créneau
-                      </button>
+                      <Button type="button" size="sm" onClick={() => setSlots(key, [...slots, ['14:00', '18:00']])}>
+                        <Icon name="plus" className="h-3.5 w-3.5" />
+                        Créneau
+                      </Button>
                     </div>
                   )}
                 </div>
@@ -175,7 +175,7 @@ export function BusinessHoursForm() {
         </Card>
 
         <Card>
-          <h2 className="mb-4 text-sm font-semibold">Jours fériés</h2>
+          <h2 className="mb-4 text-sm font-semibold text-ink">Jours fériés</h2>
           <div className="flex items-end gap-2">
             <Field label="Date">
               <input type="date" className={inputCls} value={hDate} onChange={(e) => setHDate(e.target.value)} />
@@ -183,32 +183,29 @@ export function BusinessHoursForm() {
             <Field label="Nom (optionnel)">
               <input className={inputCls} value={hName} onChange={(e) => setHName(e.target.value)} placeholder="Noël" />
             </Field>
-            <button
-              type="button"
-              onClick={addHoliday}
-              disabled={!hDate}
-              className="h-[42px] shrink-0 rounded-xl border border-lagoon-300 px-4 text-sm font-medium text-lagoon-700 transition hover:bg-lagoon-50 disabled:opacity-40"
-            >
+            <Button type="button" onClick={addHoliday} disabled={!hDate} className="shrink-0">
+              <Icon name="plus" className="h-3.5 w-3.5" />
               Ajouter
-            </button>
+            </Button>
           </div>
           {holidays.length > 0 && (
             <ul className="mt-4 space-y-1.5">
               {holidays.map((h) => (
-                <li key={h.date} className="flex items-center justify-between rounded-lg bg-mist px-3 py-2 text-sm">
+                <li key={h.date} className="flex items-center justify-between rounded-lg border border-mist-200 bg-mist-50 px-3 py-2 text-ui">
                   <span>
                     <span className="font-medium">{h.date}</span>
-                    <span className="ml-2 text-ink-500">{h.name}</span>
+                    <span className="ml-2 text-ink-600">{h.name}</span>
                   </span>
-                  <button
+                  <IconButton
                     type="button"
                     onClick={() => setHolidays((list) => list.filter((x) => x.date !== h.date))}
-                    className="text-ink-400 transition hover:text-coral-600"
+                    className="hover:bg-coral-50 hover:text-coral-600"
                     title="Retirer"
                     aria-label="Retirer ce jour férié"
+                    label="Retirer ce jour férié"
                   >
-                    ×
-                  </button>
+                    <Icon name="close" className="h-3.5 w-3.5" />
+                  </IconButton>
                 </li>
               ))}
             </ul>

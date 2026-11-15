@@ -4,6 +4,8 @@
 
 import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, inputCls } from './parts';
+import { Button, IconButton } from '@/components/ui';
+import { Icon } from '@/components/icons';
 
 export interface ProactiveTrigger {
   id: string;
@@ -86,26 +88,23 @@ export function TriggersPanel() {
 
   return (
     <form onSubmit={submit}>
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-6">
+      <div className="mb-6 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <SectionHeader
           title="Messages Proactifs & Campagnes"
           description="Engagez automatiquement vos visiteurs avec un message contextualisé selon la page qu'ils consultent et leur temps passé."
         />
-        <button
-          type="button"
-          onClick={addTrigger}
-          className="self-start rounded-xl bg-ink-900 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-ink-800 transition"
-        >
-          + Ajouter une règle
-        </button>
+        <Button type="button" variant="primary" size="sm" onClick={addTrigger} className="self-start">
+          <Icon name="plus" className="h-3.5 w-3.5" />
+          Ajouter une règle
+        </Button>
       </div>
 
       <div className="space-y-4">
         {triggers.map((t, idx) => (
-          <Card key={t.id} className="relative border border-mist-300">
-            <div className="flex items-center justify-between pb-3 border-b border-mist-200">
+          <Card key={t.id} className="relative">
+            <div className="flex items-center justify-between border-b border-mist-200 pb-3">
               <div className="flex items-center gap-2.5">
-                <span className="flex h-6 w-6 items-center justify-center rounded-full bg-mist-100 text-xs font-bold text-ink">
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-mist-100 text-xs font-semibold tabular-nums text-ink">
                   {idx + 1}
                 </span>
                 <input
@@ -113,11 +112,11 @@ export function TriggersPanel() {
                   value={t.name}
                   onChange={(e) => updateTrigger(t.id, { name: e.target.value })}
                   placeholder="Nom de la campagne"
-                  className="text-xs font-bold text-ink bg-transparent outline-none border-b border-transparent focus:border-lagoon-500"
+                  className="border-b border-transparent bg-transparent text-xs font-semibold text-ink outline-none focus:border-lagoon-500"
                 />
               </div>
               <div className="flex items-center gap-3">
-                <label className="flex items-center gap-1.5 text-xs text-ink-600 cursor-pointer">
+                <label className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-600">
                   <input
                     type="checkbox"
                     checked={t.enabled}
@@ -126,16 +125,15 @@ export function TriggersPanel() {
                   />
                   <span>{t.enabled ? 'Actif' : 'Désactivé'}</span>
                 </label>
-                <button
+                <IconButton
                   type="button"
                   onClick={() => removeTrigger(t.id)}
-                  className="rounded-lg p-1 text-mist-400 hover:bg-coral-50 hover:text-coral-600 transition"
+                  className="hover:bg-coral-50 hover:text-coral-600"
                   title="Supprimer cette campagne"
+                  label="Supprimer cette campagne"
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                    <path d="M3 6h18M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2" />
-                  </svg>
-                </button>
+                  <Icon name="trash" className="h-3.5 w-3.5" />
+                </IconButton>
               </div>
             </div>
 
@@ -186,15 +184,12 @@ export function TriggersPanel() {
         ))}
 
         {triggers.length === 0 && (
-          <Card className="text-center py-8">
-            <p className="text-xs text-ink-400">Aucune campagne proactive configurée.</p>
-            <button
-              type="button"
-              onClick={addTrigger}
-              className="mt-3 inline-flex items-center rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-sm hover:bg-lagoon-500 transition"
-            >
+          <Card className="py-8 text-center">
+            <p className="text-xs text-ink-500">Aucune campagne proactive configurée.</p>
+            <Button type="button" variant="primary" size="sm" onClick={addTrigger} className="mt-3">
+              <Icon name="plus" className="h-3.5 w-3.5" />
               Créer votre premier message proactif
-            </button>
+            </Button>
           </Card>
         )}
       </div>

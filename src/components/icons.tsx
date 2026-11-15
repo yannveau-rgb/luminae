@@ -62,7 +62,10 @@ export type IconName =
   | 'trend-down'
   | 'phone'
   | 'panel-right'
-  | 'pointer';
+  | 'pointer'
+  | 'eye'
+  | 'download'
+  | 'upload';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   overview: (
@@ -282,7 +285,15 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M15 4v16" />
     </>
   ),
-  pointer: <path d="m5 3 6.5 17 2.3-7.2L21 10.5Z" />
+  pointer: <path d="m5 3 6.5 17 2.3-7.2L21 10.5Z" />,
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  download: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14" />,
+  upload: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14" />
 };
 
 export function Icon({

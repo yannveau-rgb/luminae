@@ -4,6 +4,9 @@
 
 import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, inputCls } from './parts';
+import { Button } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { cn } from '@/lib/utils';
 
 export interface WebhookSettings {
   url: string;
@@ -112,12 +115,12 @@ export function WebhooksPanel() {
 
       <div className="space-y-5">
         <Card>
-          <div className="flex items-center justify-between pb-4 border-b border-mist-200">
+          <div className="flex items-center justify-between border-b border-mist-200 pb-4">
             <div>
               <h2 className="text-sm font-semibold text-ink">Statut du Webhook Sortant</h2>
               <p className="text-xs text-ink-500">Transmettre les événements vers votre serveur ou plateforme d’automatisation.</p>
             </div>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={settings.enabled}
@@ -155,7 +158,7 @@ export function WebhooksPanel() {
                   value={settings.secret}
                   onChange={(e) => setSettings((s) => ({ ...s, secret: e.target.value }))}
                 />
-                <button
+                <Button
                   type="button"
                   onClick={() =>
                     setSettings((s) => ({
@@ -163,28 +166,23 @@ export function WebhooksPanel() {
                       secret: 'whsec_' + Math.random().toString(36).substring(2, 15)
                     }))
                   }
-                  className="rounded-xl border border-mist-300 px-3 text-xs font-medium text-ink-600 hover:bg-mist-100 transition whitespace-nowrap"
+                  className="shrink-0 self-start"
                 >
+                  <Icon name="refresh" className="h-3.5 w-3.5" />
                   Régénérer
-                </button>
+                </Button>
               </div>
             </Field>
           </div>
 
           <div className="mt-4 flex items-center gap-3">
-            <button
-              type="button"
-              onClick={testWebhook}
-              disabled={testBusy || !settings.url}
-              className="rounded-xl border border-mist-300 bg-mist-50 px-4 py-2 text-xs font-semibold text-ink transition hover:bg-mist-100 disabled:opacity-50"
-            >
-              {testBusy ? 'Envoi du ping…' : '🚀 Envoyer un payload de test'}
-            </button>
+            <Button type="button" size="sm" onClick={testWebhook} loading={testBusy} disabled={testBusy || !settings.url}>
+              {!testBusy && <Icon name="send" className="h-3.5 w-3.5" />}
+              {testBusy ? 'Envoi du ping…' : 'Envoyer un payload de test'}
+            </Button>
             {testResult && (
               <span
-                className={`text-xs font-medium ${
-                  testResult.success ? 'text-lagoon-600' : 'text-coral-600'
-                }`}
+                className={cn('text-xs font-medium', testResult.success ? 'text-lagoon-700' : 'text-coral-600')}
               >
                 {testResult.message}
               </span>
@@ -200,13 +198,14 @@ export function WebhooksPanel() {
               return (
                 <label
                   key={evt.id}
-                  className={`flex items-center justify-between rounded-xl border p-3 cursor-pointer transition ${
-                    active ? 'border-lagoon-300 bg-lagoon-50/50' : 'border-mist-200 bg-white hover:bg-mist-50/50'
-                  }`}
+                  className={cn(
+                    'flex cursor-pointer items-center justify-between rounded-lg border p-3 transition-colors',
+                    active ? 'border-lagoon-200/80 bg-lagoon-50' : 'border-mist-200 bg-white hover:bg-mist-50'
+                  )}
                 >
                   <div>
-                    <p className="text-xs font-bold text-ink">{evt.id}</p>
-                    <p className="text-[11px] text-ink-500">{evt.label}</p>
+                    <p className="font-mono text-xs font-semibold text-ink">{evt.id}</p>
+                    <p className="text-2xs text-ink-500">{evt.label}</p>
                   </div>
                   <input
                     type="checkbox"

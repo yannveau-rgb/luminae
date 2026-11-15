@@ -551,7 +551,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           )}
         </div>
 
-        <div className="flex items-center justify-between gap-2 px-2 pb-2 pt-1">
+        {/* Peut passer sur deux lignes quand la conversation est étroite (panneau
+            de contexte ou co-écran ouverts) plutôt que de faire chevaucher les boutons. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 pt-1">
           <div className="flex min-w-0 items-center gap-0.5">
             {onToggleNoteMode && (
               <div role="group" aria-label="Destinataire" className="mr-1 inline-flex rounded-lg bg-mist-100 p-0.5">
@@ -614,12 +616,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               )}
             >
               <Icon name="mic" className="h-3.5 w-3.5" />
-              <span className="hidden 2xl:inline">{transcribing ? 'Transcription…' : isRecording ? 'Arrêter' : 'Dicter'}</span>
+              {transcribing && <span>Transcription…</span>}
             </button>
             {uploading && <span className="ml-1 text-2xs font-medium text-lagoon-700">Envoi du fichier…</span>}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="ml-auto flex shrink-0 items-center gap-1">
             {charCount > 0 && <span className="hidden text-2xs tabular-nums text-ink-500 md:inline">{charCount} car.</span>}
 
             {onRunCopilot && !noteMode && (

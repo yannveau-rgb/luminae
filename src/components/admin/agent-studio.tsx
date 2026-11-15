@@ -10,7 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
 import { Badge, Button, Card, Field, InfoHint, Input, Notice, Section, Select, Skeleton, Switch, Textarea } from '@/components/ui';
 import { BotOrb } from '@/components/widget/parts';
 import { cn } from '@/lib/utils';
@@ -24,7 +24,7 @@ const DRAFT_KEY = 'luminae:agent-draft';
 const TONE_PRESETS = [
   {
     id: 'warm',
-    emoji: '🤝',
+    icon: 'user' as IconName,
     label: 'Chaleureux',
     vibe: 'Chaleureux, bienveillant, dynamique et souriant',
     tone: 'casual' as const,
@@ -32,7 +32,7 @@ const TONE_PRESETS = [
   },
   {
     id: 'pro',
-    emoji: '👔',
+    icon: 'shield' as IconName,
     label: 'Professionnel',
     vibe: 'Expert, courtois, rassurant et rigoureux',
     tone: 'formal' as const,
@@ -40,7 +40,7 @@ const TONE_PRESETS = [
   },
   {
     id: 'direct',
-    emoji: '⚡',
+    icon: 'canned' as IconName,
     label: 'Direct',
     vibe: 'Concis, rapide, axé sur les faits et les solutions',
     tone: 'casual' as const,
@@ -48,7 +48,7 @@ const TONE_PRESETS = [
   },
   {
     id: 'sales',
-    emoji: '🛍️',
+    icon: 'megaphone' as IconName,
     label: 'Conseil commercial',
     vibe: 'Conseiller commercial enthousiaste, met en avant les produits et les promotions',
     tone: 'casual' as const,
@@ -305,7 +305,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
   return (
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 space-y-4">
-        {!inWorkspace && <h1 className="font-display text-xl font-bold text-ink">Agent IA</h1>}
+        {!inWorkspace && <h1 className="font-display text-title font-semibold text-ink">Agent IA</h1>}
 
         {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
@@ -419,15 +419,13 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
                       )}
                       aria-pressed={active}
                     >
-                      <span aria-hidden className="text-base leading-none">
-                        {p.emoji}
-                      </span>
+                      <Icon name={p.icon} className={cn('h-4 w-4', active ? 'text-lagoon-600' : 'text-ink-400')} />
                       <span className={cn('text-xs font-semibold', active ? 'text-lagoon-700' : 'text-ink')}>{p.label}</span>
                     </button>
                   );
                 })}
               </div>
-              <p className="mt-1.5 text-[11px] text-ink-400">
+              <p className="mt-1.5 text-2xs text-ink-500">
                 Vous pouvez affiner librement l’ambiance ci-dessous ; ces choix ne sont pas figés.
               </p>
             </div>
@@ -466,7 +464,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
               </Field>
             </div>
 
-            <div className="rounded-lg border border-mist-200 bg-mist-50/60 px-3 py-2">
+            <div className="rounded-lg border border-mist-200 bg-mist-50 px-3 py-2">
               <Switch
                 checked={draft.small_talk_enabled}
                 onChange={(v) => set('small_talk_enabled', v)}
@@ -497,7 +495,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
                 onChange={(e) => set('company_description', e.target.value)}
                 placeholder="Marque française éco-responsable créée en 2022. Livraison sous 48 h, retours gratuits sous 30 jours."
               />
-              <p className="mt-1 text-right text-[10.5px] text-ink-400">{(draft.company_description ?? '').length}/1000</p>
+              <p className="mt-1 text-right text-2xs text-ink-500">{(draft.company_description ?? '').length}/1000</p>
             </Field>
 
             <Field
@@ -513,7 +511,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
                 onChange={(e) => set('custom_instructions', e.target.value)}
                 placeholder="Ne jamais promettre de remboursement sans retour du colis. Toujours mentionner la livraison offerte dès 50 €."
               />
-              <p className="mt-1 text-right text-[10.5px] text-ink-400">{(draft.custom_instructions ?? '').length}/1500</p>
+              <p className="mt-1 text-right text-2xs text-ink-500">{(draft.custom_instructions ?? '').length}/1500</p>
             </Field>
 
             <Notice kind="info">
@@ -601,7 +599,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
             className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors hover:bg-mist-50 sm:px-5"
           >
             <div>
-              <h2 className="flex items-center gap-2 text-[13px] font-semibold text-ink">
+              <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
                 Réglages avancés
                 <Badge tone="neutral">rarement nécessaires</Badge>
               </h2>
@@ -634,7 +632,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
                       {draft.rag_threshold.toFixed(2)}
                     </span>
                   </div>
-                  <p className="mt-1 text-[10.5px] text-ink-400">Valeur par défaut : 0,35.</p>
+                  <p className="mt-1 text-2xs text-ink-500">Valeur par défaut : 0,35.</p>
                 </Field>
 
                 <Field
@@ -652,7 +650,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
                     aria-invalid={!!errors.rag_top_k}
                     onChange={(e) => set('rag_top_k', Number(e.target.value))}
                   />
-                  <p className="mt-1 text-[10.5px] text-ink-400">Valeur par défaut : 4.</p>
+                  <p className="mt-1 text-2xs text-ink-500">Valeur par défaut : 4.</p>
                 </Field>
               </div>
 
@@ -697,12 +695,12 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
           <div className="flex items-center gap-3">
             <BotOrb size={36} accent={draft.accent_color} glow />
             <div className="min-w-0">
-              <p className="truncate font-display text-sm font-bold text-ink">{draft.bot_name || 'Sans nom'}</p>
-              <p className="truncate text-[11px] text-ink-500">{draft.company_name || 'Entreprise non renseignée'}</p>
+              <p className="truncate text-sm font-semibold text-ink">{draft.bot_name || 'Sans nom'}</p>
+              <p className="truncate text-2xs text-ink-500">{draft.company_name || 'Entreprise non renseignée'}</p>
             </div>
           </div>
 
-          <dl className="mt-3 space-y-2 border-t border-mist-200 pt-3 text-[11.5px]">
+          <dl className="mt-3 space-y-2 border-t border-mist-200 pt-3 text-xs">
             <div className="flex items-center justify-between gap-2">
               <dt className="text-ink-500">Ton</dt>
               <dd className="font-medium text-ink">
@@ -733,11 +731,11 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
           </dl>
 
           <div className="mt-3 border-t border-mist-200 pt-3">
-            <p className="text-[10.5px] font-semibold uppercase tracking-wide text-ink-400">Message d’accueil</p>
-            <div className="mt-1.5 rounded-lg rounded-tl-sm bg-mist-50 p-2.5 text-[11.5px] leading-relaxed text-ink-700">
-              {draft.welcome_message || <span className="text-ink-400">Aucun message défini.</span>}
+            <p className="text-2xs font-semibold uppercase tracking-wider text-ink-500">Message d’accueil</p>
+            <div className="mt-1.5 rounded-lg rounded-tl-sm bg-mist-50 p-2.5 text-xs leading-relaxed text-ink-700">
+              {draft.welcome_message || <span className="text-ink-500">Aucun message défini.</span>}
             </div>
-            <p className="mt-1.5 flex items-center gap-1 text-[10.5px] text-ink-400">
+            <p className="mt-1.5 flex items-center gap-1 text-2xs text-ink-500">
               <InfoHint text="Aperçu du texte réellement envoyé au widget. Les réponses de l’agent dépendent de la base de connaissances et se testent dans « Tester l’agent »." />
               Texte affiché tel quel, sans simulation de réponse.
             </p>
@@ -746,7 +744,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
 
         <Card className="p-4">
           <h3 className="text-xs font-semibold text-ink">Vérifier avant publication</h3>
-          <p className="mt-1 text-[11px] leading-relaxed text-ink-500">
+          <p className="mt-1 text-2xs leading-relaxed text-ink-500">
             Posez une question réelle : le test utilise le moteur IA et la configuration choisie, puis affiche les
             sources utilisées.
           </p>

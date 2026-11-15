@@ -9,7 +9,8 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Card, EmptyState, Field, FormNotice, SaveButton, SkeletonList, inputCls } from './parts';
-import { Badge } from '@/components/ui';
+import { Badge, Button, IconButton } from '@/components/ui';
+import { Icon } from '@/components/icons';
 import { cn, timeAgo } from '@/lib/utils';
 import type { ParsedArticle } from '@/lib/knowledge-importer';
 
@@ -129,7 +130,7 @@ export function ArticlesPanel() {
         setPreviewTab('edit');
         setNotice({
           kind: 'ok',
-          text: '✨ Brouillon généré par Mistral pour combler cette lacune documentaire. Vérifiez et enregistrez !'
+          text: 'Brouillon généré par Mistral pour combler cette lacune documentaire. Vérifiez et enregistrez !'
         });
       }
     } catch {}
@@ -195,17 +196,17 @@ export function ArticlesPanel() {
       if (res.ok) {
         if (mode === 'improve' && data.result) {
           setForm({ ...form, content: data.result });
-          setNotice({ kind: 'ok', text: '✨ Article amélioré et structuré avec succès par l’IA Mistral.' });
+          setNotice({ kind: 'ok', text: 'Article amélioré et structuré avec succès par l’IA Mistral.' });
         } else if (mode === 'faq' && data.result) {
           setForm({ ...form, content: `${form.content.trim()}\n\n---\n\n## ❓ Questions Fréquentes Associées\n\n${data.result}` });
-          setNotice({ kind: 'ok', text: '💡 FAQ générée et ajoutée à l’article.' });
+          setNotice({ kind: 'ok', text: 'FAQ générée et ajoutée à l’article.' });
         } else if (mode === 'tags') {
           setForm({
             ...form,
             category: data.category || form.category,
             tags: data.tags ? (form.tags ? `${form.tags}, ${data.tags}` : data.tags) : form.tags
           });
-          setNotice({ kind: 'ok', text: '🏷️ Catégorie et mots-clés suggérés avec succès.' });
+          setNotice({ kind: 'ok', text: 'Catégorie et mots-clés suggérés avec succès.' });
         }
       } else {
         setNotice({ kind: 'error', text: data.error || 'Erreur lors de l’assistance IA.' });
@@ -332,7 +333,7 @@ export function ArticlesPanel() {
       if (res.ok) {
         setNotice({
           kind: 'ok',
-          text: `🎉 ${j.count} articles importés avec succès (${j.indexed} indexés pour la recherche sémantique).`
+          text: `${j.count} articles importés avec succès (${j.indexed} indexés pour la recherche sémantique).`
         });
         setImporter(null);
         load();
@@ -388,7 +389,7 @@ export function ArticlesPanel() {
       if (res.ok) {
         setNotice({
           kind: 'ok',
-          text: `🎉 ${j.count} articles importés et indexés depuis le web !`
+          text: `${j.count} articles importés et indexés depuis le web !`
         });
         setUrlModalOpen(false);
         setUrlResults(null);
@@ -415,10 +416,10 @@ export function ArticlesPanel() {
   // ── VUE 1 : Formulaire d'édition/création d'un article unique ──────────────
   if (form) {
     return (
-      <form onSubmit={save} className="space-y-4 animate-fade-in">
+      <form onSubmit={save} className="animate-fade-in space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="font-display text-base font-bold tracking-tight text-ink">
+            <h2 className="text-sm font-semibold text-ink">
               {form.id ? 'Modifier l’article' : 'Nouvel article de connaissances'}
             </h2>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-500">
@@ -426,20 +427,16 @@ export function ArticlesPanel() {
             </p>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setForm(null)}
-              className="rounded-xl border border-mist-300 bg-white px-3.5 py-2 text-xs font-semibold text-ink-600 transition hover:bg-mist"
-            >
+            <Button type="button" onClick={() => setForm(null)}>
               Annuler
-            </button>
+            </Button>
             <SaveButton busy={busy} label={form.id ? 'Mettre à jour' : 'Enregistrer & Indexer'} />
           </div>
         </div>
 
         <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
-        <Card className="p-5 space-y-4">
+        <Card className="space-y-4 p-5">
           <Field label="Titre de l'article" required hint="Formulez un titre explicite (ex: Comment effectuer un retour sous 14 jours ?)">
             <input
               className={inputCls}
@@ -469,71 +466,73 @@ export function ArticlesPanel() {
             </Field>
           </div>
 
-          {/* ✨ Assistant IA Mistral pour la rédaction */}
-          <div className="rounded-2xl border border-aurora-300/80 bg-gradient-to-r from-aurora-100/50 via-white to-lagoon-50/40 p-3.5">
+          {/* Assistant IA Mistral pour la rédaction */}
+          <div className="rounded-lg border border-mist-200 bg-mist-50 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-aurora-300/60 text-xs">
-                  ✨
+                <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-aurora-100 text-aurora-600">
+                  <Icon name="sparkles" className="h-3.5 w-3.5" />
                 </span>
-                <span className="font-display text-xs font-bold text-ink">
-                  Assistant IA Mistral
-                </span>
+                <span className="text-ui font-semibold text-ink">Assistant IA Mistral</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
-                <button
+                <Button
                   type="button"
+                  size="sm"
                   disabled={!form.content.trim() || aiBusy !== null}
+                  loading={aiBusy === 'improve'}
                   onClick={() => runAiAssist('improve')}
-                  className="inline-flex items-center gap-1 rounded-xl bg-white border border-aurora-300 px-2.5 py-1 text-xs font-semibold text-lagoon-700 shadow-sm transition hover:bg-aurora-100 disabled:opacity-40"
                 >
-                  {aiBusy === 'improve' ? '✨ Structuration…' : '✨ Structurer & Polir'}
-                </button>
-                <button
+                  {aiBusy === 'improve' ? 'Structuration…' : 'Structurer & Polir'}
+                </Button>
+                <Button
                   type="button"
+                  size="sm"
                   disabled={!form.content.trim() || aiBusy !== null}
+                  loading={aiBusy === 'faq'}
                   onClick={() => runAiAssist('faq')}
-                  className="inline-flex items-center gap-1 rounded-xl bg-white border border-aurora-300 px-2.5 py-1 text-xs font-semibold text-lagoon-700 shadow-sm transition hover:bg-aurora-100 disabled:opacity-40"
                 >
-                  {aiBusy === 'faq' ? '💡 Génération…' : '💡 Générer FAQ associée'}
-                </button>
-                <button
+                  {aiBusy === 'faq' ? 'Génération…' : 'Générer FAQ associée'}
+                </Button>
+                <Button
                   type="button"
+                  size="sm"
                   disabled={!form.content.trim() || aiBusy !== null}
+                  loading={aiBusy === 'tags'}
                   onClick={() => runAiAssist('tags')}
-                  className="inline-flex items-center gap-1 rounded-xl bg-white border border-aurora-300 px-2.5 py-1 text-xs font-semibold text-lagoon-700 shadow-sm transition hover:bg-aurora-100 disabled:opacity-40"
                 >
-                  {aiBusy === 'tags' ? '🏷️ Analyse…' : '🏷️ Suggérer Catégorie & Tags'}
-                </button>
+                  {aiBusy === 'tags' ? 'Analyse…' : 'Suggérer Catégorie & Tags'}
+                </Button>
               </div>
             </div>
           </div>
 
           {/* Éditeur avec barre d'outils Markdown et onglets Mode Édition / Prévisualisation */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="mb-1.5 flex items-center justify-between">
               <span className="text-xs font-semibold text-ink-700">Contenu de l&apos;article</span>
-              <div className="flex items-center rounded-xl border border-mist-300 bg-mist-50 p-0.5 text-xs">
+              <div className="flex items-center gap-0.5 rounded-lg bg-mist-200/70 p-0.5 text-xs">
                 <button
                   type="button"
                   onClick={() => setPreviewTab('edit')}
                   className={cn(
-                    'rounded-lg px-3 py-1 font-medium transition',
-                    previewTab === 'edit' ? 'bg-white text-ink shadow-sm' : 'text-ink-500 hover:text-ink'
+                    'inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors',
+                    previewTab === 'edit' ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
                   )}
                 >
-                  ✏️ Rédiger
+                  <Icon name="edit" className="h-3.5 w-3.5" />
+                  Rédiger
                 </button>
                 <button
                   type="button"
                   onClick={() => setPreviewTab('preview')}
                   className={cn(
-                    'rounded-lg px-3 py-1 font-medium transition',
-                    previewTab === 'preview' ? 'bg-white text-ink shadow-sm' : 'text-ink-500 hover:text-ink'
+                    'rounded-md px-3 py-1 font-medium transition-colors',
+                    previewTab === 'preview' ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
                   )}
                 >
-                  👁️ Aperçu direct
+                  Aperçu direct
                 </button>
               </div>
             </div>
@@ -541,11 +540,11 @@ export function ArticlesPanel() {
             {previewTab === 'edit' ? (
               <div className="space-y-1.5">
                 {/* Barre d'outils Markdown */}
-                <div className="flex flex-wrap items-center gap-1 rounded-xl border border-mist-200 bg-mist-50/80 p-1.5 text-xs text-ink-600">
+                <div className="flex flex-wrap items-center gap-1 rounded-lg border border-mist-200 bg-mist-50 p-1.5 text-xs text-ink-600">
                   <button
                     type="button"
                     onClick={() => insertMarkdown('## ')}
-                    className="rounded-lg px-2 py-1 font-bold hover:bg-white hover:shadow-sm"
+                    className="rounded-lg px-2 py-1 font-semibold transition-colors hover:bg-mist-100"
                     title="Titre H2"
                   >
                     H2
@@ -553,7 +552,7 @@ export function ArticlesPanel() {
                   <button
                     type="button"
                     onClick={() => insertMarkdown('### ')}
-                    className="rounded-lg px-2 py-1 font-bold hover:bg-white hover:shadow-sm"
+                    className="rounded-lg px-2 py-1 font-semibold transition-colors hover:bg-mist-100"
                     title="Titre H3"
                   >
                     H3
@@ -561,24 +560,26 @@ export function ArticlesPanel() {
                   <button
                     type="button"
                     onClick={() => insertMarkdown('**', '**')}
-                    className="rounded-lg px-2 py-1 font-bold hover:bg-white hover:shadow-sm"
+                    className="rounded-lg px-2 py-1 font-semibold transition-colors hover:bg-mist-100"
                     title="Gras"
+                    aria-label="Gras"
                   >
                     B
                   </button>
                   <button
                     type="button"
                     onClick={() => insertMarkdown('*', '*')}
-                    className="rounded-lg px-2 py-1 italic hover:bg-white hover:shadow-sm"
+                    className="rounded-lg px-2 py-1 italic transition-colors hover:bg-mist-100"
                     title="Italique"
+                    aria-label="Italique"
                   >
                     I
                   </button>
-                  <span className="h-4 w-px bg-mist-300 mx-1" />
+                  <span className="mx-1 h-4 w-px bg-mist-300" aria-hidden />
                   <button
                     type="button"
                     onClick={() => insertMarkdown('- ')}
-                    className="rounded-lg px-2 py-1 hover:bg-white hover:shadow-sm"
+                    className="rounded-lg px-2 py-1 transition-colors hover:bg-mist-100"
                     title="Liste à puces"
                   >
                     • Liste
@@ -586,7 +587,7 @@ export function ArticlesPanel() {
                   <button
                     type="button"
                     onClick={() => insertMarkdown('1. ')}
-                    className="rounded-lg px-2 py-1 hover:bg-white hover:shadow-sm"
+                    className="rounded-lg px-2 py-1 transition-colors hover:bg-mist-100"
                     title="Liste numérotée"
                   >
                     1. Numéroté
@@ -594,18 +595,20 @@ export function ArticlesPanel() {
                   <button
                     type="button"
                     onClick={() => insertMarkdown('> 💡 ')}
-                    className="rounded-lg px-2 py-1 hover:bg-white hover:shadow-sm"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors hover:bg-mist-100"
                     title="Encadré d'information"
                   >
-                    💡 Info
+                    <Icon name="info" className="h-3.5 w-3.5" />
+                    Info
                   </button>
                   <button
                     type="button"
                     onClick={() => insertMarkdown('> ⚠️ ')}
-                    className="rounded-lg px-2 py-1 hover:bg-white hover:shadow-sm"
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors hover:bg-mist-100"
                     title="Avertissement"
                   >
-                    ⚠️ Alerte
+                    <Icon name="alert" className="h-3.5 w-3.5" />
+                    Alerte
                   </button>
                 </div>
 
@@ -620,9 +623,9 @@ export function ArticlesPanel() {
                 />
               </div>
             ) : (
-              <div className="min-h-[320px] rounded-2xl border border-mist-300 bg-white p-5 leading-relaxed text-xs text-ink shadow-inner space-y-2.5">
-                <h3 className="font-display text-base font-bold text-ink mb-3">{form.title || 'Titre de l’article'}</h3>
-                <div className="whitespace-pre-wrap font-sans text-xs text-ink-800 leading-relaxed">
+              <div className="min-h-[320px] space-y-2.5 rounded-lg border border-mist-300 bg-white p-5 text-xs leading-relaxed text-ink">
+                <h3 className="mb-3 text-sm font-semibold text-ink">{form.title || 'Titre de l’article'}</h3>
+                <div className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink-800">
                   {form.content || 'Aucun contenu rédigé.'}
                 </div>
               </div>
@@ -636,11 +639,9 @@ export function ArticlesPanel() {
   // ── VUE 2 : Importer un fichier / document complet ────────────────────────
   if (importer) {
     return (
-      <div className="space-y-5 animate-fade-in">
+      <div className="animate-fade-in space-y-5">
         <div>
-          <h2 className="font-display text-base font-bold tracking-tight text-ink">
-            Importer un document
-          </h2>
+          <h2 className="text-sm font-semibold text-ink">Importer un document</h2>
           <p className="mt-1 max-w-2xl text-xs leading-relaxed text-ink-500">
             Déposez un document complet (.md, .json, .csv, .txt) pour le convertir et l’indexer dans la base de connaissances.
           </p>
@@ -656,16 +657,14 @@ export function ArticlesPanel() {
               onDragLeave={() => setDragActive(false)}
               onDrop={handleDrop}
               className={cn(
-                'flex flex-col items-center justify-center rounded-2xl border-2 border-dashed p-10 transition',
-                dragActive ? 'border-lagoon-500 bg-lagoon-50/50' : 'border-mist-300 bg-mist-50/50 hover:border-mist-400'
+                'flex flex-col items-center justify-center rounded-xl border-2 border-dashed p-10 transition-colors',
+                dragActive ? 'border-lagoon-500 bg-lagoon-50' : 'border-mist-300 bg-mist-50 hover:border-mist-400'
               )}
             >
-              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-lagoon-100 text-2xl text-lagoon-700">
-                📄
+              <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-lagoon-50 text-lagoon-600">
+                <Icon name="prechat" className="h-5 w-5" />
               </div>
-              <p className="mt-4 font-display text-base font-bold text-ink">
-                Glissez-déposez votre document ici
-              </p>
+              <p className="mt-4 text-sm font-semibold text-ink">Glissez-déposez votre document ici</p>
               <p className="mt-1 text-xs text-ink-500">
                 Formats acceptés : Markdown (<code className="rounded bg-white px-1">.md</code>), JSON (<code className="rounded bg-white px-1">.json</code>), CSV (<code className="rounded bg-white px-1">.csv</code>), Texte brut (<code className="rounded bg-white px-1">.txt</code>)
               </p>
@@ -682,39 +681,36 @@ export function ArticlesPanel() {
                 className="hidden"
               />
 
-              <button
+              <Button
                 type="button"
+                variant="primary"
                 onClick={() => fileInputRef.current?.click()}
                 disabled={busy}
-                className="mt-5 inline-flex items-center gap-2 rounded-xl bg-lagoon-600 px-5 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                className="mt-5"
               >
                 Parcourir mes fichiers…
-              </button>
+              </Button>
             </div>
             <div className="mt-4">
-              <button
-                type="button"
-                onClick={() => setImporter(null)}
-                className="text-xs text-ink-500 hover:text-ink underline"
-              >
+              <Button type="button" variant="ghost" size="sm" onClick={() => setImporter(null)}>
                 Annuler et retourner aux articles
-              </button>
+              </Button>
             </div>
           </Card>
         )}
 
         {importer.stage === 'preview' && (
-          <Card className="p-6 space-y-4">
-            <div className="flex items-center justify-between border-b border-mist-200 pb-3">
+          <Card className="space-y-4 p-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist-200 pb-3">
               <div>
-                <p className="font-display text-sm font-bold text-ink">
+                <p className="text-sm font-semibold text-ink">
                   Aperçu : {importer.articles.length} article(s) détecté(s)
                 </p>
                 <p className="text-xs text-ink-500">Source : {importer.fileName}</p>
               </div>
 
               <div className="flex items-center gap-3">
-                <label className="flex items-center gap-2 text-xs text-ink-700 cursor-pointer">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
                   <input
                     type="radio"
                     name="importMode"
@@ -725,7 +721,7 @@ export function ArticlesPanel() {
                   />
                   <span>Ajouter aux existants</span>
                 </label>
-                <label className="flex items-center gap-2 text-xs text-ink-700 cursor-pointer">
+                <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
                   <input
                     type="radio"
                     name="importMode"
@@ -734,41 +730,31 @@ export function ArticlesPanel() {
                     onChange={() => setImporter({ ...importer, mode: 'replace' })}
                     className="accent-lagoon-600"
                   />
-                  <span className="text-coral-600 font-semibold">Remplacer toute la base</span>
+                  <span className="font-semibold text-coral-600">Remplacer toute la base</span>
                 </label>
               </div>
             </div>
 
-            <div className="max-h-80 overflow-y-auto space-y-2 pr-1">
+            <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
               {importer.articles.map((art, idx) => (
-                <div key={idx} className="rounded-xl border border-mist-200 bg-mist-50/50 p-3 text-xs">
-                  <div className="flex items-center justify-between mb-1">
-                    <span className="font-bold text-ink">{art.title}</span>
-                    <span className="rounded bg-white px-2 py-0.5 text-[10px] font-medium text-ink-500 border border-mist-200">
-                      {art.category || 'Général'}
-                    </span>
+                <div key={idx} className="rounded-lg border border-mist-200 bg-mist-50 p-3 text-xs">
+                  <div className="mb-1 flex items-center justify-between gap-2">
+                    <span className="font-semibold text-ink">{art.title}</span>
+                    <Badge>{art.category || 'Général'}</Badge>
                   </div>
-                  <p className="text-ink-600 line-clamp-2">{art.content}</p>
+                  <p className="line-clamp-2 text-ink-600">{art.content}</p>
                 </div>
               ))}
             </div>
 
-            <div className="flex items-center justify-end gap-3 pt-3 border-t border-mist-200">
-              <button
-                type="button"
-                onClick={() => setImporter(null)}
-                className="rounded-xl border border-mist-300 px-4 py-2 text-xs font-semibold text-ink-600 hover:bg-mist"
-              >
+            <div className="flex items-center justify-end gap-3 border-t border-mist-200 pt-3">
+              <Button type="button" onClick={() => setImporter(null)}>
                 Annuler
-              </button>
-              <button
-                type="button"
-                onClick={executeImport}
-                disabled={busy}
-                className="rounded-xl bg-lagoon-600 px-5 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
-              >
-                Importer {importer.articles.length} article(s) &rarr;
-              </button>
+              </Button>
+              <Button type="button" variant="primary" onClick={executeImport} disabled={busy}>
+                Importer {importer.articles.length} article(s)
+                <Icon name="arrow-right" className="h-3.5 w-3.5" />
+              </Button>
             </div>
           </Card>
         )}
@@ -797,25 +783,25 @@ export function ArticlesPanel() {
               Recherche sémantique à jour
             </Badge>
           )}
-          <span className="text-[11px] text-ink-500">
+          <span className="text-2xs text-ink-500">
             {articles.length - unindexedCount}/{articles.length} article{articles.length > 1 ? 's' : ''} indexé
             {articles.length - unindexedCount > 1 ? 's' : ''}
           </span>
           {latestUpdate && (
-            <span className="text-[11px] text-ink-400">
+            <span className="text-2xs text-ink-500">
               Dernière modification : {new Date(latestUpdate).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
             </span>
           )}
-          <span className="text-[11px] text-ink-400">
+          <span className="text-2xs text-ink-500">
             L’indexation est vérifiée à chaque chargement depuis la base.
           </span>
         </div>
       )}
 
-      <div className="mt-3 mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="mb-4 mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-xs font-medium text-ink-500">
           {loading
-            ? 'Indexation en cours…'
+            ? 'Chargement…'
             : `${articles.length} article${articles.length > 1 ? 's' : ''}` +
               (unindexedCount > 0 ? ` · ${unindexedCount} non indexé${unindexedCount > 1 ? 's' : ''}` : '')}
         </p>
@@ -823,42 +809,39 @@ export function ArticlesPanel() {
         <div className="flex flex-wrap items-center gap-2">
           {/* Bouton d'exportation */}
           {articles.length > 0 && (
-            <button
-              onClick={exportKnowledgeBase}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-2 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist hover:border-mist-400 active:scale-95"
-              title="Exporter tous les articles au format JSON"
-            >
-              <span>📤</span>
-              <span>Exporter</span>
-            </button>
+            <Button size="sm" onClick={exportKnowledgeBase} title="Exporter tous les articles au format JSON">
+              <Icon name="download" className="h-3.5 w-3.5" />
+              Exporter
+            </Button>
           )}
 
-          {/* Bouton Détecteur de Lacunes IA (Knowledge Gaps) */}
-          <button
+          {/* Détecteur de lacunes (repérage lexical ; l'IA n'intervient que pour rédiger le brouillon) */}
+          <Button
             type="button"
+            size="sm"
             onClick={openKnowledgeGaps}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-sun-300 bg-sun-50 px-3.5 py-2 text-xs font-semibold text-sun-700 shadow-sm transition hover:bg-sun-100 active:scale-95"
             title="Identifier les questions visiteurs ayant déclenché une escalade ou un vote négatif"
           >
-            <span>🧠</span>
-            <span>Lacunes IA</span>
-          </button>
+            <Icon name="search" className="h-3.5 w-3.5" />
+            Lacunes
+          </Button>
 
           {/* Bouton d'importation IA depuis un site web ou une FAQ */}
-          <button
+          <Button
             type="button"
+            size="sm"
             onClick={() => {
               setUrlModalOpen(true);
               setUrlResults(null);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-aurora-300 bg-aurora-100/80 px-3.5 py-2 text-xs font-semibold text-lagoon-700 shadow-sm transition hover:bg-aurora-100 hover:border-aurora-400 active:scale-95"
           >
-            <span>🌐</span>
-            <span>Importer par URL</span>
-          </button>
+            <Icon name="globe" className="h-3.5 w-3.5" />
+            Importer par URL
+          </Button>
 
           {/* Bouton d'import de document complet */}
-          <button
+          <Button
+            size="sm"
             onClick={() => {
               setImporter({
                 stage: 'upload',
@@ -869,36 +852,34 @@ export function ArticlesPanel() {
               });
               setNotice(null);
             }}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3.5 py-2 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist hover:border-mist-400 active:scale-95"
           >
-            <span>📥</span>
-            <span>Déposer un document</span>
-          </button>
+            <Icon name="upload" className="h-3.5 w-3.5" />
+            Déposer un document
+          </Button>
 
           {unindexedCount > 0 && (
-            <button
-              onClick={reindex}
-              disabled={busy}
-              className="rounded-xl border border-lagoon-300 bg-lagoon-50 px-3.5 py-2 text-xs font-semibold text-lagoon-700 transition hover:bg-lagoon-100 disabled:opacity-50"
-            >
-              ⚡ Régénérer les index ({unindexedCount})
-            </button>
+            <Button size="sm" onClick={reindex} disabled={busy}>
+              <Icon name="refresh" className="h-3.5 w-3.5" />
+              Régénérer les index ({unindexedCount})
+            </Button>
           )}
 
-          <button
+          <Button
+            size="sm"
+            variant="primary"
             onClick={() => {
               setForm(EMPTY);
               setPreviewTab('edit');
               setNotice(null);
             }}
-            className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 active:scale-95"
           >
-            + Nouvel article
-          </button>
+            <Icon name="plus" className="h-3.5 w-3.5" />
+            Nouvel article
+          </Button>
         </div>
       </div>
 
-      {/* 🔍 Barre de Recherche en Direct & Filtres Catégories */}
+      {/* Barre de recherche en direct et filtres par catégorie */}
       {!loading && articles.length > 0 && (
         <div className="mb-4 space-y-2.5">
           <div className="relative">
@@ -907,32 +888,34 @@ export function ArticlesPanel() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Rechercher par mot-clé, question, tag ou titre…"
-              className="w-full rounded-2xl border border-mist-300 bg-white py-2.5 pl-10 pr-4 text-xs text-ink placeholder:text-ink-400 outline-none transition focus:border-lagoon-400 focus:ring-2 focus:ring-lagoon-400/20 shadow-sm"
+              aria-label="Rechercher dans les articles"
+              className={cn(inputCls, 'pl-9 pr-9 text-xs')}
             />
-            <span className="pointer-events-none absolute left-3.5 top-2.5 text-ink-400">
-              🔍
+            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400">
+              <Icon name="search" className="h-4 w-4" />
             </span>
             {searchQuery && (
-              <button
+              <IconButton
+                label="Effacer la recherche"
                 type="button"
                 onClick={() => setSearchQuery('')}
-                className="absolute right-3.5 top-2.5 text-xs text-ink-400 hover:text-ink"
+                className="absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2"
               >
-                ✕
-              </button>
+                <Icon name="close" className="h-3.5 w-3.5" />
+              </IconButton>
             )}
           </div>
 
-          {/* Pilules de Catégories */}
+          {/* Pilules de catégories */}
           <div className="flex flex-wrap items-center gap-1.5 text-xs">
             <button
               type="button"
               onClick={() => setSelectedCat('all')}
               className={cn(
-                'rounded-xl px-3 py-1 font-medium transition',
+                'rounded-lg px-3 py-1 font-medium transition-colors',
                 selectedCat === 'all'
-                  ? 'bg-ink text-white shadow-sm'
-                  : 'bg-white text-ink-600 border border-mist-300 hover:bg-mist'
+                  ? 'bg-ink text-white'
+                  : 'border border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
               )}
             >
               Tous ({articles.length})
@@ -943,10 +926,10 @@ export function ArticlesPanel() {
                 type="button"
                 onClick={() => setSelectedCat('unindexed')}
                 className={cn(
-                  'rounded-xl px-3 py-1 font-medium transition',
+                  'rounded-lg px-3 py-1 font-medium transition-colors',
                   selectedCat === 'unindexed'
-                    ? 'bg-coral-500 text-white shadow-sm'
-                    : 'bg-coral-50 text-coral-600 border border-coral-300 hover:bg-coral-100'
+                    ? 'bg-coral-600 text-white'
+                    : 'border border-coral-300/70 bg-coral-50 text-coral-600 hover:bg-coral-100'
                 )}
               >
                 Non indexés ({unindexedCount})
@@ -961,10 +944,10 @@ export function ArticlesPanel() {
                   type="button"
                   onClick={() => setSelectedCat(cat)}
                   className={cn(
-                    'rounded-xl px-3 py-1 font-medium transition',
+                    'rounded-lg px-3 py-1 font-medium transition-colors',
                     selectedCat === cat
-                      ? 'bg-lagoon-600 text-white shadow-sm'
-                      : 'bg-white text-ink-600 border border-mist-300 hover:bg-mist'
+                      ? 'bg-lagoon-600 text-white'
+                      : 'border border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
                   )}
                 >
                   {cat} ({count})
@@ -979,11 +962,12 @@ export function ArticlesPanel() {
 
       {!loading && articles.length === 0 && (
         <EmptyState
-          icon="📚"
+          icon={<Icon name="knowledge" className="h-5 w-5" />}
           title="Aucun article pour l'instant"
           description="Déposez vos documents d'entreprise (.md, .json, .csv) ou créez des articles manuellement pour que l'IA réponde précisément à vos clients."
           action={
-            <button
+            <Button
+              variant="primary"
               onClick={() =>
                 setImporter({
                   stage: 'upload',
@@ -993,29 +977,29 @@ export function ArticlesPanel() {
                   articles: []
                 })
               }
-              className="inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
             >
-              <span>📥 Déposer un document (.md, .json, .csv)</span>
-            </button>
+              <Icon name="prechat" className="h-3.5 w-3.5" />
+              Déposer un document (.md, .json, .csv)
+            </Button>
           }
         />
       )}
 
       {!loading && articles.length > 0 && filteredArticles.length === 0 && (
         <EmptyState
-          icon="🔎"
+          icon={<Icon name="search" className="h-5 w-5" />}
           title="Aucun article correspondant"
           description={`Aucun résultat ne correspond à votre recherche « ${searchQuery} ».`}
           action={
-            <button
+            <Button
+              size="sm"
               onClick={() => {
                 setSearchQuery('');
                 setSelectedCat('all');
               }}
-              className="rounded-xl border border-mist-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-ink-600 hover:bg-mist"
             >
               Réinitialiser les filtres
-            </button>
+            </Button>
           }
         />
       )}
@@ -1025,49 +1009,33 @@ export function ArticlesPanel() {
           {filteredArticles.map((a) => (
             <li
               key={a.id}
-              className="flex items-center gap-3 rounded-2xl border border-mist-300/80 bg-white p-4 shadow-panel transition hover:shadow-card-hover hover:border-mist-400"
+              className="flex items-center gap-3 rounded-xl border border-mist-300/70 bg-white p-4 shadow-card transition-colors hover:border-mist-400"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate text-sm font-bold text-ink">{a.title}</p>
-                  <span
-                    className={cn(
-                      'rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider',
-                      a.indexed ? 'bg-lagoon-100 text-lagoon-700' : 'bg-coral-50 text-coral-600 border border-coral-300'
-                    )}
-                  >
+                  <p className="truncate text-ui font-semibold text-ink">{a.title}</p>
+                  <Badge tone={a.indexed ? 'success' : 'danger'} dot>
                     {a.indexed ? 'Indexé' : 'Non indexé'}
-                  </span>
-                  {a.category && (
-                    <span className="rounded-full bg-mist-100 px-2 py-0.5 text-[11px] font-medium text-ink-600 border border-mist-200">
-                      {a.category}
-                    </span>
-                  )}
+                  </Badge>
+                  {a.category && <Badge>{a.category}</Badge>}
                   {a.tags && a.tags.length > 0 && (
-                    <span className="text-[11px] text-ink-400 font-mono">
-                      #{a.tags.slice(0, 3).join(' #')}
-                    </span>
+                    <span className="font-mono text-2xs text-ink-500">#{a.tags.slice(0, 3).join(' #')}</span>
                   )}
                 </div>
-                <p className="mt-1 text-xs text-ink-400">
-                  Modifié {timeAgo(a.updated_at)}
-                </p>
+                <p className="mt-1 text-xs text-ink-500">Modifié {timeAgo(a.updated_at)}</p>
               </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  onClick={() => startEdit(a.id)}
-                  disabled={busy}
-                  className="rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-lagoon-700 transition hover:bg-lagoon-50 hover:border-lagoon-300"
-                >
+              <div className="flex shrink-0 items-center gap-1.5">
+                <Button size="sm" onClick={() => startEdit(a.id)} disabled={busy}>
+                  <Icon name="edit" className="h-3.5 w-3.5" />
                   Modifier
-                </button>
-                <button
+                </Button>
+                <IconButton
+                  label="Supprimer l'article"
                   onClick={() => remove(a.id)}
-                  className="rounded-xl px-2.5 py-1.5 text-xs font-medium text-ink-400 transition hover:bg-coral-50 hover:text-coral-600"
-                  title="Supprimer l'article"
+                  className="hover:bg-coral-50 hover:text-coral-600"
                 >
-                  ✕
-                </button>
+                  <Icon name="trash" />
+                </IconButton>
               </div>
             </li>
           ))}
@@ -1076,36 +1044,33 @@ export function ArticlesPanel() {
 
       {/* ── MODALE D'IMPORTATION IA DEPUIS UNE URL ─────────────────────────── */}
       {urlModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/60 backdrop-blur-xs p-4 animate-fade-in">
-          <div className="w-full max-w-2xl rounded-3xl border border-mist-300 bg-white p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-mist-200 pb-3">
-              <div className="flex items-center gap-2">
-                <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-aurora-100 text-base">
-                  🌐
-                </div>
+        <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-ink-950/60 p-4 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Importer depuis un site web ou une FAQ existante"
+            className="max-h-[85vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-mist-300 bg-white p-6 shadow-panel"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-mist-200 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-aurora-100 text-aurora-600">
+                  <Icon name="globe" />
+                </span>
                 <div>
-                  <h3 className="font-display text-sm font-bold text-ink">
-                    Importer depuis un Site Web ou une FAQ existante
-                  </h3>
+                  <h3 className="text-sm font-semibold text-ink">Importer depuis un site web ou une FAQ existante</h3>
                   <p className="text-xs text-ink-500">
-                    L'IA Mistral scrape l'URL, extrait et découpe le contenu en articles prêts à l'emploi.
+                    Luminae récupère la page, puis l’IA (Mistral) la découpe en articles à relire avant publication.
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setUrlModalOpen(false)}
-                className="rounded-lg p-1 text-ink-400 hover:text-ink hover:bg-mist"
-              >
-                ✕
-              </button>
+              <IconButton label="Fermer" type="button" onClick={() => setUrlModalOpen(false)}>
+                <Icon name="close" />
+              </IconButton>
             </div>
 
             <form onSubmit={handleUrlCrawl} className="space-y-3">
               <label className="block">
-                <span className="mb-1 block text-xs font-bold text-ink">
-                  URL de la page web ou de la FAQ
-                </span>
+                <span className="mb-1.5 block text-xs font-semibold text-ink-700">URL de la page web ou de la FAQ</span>
                 <div className="flex items-center gap-2">
                   <input
                     type="url"
@@ -1114,152 +1079,136 @@ export function ArticlesPanel() {
                     placeholder="https://monsite.com/faq ou https://monsite.com/aide"
                     required
                     disabled={urlBusy}
-                    className="flex-1 rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs text-ink outline-none focus:border-lagoon-400 shadow-sm"
+                    className={cn(inputCls, 'flex-1 text-xs')}
                   />
-                  <button
-                    type="submit"
-                    disabled={urlBusy || !urlInput.trim()}
-                    className="inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-bold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50 shrink-0"
-                  >
+                  <Button type="submit" variant="primary" disabled={urlBusy || !urlInput.trim()} loading={urlBusy} className="shrink-0">
                     {urlBusy ? (
-                      <>
-                        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" />
-                        <span>Analyse IA…</span>
-                      </>
+                      'Analyse IA…'
                     ) : (
                       <>
-                        <span>✨</span>
-                        <span>Analyser & Extraire</span>
+                        <Icon name="sparkles" className="h-3.5 w-3.5" />
+                        Analyser & Extraire
                       </>
                     )}
-                  </button>
+                  </Button>
                 </div>
               </label>
             </form>
 
             {/* Aperçu des articles extraits */}
             {urlResults && (
-              <div className="space-y-3 pt-2 border-t border-mist-200 animate-slide-up">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs font-bold text-ink flex items-center gap-1.5">
-                    <span>🎉</span>
+              <div className="animate-slide-up space-y-3 border-t border-mist-200 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <Icon name="check" className="h-3.5 w-3.5 text-lagoon-600" />
                     <span>{urlResults.length} article(s) détecté(s) & structuré(s)</span>
                   </p>
-                    <button
-                      type="button"
-                      onClick={saveCrawledArticles}
-                      disabled={urlBusy}
-                      className="rounded-xl bg-gradient-to-r from-lagoon-600 to-lagoon-500 px-4 py-2 text-xs font-bold text-white shadow-sm hover:opacity-95 transition disabled:opacity-50"
-                    >
-                      📥 Tout importer dans la base ({urlResults.length})
-                    </button>
-                  </div>
+                  <Button type="button" variant="primary" size="sm" onClick={saveCrawledArticles} disabled={urlBusy}>
+                    <Icon name="prechat" className="h-3.5 w-3.5" />
+                    Tout importer dans la base ({urlResults.length})
+                  </Button>
+                </div>
 
-                  <div className="max-h-64 overflow-y-auto space-y-2 pr-1">
-                    {urlResults.map((art, idx) => (
-                      <div
-                        key={idx}
-                        className="rounded-xl border border-mist-200 bg-mist-50/60 p-3 text-xs space-y-1"
-                      >
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-ink">{art.title}</span>
-                          <span className="rounded bg-white px-2 py-0.5 text-[10.5px] font-medium text-lagoon-700 border border-mist-200">
-                            {art.category}
-                          </span>
-                        </div>
-                        <p className="text-ink-600 line-clamp-2 text-[11px] leading-relaxed">
-                          {art.content}
-                        </p>
+                <div className="max-h-64 space-y-2 overflow-y-auto pr-1">
+                  {urlResults.map((art, idx) => (
+                    <div key={idx} className="space-y-1 rounded-lg border border-mist-200 bg-mist-50 p-3 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-ink">{art.title}</span>
+                        <Badge tone="success">{art.category}</Badge>
                       </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ── MODALE DÉTECTEUR DE LACUNES IA (KNOWLEDGE GAPS) ──────────────── */}
-        {gapsModalOpen && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-ink-950/60 backdrop-blur-xs p-4 animate-fade-in">
-            <div className="w-full max-w-2xl rounded-3xl border border-mist-300 bg-white p-6 shadow-2xl space-y-4 max-h-[85vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-mist-200 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-sun-100 text-lg">
-                    🧠
-                  </div>
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-ink">
-                      Détecteur de Lacunes Documentaires (« Knowledge Gaps »)
-                    </h3>
-                    <p className="text-xs text-ink-500">
-                      Questions réelles des visiteurs ayant provoqué une escalade ou un vote négatif, non couvertes par la base actuelle.
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setGapsModalOpen(false)}
-                  className="rounded-lg p-1 text-ink-400 hover:text-ink hover:bg-mist"
-                >
-                  ✕
-                </button>
-              </div>
-
-              {gapsBusy ? (
-                <SkeletonList count={3} />
-              ) : gaps.length === 0 ? (
-                <div className="rounded-2xl border border-lagoon-200 bg-lagoon-50/60 p-6 text-center space-y-1.5">
-                  <span className="text-2xl block">🎉</span>
-                  <p className="font-display text-sm font-bold text-lagoon-700">
-                    Aucune lacune critique détectée
-                  </p>
-                  <p className="text-xs text-ink-600">
-                    Toutes les questions récentes des visiteurs sont couvertes par votre base de connaissances actuelle.
-                  </p>
-                </div>
-              ) : (
-                <div className="space-y-2.5 max-h-96 overflow-y-auto pr-1">
-                  {gaps.map((g) => (
-                    <div
-                      key={g.id}
-                      className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-2xl border border-mist-300 bg-mist-50/60 p-3.5 hover:border-lagoon-300 transition"
-                    >
-                      <div className="space-y-1 min-w-0 flex-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="rounded-full bg-sun-100 px-2 py-0.5 text-[10px] font-bold text-sun-700 border border-sun-300">
-                            {g.occurrences} demande{g.occurrences > 1 ? 's' : ''}
-                          </span>
-                          <span className="rounded-full bg-white px-2 py-0.5 text-[10px] font-medium text-ink-600 border border-mist-200">
-                            {g.suggestedCategory}
-                          </span>
-                          <span className="text-[10px] font-mono text-ink-400">
-                            Couverture : {Math.round(g.coverageScore * 100)}%
-                          </span>
-                        </div>
-                        <p className="text-xs font-semibold text-ink leading-relaxed">
-                          « {g.question} »
-                        </p>
-                      </div>
-
-                      <button
-                        type="button"
-                        disabled={generatingGapId === g.id}
-                        onClick={() => generateArticleFromGap(g)}
-                        className="shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
-                      >
-                        <span>✨</span>
-                        <span>
-                          {generatingGapId === g.id ? 'Rédaction IA…' : 'Générer l’article'}
-                        </span>
-                      </button>
+                      <p className="line-clamp-2 text-2xs leading-relaxed text-ink-600">{art.content}</p>
                     </div>
                   ))}
                 </div>
-              )}
-            </div>
+              </div>
+            )}
           </div>
-        )}
-      </div>
-    );
-  }
+        </div>
+      )}
+
+      {/* ── MODALE DÉTECTEUR DE LACUNES (KNOWLEDGE GAPS) ─────────────────── */}
+      {gapsModalOpen && (
+        <div className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-ink-950/60 p-4 backdrop-blur-xs">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Détecteur de lacunes documentaires"
+            className="max-h-[85vh] w-full max-w-2xl space-y-4 overflow-y-auto rounded-2xl border border-mist-300 bg-white p-6 shadow-panel"
+          >
+            <div className="flex items-center justify-between gap-3 border-b border-mist-200 pb-3">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-sun-50 text-sun-700">
+                  <Icon name="search" />
+                </span>
+                <div>
+                  <h3 className="text-sm font-semibold text-ink">Détecteur de lacunes documentaires</h3>
+                  <p className="text-xs text-ink-500">
+                    Questions réelles des visiteurs ayant provoqué une escalade ou un vote négatif, non couvertes par la base actuelle.
+                  </p>
+                </div>
+              </div>
+              <IconButton label="Fermer" type="button" onClick={() => setGapsModalOpen(false)}>
+                <Icon name="close" />
+              </IconButton>
+            </div>
+
+            {gapsBusy ? (
+              <SkeletonList count={3} />
+            ) : gaps.length === 0 ? (
+              <div className="space-y-1.5 rounded-xl border border-lagoon-200/80 bg-lagoon-50 p-6 text-center">
+                <span className="mx-auto flex h-8 w-8 items-center justify-center rounded-lg bg-white/80 text-lagoon-700 shadow-card">
+                  <Icon name="check" />
+                </span>
+                <p className="text-ui font-semibold text-lagoon-700">Aucune lacune critique détectée</p>
+                <p className="text-xs text-ink-600">
+                  Toutes les questions récentes des visiteurs sont couvertes par votre base de connaissances actuelle.
+                </p>
+              </div>
+            ) : (
+              <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
+                {gaps.map((g) => (
+                  <div
+                    key={g.id}
+                    className="flex flex-col justify-between gap-3 rounded-lg border border-mist-200 bg-mist-50 p-3.5 transition-colors hover:border-lagoon-300 sm:flex-row sm:items-center"
+                  >
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Badge tone="warning">
+                          {g.occurrences} demande{g.occurrences > 1 ? 's' : ''}
+                        </Badge>
+                        <Badge>{g.suggestedCategory}</Badge>
+                        <span className="font-mono text-2xs text-ink-500">
+                          Recouvrement lexical avec vos articles : {Math.round(g.coverageScore * 100)} %
+                        </span>
+                      </div>
+                      <p className="text-xs font-semibold leading-relaxed text-ink">« {g.question} »</p>
+                    </div>
+
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={generatingGapId === g.id}
+                      loading={generatingGapId === g.id}
+                      onClick={() => generateArticleFromGap(g)}
+                      className="shrink-0"
+                    >
+                      {generatingGapId === g.id ? (
+                        'Rédaction IA…'
+                      ) : (
+                        <>
+                          <Icon name="sparkles" className="h-3.5 w-3.5" />
+                          Générer l’article
+                        </>
+                      )}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

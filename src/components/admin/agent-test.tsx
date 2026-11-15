@@ -140,11 +140,11 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
   return (
     <div className="space-y-4">
       {/* Configuration effectivement utilisée */}
-      <div className="flex flex-col gap-2 rounded-xl border border-mist-300 bg-white px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-2 rounded-xl border border-mist-300/70 bg-white px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-2.5">
           <Icon name="test" className="mt-0.5 h-4 w-4 shrink-0 text-lagoon-600" />
           <div>
-            <p className="text-[13px] font-semibold text-ink">
+            <p className="text-ui font-semibold text-ink">
               Configuration testée :{' '}
               {useDraft && draft ? (
                 <span className="text-sun-700">brouillon non enregistré</span>
@@ -152,7 +152,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
                 <span className="text-lagoon-700">configuration enregistrée</span>
               )}
             </p>
-            <p className="text-[11px] text-ink-500">
+            <p className="text-2xs text-ink-500">
               {useDraft && draft
                 ? 'Les réponses ci-dessous reflètent vos modifications en attente. Elles ne sont pas encore appliquées aux visiteurs.'
                 : 'Les réponses ci-dessous reflètent exactement ce que reçoivent vos visiteurs aujourd’hui.'}
@@ -163,7 +163,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {draft && (
             <>
-              <label className="flex cursor-pointer items-center gap-2 text-[11.5px] font-medium text-ink-600">
+              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-ink-600">
                 <input
                   type="checkbox"
                   checked={useDraft}
@@ -201,23 +201,23 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
 
       {failure && (
         <Card className="px-4 py-3">
-          <p className="text-[12px] font-semibold text-ink">
+          <p className="text-xs font-semibold text-ink">
             La recherche a bien interrogé la base de connaissances : {failure.sources.length} article
             {failure.sources.length > 1 ? 's' : ''} trouvé{failure.sources.length > 1 ? 's' : ''}.
           </p>
-          <p className="mt-0.5 text-[11px] text-ink-500">
+          <p className="mt-0.5 text-2xs text-ink-500">
             Seule la génération de la réponse a échoué. Voici ce que le moteur aurait utilisé :
           </p>
           <ul className="mt-2 space-y-1.5">
             {failure.sources.map((s, i) => (
-              <li key={s.id} className="rounded-lg border border-mist-200 bg-mist-50/60 px-2.5 py-2">
+              <li key={s.id} className="rounded-lg border border-mist-200 bg-mist-50 px-2.5 py-2">
                 <div className="flex items-center justify-between gap-2">
-                  <p className="truncate text-[11.5px] font-semibold text-ink">
+                  <p className="truncate text-xs font-semibold text-ink">
                     [{i + 1}] {s.title}
                   </p>
-                  <span className="shrink-0 font-mono text-[10px] text-ink-400">score {s.score}</span>
+                  <span className="shrink-0 font-mono text-2xs text-ink-500">score {s.score}</span>
                 </div>
-                <p className="mt-0.5 text-[10.5px] text-ink-400">
+                <p className="mt-0.5 text-2xs text-ink-500">
                   {s.category || 'Sans catégorie'} · similarité {s.similarity}
                 </p>
               </li>
@@ -230,8 +230,8 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
       <Card className="overflow-hidden">
         <div className="flex items-center justify-between border-b border-mist-200 px-4 py-3">
           <div>
-            <h2 className="text-[13px] font-semibold text-ink">Conversation de test</h2>
-            <p className="text-[11px] text-ink-500">
+            <h2 className="text-sm font-semibold text-ink">Conversation de test</h2>
+            <p className="text-2xs text-ink-500">
               Aucune conversation n’est créée : ce banc de test ne modifie ni la boîte de réception ni les statistiques.
             </p>
           </div>
@@ -243,12 +243,12 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
           )}
         </div>
 
-        <div className="max-h-[52vh] min-h-[220px] space-y-4 overflow-y-auto bg-mist-50/60 px-4 py-4">
+        <div className="max-h-[52vh] min-h-[220px] space-y-4 overflow-y-auto bg-mist-50 px-4 py-4">
           {turns.length === 0 && !busy && (
             <div className="flex h-full min-h-[180px] flex-col items-center justify-center text-center">
               <Icon name="sparkles" className="h-6 w-6 text-mist-500" />
-              <p className="mt-2 text-[13px] font-semibold text-ink">Posez une question comme le ferait un visiteur</p>
-              <p className="mt-1 max-w-sm text-[11.5px] leading-relaxed text-ink-500">
+              <p className="mt-2 text-ui font-semibold text-ink">Posez une question comme le ferait un visiteur</p>
+              <p className="mt-1 max-w-sm text-xs leading-relaxed text-ink-500">
                 Exemple : « Quels sont les délais de livraison ? » — vous verrez la réponse, la décision du moteur et
                 les articles sur lesquels elle s’appuie.
               </p>
@@ -261,7 +261,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
             return (
               <div key={turn.id} className="space-y-2.5">
                 <div className="flex justify-end">
-                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-ink-800 px-3.5 py-2 text-[13px] leading-relaxed text-white">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-ink-800 px-3.5 py-2 text-ui leading-relaxed text-white">
                     {turn.question}
                   </div>
                 </div>
@@ -272,11 +272,11 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
                   </span>
                   <div className="min-w-0 flex-1">
                     <div className="rounded-2xl rounded-tl-sm border border-mist-200 bg-white px-3.5 py-2.5">
-                      <p className="whitespace-pre-wrap text-[13px] leading-relaxed text-ink">
+                      <p className="whitespace-pre-wrap text-ui leading-relaxed text-ink">
                         {r.answer ?? r.visitorMessage ?? '—'}
                       </p>
 
-                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-mist-100 pt-2 text-[10.5px] text-ink-400">
+                      <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-mist-100 pt-2 text-2xs text-ink-500">
                         <Badge tone={label.tone}>{label.label}</Badge>
                         {r.used === 'draft' && <Badge tone="warning">brouillon</Badge>}
                         <span>{r.latencyMs} ms</span>
@@ -289,7 +289,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
                     </div>
 
                     {r.decision === 'escalate' && r.reason && (
-                      <p className="mt-1.5 text-[11px] leading-relaxed text-ink-500">
+                      <p className="mt-1.5 text-2xs leading-relaxed text-ink-500">
                         {REASON_LABEL[r.reason]}
                         {r.availability && (
                           <>
@@ -308,7 +308,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
                         <button
                           onClick={() => setOpenSources(openSources === turn.id ? null : turn.id)}
                           aria-expanded={openSources === turn.id}
-                          className="inline-flex items-center gap-1 text-[11.5px] font-semibold text-lagoon-600 hover:underline"
+                          className="inline-flex items-center gap-1 rounded-lg text-xs font-semibold text-lagoon-700 transition-colors hover:underline"
                         >
                           <Icon
                             name="chevron-right"
@@ -322,15 +322,15 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
                             {r.sources.map((s, i) => (
                               <li key={s.id} className="rounded-lg border border-mist-200 bg-white px-2.5 py-2">
                                 <div className="flex items-center justify-between gap-2">
-                                  <p className="truncate text-[11.5px] font-semibold text-ink">
+                                  <p className="truncate text-xs font-semibold text-ink">
                                     [{i + 1}] {s.title}
                                   </p>
-                                  <span className="shrink-0 font-mono text-[10px] text-ink-400">score {s.score}</span>
+                                  <span className="shrink-0 font-mono text-2xs text-ink-500">score {s.score}</span>
                                 </div>
-                                <p className="mt-0.5 text-[10.5px] text-ink-400">
+                                <p className="mt-0.5 text-2xs text-ink-500">
                                   {s.category || 'Sans catégorie'} · similarité {s.similarity}
                                 </p>
-                                <p className="mt-1 line-clamp-2 text-[11px] leading-relaxed text-ink-500">{s.excerpt}…</p>
+                                <p className="mt-1 line-clamp-2 text-2xs leading-relaxed text-ink-500">{s.excerpt}…</p>
                               </li>
                             ))}
                           </ul>
@@ -339,7 +339,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
                     )}
 
                     {index === turns.length - 1 && r.error && (
-                      <p className="mt-1.5 text-[11px] text-coral-600">{r.error}</p>
+                      <p className="mt-1.5 text-2xs text-coral-600">{r.error}</p>
                     )}
                   </div>
                 </div>
@@ -348,7 +348,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
           })}
 
           {busy && (
-            <div className="flex items-center gap-2.5 text-[11.5px] text-ink-500">
+            <div className="flex items-center gap-2.5 text-xs text-ink-500">
               <span className="flex h-6 w-6 items-center justify-center rounded-full bg-white ring-1 ring-mist-300">
                 <Spinner className="h-3 w-3 text-aurora-600" />
               </span>
@@ -380,7 +380,7 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
               Tester
             </Button>
           </div>
-          <p className="mt-1.5 text-[10.5px] text-ink-400">
+          <p className="mt-1.5 text-2xs text-ink-500">
             {question.length}/500 · Le test consomme deux appels IA (recherche + génération).
           </p>
         </form>
