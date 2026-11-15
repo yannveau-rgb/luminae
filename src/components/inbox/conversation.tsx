@@ -8,6 +8,7 @@ import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb, TypingDots } from '@/components/widget/parts';
 import { cn, formatDay, formatTime, timeAgo } from '@/lib/utils';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { sanitizeHtml } from '@/lib/sanitize';
 import { formatAgentPublicName, type CoBrowseElementSummary } from '@/lib/cobrowse';
 import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/types';
 import { Avatar, DayDivider, StatusBadge } from './parts';
@@ -152,11 +153,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, visitorTyping]);
 
+  // Relecture depuis l'API, appelée par les gestionnaires temps réel (dont la
+  // fermeture est figée à l'abonnement).
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
   // Temps réel conversationnel
   useEffect(() => {
     let ch: ReturnType<typeof supabase.channel> | null = null;
     let internalCh: ReturnType<typeof supabase.channel> | null = null;
     let disposed = false;
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
     const append = (payload: Message) => {
       if (!payload?.id) return;
@@ -190,25 +199,24 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       await supabase.realtime.setAuth(accessToken);
       if (disposed) return;
 
-      ch = supabase.channel(`conv:${conversationId}`);
+      // Canaux privés : voir `src/lib/broadcast.ts`.
+      ch = supabase.channel(`conv:${conversationId}`, { config: { private: true } });
       channelRef.current = ch;
-      ch.on('broadcast', { event: 'message:new' }, ({ payload }: { payload: Message }) => {
-        if (payload?.internal_note) return;
-        append(payload);
-      })
-        .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
-        .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
-          // Les notes internes transitent par `conv:internal:` (fuite RGPD sinon).
-          if (payload?.internal_note || !payload?.id) return;
-          setMessages((ms) => ms.map((m) => (m.id === payload.id ? { ...m, ...payload } : m)));
-        })
-        .on('broadcast', { event: 'message:delete' }, ({ payload }: { payload: { id?: string } }) => {
-          if (!payload?.id) return;
-          setMessages((ms) => ms.filter((m) => m.id !== payload.id));
-        })
-        .on('broadcast', { event: 'conversation:update' }, ({ payload }: { payload: Partial<Conversation> }) => {
-          setConv((c) => (c ? { ...c, ...payload } : c));
-        })
+      // SÉCURITÉ : le visiteur peut ÉMETTRE sur `conv:{id}` (indicateur de
+      // saisie, co-écran) et la policy ne filtre pas le nom de l'événement. Une
+      // charge `message:new` forgée depuis le widget (HTML piégé, faux message,
+      // faux statut) ne doit donc jamais être affichée telle quelle : ces
+      // événements ne servent que de SIGNAL, et la vérité est relue depuis
+      // l'API, qui ne renvoie que ce qui est en base.
+      const reloadFromServer = () => {
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => loadRef.current(), 120);
+      };
+      ch.on('broadcast', { event: 'message:new' }, reloadFromServer)
+        .on('broadcast', { event: 'note:new' }, reloadFromServer)
+        .on('broadcast', { event: 'message:update' }, reloadFromServer)
+        .on('broadcast', { event: 'message:delete' }, reloadFromServer)
+        .on('broadcast', { event: 'conversation:update' }, reloadFromServer)
         .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { from?: string; on?: boolean } }) => {
           if (payload?.from === 'visitor') setVisitorTyping(!!payload.on);
         })
@@ -231,10 +239,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           }
         })
         .subscribe((status) => {
-          if (status === 'SUBSCRIBED') setRealtimeDown(false);
+          // Abonnement refusé ou perdu : le rechargement de secours passe à 4 s.
+          if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setRealtimeDown(true);
+          else if (status === 'SUBSCRIBED') setRealtimeDown(false);
         });
 
-      internalCh = supabase.channel(`conv:internal:${conversationId}`);
+      internalCh = supabase.channel(`conv:internal:${conversationId}`, { config: { private: true } });
       internalCh
         .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
         .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
@@ -251,6 +261,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     return () => {
       disposed = true;
       channelRef.current = null;
+      if (reloadTimer) clearTimeout(reloadTimer);
       if (ch) supabase.removeChannel(ch);
       if (internalCh) supabase.removeChannel(internalCh);
     };
@@ -2047,7 +2058,7 @@ function MessageRow({
             <>
               <div className="text-xs leading-relaxed text-ink font-sans">
                 {m.content_html ? (
-                  <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
+                  <div className="rich-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(m.content_html) }} />
                 ) : m.content ? (
                   <p className="whitespace-pre-wrap">{m.content}</p>
                 ) : null}
@@ -2114,7 +2125,7 @@ function MessageRow({
         ) : (
           <>
             {m.content_html ? (
-              <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
+              <div className="rich-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(m.content_html) }} />
             ) : m.content ? (
               <p className="whitespace-pre-wrap">{m.content}</p>
             ) : null}

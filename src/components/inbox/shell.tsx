@@ -147,10 +147,11 @@ export function InboxShell({
       await supabase.realtime.setAuth(accessToken);
       if (disposed) return;
 
-      inbox = supabase.channel('inbox:all');
+      // Canaux privés : voir `src/lib/broadcast.ts`.
+      inbox = supabase.channel('inbox:all', { config: { private: true } });
       inbox.on('broadcast', { event: 'inbox:update' }, () => load(tab === 'resolved')).subscribe();
 
-      perso = supabase.channel(`agent:${agent.id}`);
+      perso = supabase.channel(`agent:${agent.id}`, { config: { private: true } });
       perso
         .on('broadcast', { event: 'notification:new' }, ({ payload }: { payload: AppNotification }) => {
           setNotifs((n) => [payload, ...n.filter((x) => x.id !== payload.id)]);

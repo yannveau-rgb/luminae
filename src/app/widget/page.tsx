@@ -524,7 +524,9 @@ export default function WidgetPage() {
         await supabase.realtime.setAuth(accessToken);
       }
       if (disposed) return;
-      channel = supabase.channel(`conv:${conversationId}`);
+      // Canal privé (session anonyme du visiteur, policy « visiteur recoit sa
+      // conversation ») : voir `src/lib/broadcast.ts`.
+      channel = supabase.channel(`conv:${conversationId}`, { config: { private: true } });
       channelRef.current = channel;
       channel
         .on('broadcast', { event: 'message:new' }, ({ payload }: { payload: any }) => {

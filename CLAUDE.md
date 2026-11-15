@@ -265,6 +265,18 @@ Les comptes administrateurs doivent être liés à leur `auth_user_id` dans `pub
 
 ## Pièges connus
 
+- **Canaux Realtime : `private: true` des DEUX côtés.** Le serveur
+  (`src/lib/broadcast.ts`, champ `private` de chaque message) et chaque
+  `supabase.channel(…, { config: { private: true } })`. Un abonné privé ne
+  reçoit que les diffusions privées : changer un seul côté « casse » le temps
+  réel. C'est ce désaccord qui avait conduit, en août 2026 (commit `f2eb6c4`),
+  à repasser les canaux en public — ouvrant `inbox:all` et `conv:{id}` à
+  quiconque détient la clé anonyme. Rétabli en novembre 2026.
+- **Le visiteur peut émettre sur `conv:{id}`** (saisie, co-écran) et la policy
+  ne filtre pas le nom d'événement. Côté conseiller, les événements de message
+  et de conversation ne sont qu'un signal : on relit l'API, on n'affiche jamais
+  la charge reçue (sinon un `message:new` forgé injecte du HTML).
+
 - **Ne jamais rediriger vers `/login` sur une `AuthError` indifférenciée.**
   `/login` renvoie vers `/inbox` dès qu'une session existe : un compte
   authentifié sans ligne `agents` partait en boucle de redirection infinie, sans
