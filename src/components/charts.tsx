@@ -14,7 +14,7 @@
  *  - apparition par balayage, neutralisée par `prefers-reduced-motion`.
  */
 
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 export const SERIES = {
@@ -27,18 +27,20 @@ export const SERIES = {
 /** Largeur réelle du conteneur : le SVG est dessiné à l'échelle 1 pour que le
  *  texte garde sa taille, au lieu d'être étiré par un viewBox fixe. */
 function useWidth<T extends HTMLElement>() {
-  const ref = useRef<T>(null);
+  // Ref de rappel : le nœud change quand on revient de la vue tableau, et
+  // l'observateur doit suivre le nouveau nœud (une ref objet resterait sur
+  // l'ancien, détaché, et le graphique ne se redimensionnerait plus).
+  const [el, setEl] = useState<T | null>(null);
   const [width, setWidth] = useState(0);
   useEffect(() => {
-    const el = ref.current;
     if (!el) return;
     setWidth(el.clientWidth);
     if (typeof ResizeObserver === 'undefined') return;
     const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
     ro.observe(el);
     return () => ro.disconnect();
-  }, []);
-  return [ref, width] as const;
+  }, [el]);
+  return [setEl, width] as const;
 }
 
 /** Graduations entières « rondes » (0, 2, 4… ou 0, 5, 10…). */
@@ -115,7 +117,11 @@ export function ActivityChart({
   caption: string;
 }) {
   const [wrapRef, width] = useWidth<HTMLDivElement>();
-  const [hover, setHover] = useState<number | null>(null);
+  // On retient la DATE survolée, pas l'index : en passant de 90 à 7 jours, un
+  // index 80 pointerait hors de la nouvelle série et ferait planter le rendu.
+  const [hoverDate, setHoverDate] = useState<string | null>(null);
+  const hoverIndex = hoverDate === null ? -1 : data.findIndex((d) => d.date === hoverDate);
+  const hover = hoverIndex >= 0 ? hoverIndex : null;
   const [showTable, setShowTable] = useState(false);
   const gradientId = `area-${useId().replace(/:/g, '')}`;
 
@@ -145,7 +151,8 @@ export function ActivityChart({
   function pick(clientX: number, rect: DOMRect) {
     if (data.length === 0 || innerW <= 0) return;
     const rel = (clientX - rect.left - pad.left) / innerW;
-    setHover(Math.max(0, Math.min(data.length - 1, Math.round(rel * (data.length - 1)))));
+    const i = Math.max(0, Math.min(data.length - 1, Math.round(rel * (data.length - 1))));
+    setHoverDate(data[i]?.date ?? null);
   }
 
   const totals = series.map((s) => data.reduce((a, d) => a + (Number(d[s.key]) || 0), 0));
@@ -217,7 +224,7 @@ export function ActivityChart({
               className="absolute inset-0 block touch-pan-y overflow-visible"
               onPointerMove={(e) => pick(e.clientX, e.currentTarget.getBoundingClientRect())}
               onPointerDown={(e) => pick(e.clientX, e.currentTarget.getBoundingClientRect())}
-              onPointerLeave={(e) => e.pointerType === 'mouse' && setHover(null)}
+              onPointerLeave={(e) => e.pointerType === 'mouse' && setHoverDate(null)}
             >
               <defs>
                 <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
@@ -336,7 +343,8 @@ export function RingGauge({
     <div className="relative shrink-0" style={{ width: size, height: size }}>
       <svg width={size} height={size} role="img" aria-label={value === null ? `${label} : pas de donnée` : `${label} : ${value} %`}>
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#E9EFF3" strokeWidth={stroke} />
-        {value !== null && (
+        {/* À 0 %, l'extrémité arrondie dessinerait un point trompeur : pas d'arc. */}
+        {value !== null && pct > 0 && (
           <circle
             cx={size / 2}
             cy={size / 2}

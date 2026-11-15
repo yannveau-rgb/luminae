@@ -11,7 +11,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Badge, Button, Card, Notice, Skeleton, Tabs, type BadgeTone } from '@/components/ui';
+import { Badge, Button, Card, InfoHint, Notice, Skeleton, Tabs, type BadgeTone } from '@/components/ui';
 import { Icon, type IconName } from '@/components/icons';
 import { ActivityChart, RingGauge, SERIES, Sparkline } from '@/components/charts';
 import { cn } from '@/lib/utils';
@@ -31,7 +31,7 @@ interface Cockpit {
   now: { waiting: number; assigned: number; botActive: number; botActiveHours: number };
   volumes: { incoming: Comparison; resolved: Comparison; escalated: Comparison };
   delays: {
-    firstResponse: { current: AverageWithN; previous: AverageWithN };
+    firstResponse: { current: AverageWithN; previous: AverageWithN; unanswered: number };
     resolution: { current: AverageWithN; previous: AverageWithN };
   };
   bot: {
@@ -262,7 +262,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
   }, [cockpit, health, side]);
 
   const c = cockpit;
-  const periodLabel = `${days} derniers jours`;
+  const periodLabel = `${days} derniers jours, aujourd’hui compris`;
 
   return (
     <div className="space-y-5">
@@ -349,8 +349,11 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
           value={c ? formatDuration(c.delays.firstResponse.current.averageMs) : null}
           loading={loading && !c}
           delta={c ? <DurationDelta cur={c.delays.firstResponse.current} prev={c.delays.firstResponse.previous} /> : null}
-          sample={c?.delays.firstResponse.current.n}
-          sampleLabel="escalade"
+          footer={
+            c ? (
+              <FirstResponseFooter answered={c.delays.firstResponse.current.n} unanswered={c.delays.firstResponse.unanswered} />
+            ) : null
+          }
         />
         <KpiCard
           label="Délai de résolution"
@@ -358,8 +361,15 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
           value={c ? formatDuration(c.delays.resolution.current.averageMs) : null}
           loading={loading && !c}
           delta={c ? <DurationDelta cur={c.delays.resolution.current} prev={c.delays.resolution.previous} /> : null}
-          sample={c?.delays.resolution.current.n}
-          sampleLabel="résolution"
+          footer={
+            c ? (
+              <span className="text-ink-500">
+                {c.delays.resolution.current.n === 0
+                  ? 'Aucune résolution sur la période'
+                  : `Sur ${c.delays.resolution.current.n} résolution${c.delays.resolution.current.n > 1 ? 's' : ''}`}
+              </span>
+            ) : null
+          }
         />
       </section>
 
@@ -388,9 +398,10 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
           {c ? (
             <>
               <div className="mt-4 flex items-center gap-4">
-                <RingGauge value={c.bot.withoutHuman.rate} label="Conversations sans conseiller" />
+                <RingGauge value={c.bot.withoutHuman.rate} label="Conversations menées par le bot seul" />
                 <div className="min-w-0 text-xs text-ink-600">
-                  <p className="text-ui font-medium text-ink">Sans intervention d’un conseiller</p>
+                  <p className="text-ui font-medium text-ink">Menées par le bot seul</p>
+                  <p className="text-2xs text-ink-500">Ni escalade, ni conseiller</p>
                   <p className="mt-1">
                     {c.bot.withoutHuman.total > 0
                       ? `${c.bot.withoutHuman.count} sur ${c.bot.withoutHuman.total} conversations`
@@ -665,8 +676,7 @@ function KpiCard({
   loading,
   delta,
   spark,
-  sample,
-  sampleLabel
+  footer
 }: {
   label: string;
   hint?: string;
@@ -674,13 +684,14 @@ function KpiCard({
   loading: boolean;
   delta: React.ReactNode;
   spark?: number[];
-  sample?: number;
-  sampleLabel?: string;
+  footer?: React.ReactNode;
 }) {
   return (
     <Card className="flex flex-col p-4">
-      <p className="text-xs font-medium text-ink-500" title={hint}>
+      {/* InfoHint et non `title` : la définition doit rester lisible au toucher et au clavier. */}
+      <p className="flex items-center gap-1 text-xs font-medium text-ink-500">
         {label}
+        {hint && <InfoHint text={hint} label={`Définition : ${label}`} />}
       </p>
       {loading ? (
         <Skeleton className="mt-2 h-8 w-20" />
@@ -690,12 +701,27 @@ function KpiCard({
       <div className="mt-1 min-h-[16px] text-2xs">{!loading && delta}</div>
       {spark && spark.length > 1 ? (
         <Sparkline values={spark} className="mt-auto pt-3" />
-      ) : typeof sample === 'number' ? (
-        <p className="mt-auto pt-3 text-2xs text-ink-500">
-          {sample === 0 ? `Aucune ${sampleLabel} mesurée` : `Sur ${sample} ${sampleLabel}${sample > 1 ? 's' : ''}`}
-        </p>
+      ) : footer ? (
+        <p className="mt-auto pt-3 text-2xs">{footer}</p>
       ) : null}
     </Card>
+  );
+}
+
+/** Effectif du délai de 1re réponse ET escalades jamais répondues : le délai
+ *  moyen ne porte que sur les escalades répondues et pourrait sinon s'améliorer
+ *  en laissant les cas difficiles sans réponse. */
+function FirstResponseFooter({ answered, unanswered }: { answered: number; unanswered: number }) {
+  return (
+    <span className="text-ink-500">
+      {answered === 0 ? 'Aucune escalade répondue' : `Sur ${answered} escalade${answered > 1 ? 's' : ''} répondue${answered > 1 ? 's' : ''}`}
+      {unanswered > 0 && (
+        <span className="font-medium text-coral-600">
+          {' · '}
+          {unanswered} sans réponse
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -710,7 +736,8 @@ function CountDelta({
   compact?: boolean;
 }) {
   if (!cmp.comparable) {
-    return compact ? null : <span className="text-ink-500">Pas de période précédente comparable</span>;
+    // La période précédente existe mais valait 0 : pas de pourcentage possible.
+    return compact ? null : <span className="text-ink-500">0 sur la période précédente</span>;
   }
   if (cmp.diff === 0) {
     return <span className={cn('text-ink-500', compact && 'ml-1.5 text-2xs font-normal')}>stable</span>;

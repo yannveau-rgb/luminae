@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import {
   agentPerformance,
   averageDuration,
+  calendarWindows,
   compare,
   dailySeries,
   firstResponseDurations,
@@ -9,7 +10,9 @@ import {
   parseCsat,
   resolutionDurations,
   summarizeBotVotes,
+  startOfParisDay,
   summarizeCsat,
+  unansweredEscalations,
   withoutHumanCount,
   type AgentMsgRow,
   type ConvRow
@@ -118,5 +121,33 @@ assert.deepEqual(
   { replies: 4, conversations: 2, resolved: 1, n: 1 }
 );
 console.log('✓ Performance par conseiller');
+
+// 9. Escalades sans réponse : le délai moyen ne peut plus masquer l'abandon.
+const unanswered: ConvRow[] = [
+  ...convs,
+  { id: 'e', created_at: at('2026-11-06T08:00:00Z'), escalated_at: at('2026-11-06T08:10:00Z'), resolved_at: null, assigned_agent_id: null, status: 'waiting' },
+  // Répondue AVANT l'escalade seulement : toujours sans réponse à la demande.
+  { id: 'f', created_at: at('2026-11-06T09:00:00Z'), escalated_at: at('2026-11-06T10:00:00Z'), resolved_at: null, assigned_agent_id: 'ag1', status: 'assigned' }
+];
+const msgsF = [...msgs, { conversation_id: 'f', agent_id: 'ag1', created_at: at('2026-11-06T09:30:00Z') }];
+assert.equal(unansweredEscalations(unanswered, msgsF, w), 2);
+assert.equal(firstResponseDurations(unanswered, msgsF, w).length, 1);
+console.log('✓ Escalades restées sans réponse comptées à part');
+
+// 10. Fenêtres calendaires : N jours pile, aujourd'hui compris, minuit à Paris.
+assert.equal(startOfParisDay(new Date('2026-11-15T10:00:00Z')).toISOString(), '2026-11-14T23:00:00.000Z');
+assert.equal(startOfParisDay(new Date('2026-07-01T10:00:00Z')).toISOString(), '2026-06-30T22:00:00.000Z');
+// Jour du passage à l'heure d'été : minuit était encore en UTC+1.
+assert.equal(startOfParisDay(new Date('2026-03-29T12:00:00Z')).toISOString(), '2026-03-28T23:00:00.000Z');
+for (const n of [7, 30, 90]) {
+  const now = new Date('2026-11-15T14:37:00Z');
+  const { current, previous } = calendarWindows(n, now);
+  assert.equal(dailySeries([], current).length, n, `${n} jours → ${n} points`);
+  assert.equal(dailySeries([], { from: previous.from, to: new Date(previous.to.getTime()) }).length, n);
+  assert.equal(previous.to.getTime(), current.from.getTime());
+}
+// Une fenêtre qui enjambe le changement d'heure d'octobre garde 7 points.
+assert.equal(dailySeries([], calendarWindows(7, new Date('2026-10-28T09:00:00Z')).current).length, 7);
+console.log('✓ « N derniers jours » = N jours calendaires, changement d’heure compris');
 
 console.log('Tous les tests d’indicateurs passent avec succès.');

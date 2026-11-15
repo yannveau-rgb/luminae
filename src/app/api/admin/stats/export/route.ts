@@ -2,8 +2,12 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { classifyConversationIntent } from '@/lib/intent-classifier';
+import { fetchAll } from '@/lib/supabase/fetch-all';
 
 export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+const ALLOWED_DAYS = [7, 30, 90, 365] as const;
 
 function escapeCsvCell(val: unknown): string {
   if (val === null || val === undefined) return '""';
@@ -22,34 +26,39 @@ export async function GET(req: Request) {
     const db = supabaseAdmin();
 
     const url = new URL(req.url);
-    const days = Number(url.searchParams.get('days')) || 30;
+    // Liste blanche : une durée arbitraire (`?days=100000`) lisait toute la base.
+    const daysParam = Number(url.searchParams.get('days'));
+    const days = (ALLOWED_DAYS as readonly number[]).includes(daysParam) ? daysParam : 30;
     const format = url.searchParams.get('format') === 'json' ? 'json' : 'csv';
 
     const now = new Date();
     const from = new Date(now.getTime() - days * 86400000);
 
-    const [
-      { data: convos, error: convErr },
-      { data: messages, error: msgErr },
-      { data: feedbacks, error: fbErr }
-    ] = await Promise.all([
-      db
-        .from('conversations')
-        .select('id, created_at, escalated_at, resolved_at, source_url, status, visitor_id')
-        .gte('created_at', from.toISOString())
-        .order('created_at', { ascending: false }),
-      db
-        .from('messages')
-        .select('id, conversation_id, content, sender, created_at')
-        .is('deleted_at', null)
-        .gte('created_at', from.toISOString())
-        .order('created_at', { ascending: true }),
-      db.from('message_feedback').select('message_id, value').gte('created_at', from.toISOString())
+    // Lecture paginée : PostgREST tronque sans erreur au-delà de `max_rows`.
+    const [convos, messages, feedbacks] = await Promise.all([
+      fetchAll<{ id: string; created_at: string; escalated_at: string | null; resolved_at: string | null; source_url: string | null; status: string; visitor_id: string }>((a, b) =>
+        db
+          .from('conversations')
+          .select('id, created_at, escalated_at, resolved_at, source_url, status, visitor_id')
+          .gte('created_at', from.toISOString())
+          .order('id')
+          .range(a, b)
+      ),
+      fetchAll<{ id: string; conversation_id: string; content: string | null; sender: string; created_at: string }>((a, b) =>
+        db
+          .from('messages')
+          .select('id, conversation_id, content, sender, created_at')
+          .is('deleted_at', null)
+          .gte('created_at', from.toISOString())
+          .order('id')
+          .range(a, b)
+      ),
+      fetchAll<{ id: string; message_id: string; value: string }>((a, b) =>
+        db.from('message_feedback').select('id, message_id, value').gte('created_at', from.toISOString()).order('id').range(a, b)
+      )
     ]);
-
-    if (convErr) throw new Error(convErr.message);
-    if (msgErr) throw new Error(msgErr.message);
-    if (fbErr) throw new Error(fbErr.message);
+    convos.sort((x, y) => y.created_at.localeCompare(x.created_at));
+    messages.sort((x, y) => x.created_at.localeCompare(y.created_at));
 
     const msgToConvMap = new Map<string, string>();
     const firstMsgMap = new Map<string, string>();

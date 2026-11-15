@@ -123,6 +123,25 @@ export function firstResponseDurations(convs: ConvRow[], agentMsgs: AgentMsgRow[
   return out;
 }
 
+/**
+ * Escalades de la fenêtre restées SANS réponse d'un conseiller à ce jour.
+ * Indispensable à côté du délai moyen : celui-ci ne porte que sur les escalades
+ * répondues, et baisserait si l'équipe laissait les plus longues sans réponse.
+ */
+export function unansweredEscalations(convs: ConvRow[], agentMsgs: AgentMsgRow[], w: Window) {
+  const answeredAt = new Map<string, number[]>();
+  for (const m of agentMsgs) {
+    const list = answeredAt.get(m.conversation_id) ?? [];
+    list.push(new Date(m.created_at).getTime());
+    answeredAt.set(m.conversation_id, list);
+  }
+  return convs.filter((c) => {
+    if (!c.escalated_at || !inWindow(c.escalated_at, w)) return false;
+    const start = new Date(c.escalated_at).getTime();
+    return !(answeredAt.get(c.id) ?? []).some((t) => t >= start);
+  }).length;
+}
+
 /** Délai de résolution : de l'ouverture de la conversation à sa résolution,
  *  pour les conversations résolues pendant la fenêtre. Une réouverture efface
  *  `resolved_at` : seule la dernière résolution est connue. */
@@ -185,6 +204,42 @@ export function compare(current: number, previous: number): Comparison {
     percent: comparable && previous >= MIN_BASE_FOR_PERCENT ? Math.round(((current - previous) / previous) * 100) : null,
     comparable
   };
+}
+
+/* ── Fenêtres calendaires ──────────────────────────────────────────────────── */
+
+const offsetFormatter = new Intl.DateTimeFormat('en-US', { timeZone: 'Europe/Paris', timeZoneName: 'shortOffset' });
+
+/** Décalage de Paris par rapport à UTC à cet instant, en minutes (+60 ou +120). */
+function parisOffsetMinutes(d: Date) {
+  const name = offsetFormatter.formatToParts(d).find((p) => p.type === 'timeZoneName')?.value ?? 'GMT+1';
+  const m = /GMT([+-])(\d{1,2})(?::(\d{2}))?/.exec(name);
+  if (!m) return 0;
+  return (m[1] === '-' ? -1 : 1) * (Number(m[2]) * 60 + Number(m[3] ?? 0));
+}
+
+/** Minuit (heure de Paris) du jour calendaire contenant `d`. */
+export function startOfParisDay(d: Date) {
+  const [y, mo, da] = parisDay(d).split('-').map(Number);
+  const utcMidnight = Date.UTC(y, mo - 1, da);
+  // Deux passes : le décalage à minuit peut différer de celui du milieu de
+  // journée les jours de changement d'heure.
+  let t = utcMidnight - parisOffsetMinutes(new Date(utcMidnight)) * 60000;
+  t = utcMidnight - parisOffsetMinutes(new Date(t)) * 60000;
+  return new Date(t);
+}
+
+/**
+ * « N derniers jours » = les N jours calendaires à Paris, aujourd'hui compris.
+ * Une fenêtre glissante (maintenant − N × 24 h) commençait en milieu de journée :
+ * le premier point du graphique, partiel, paraissait anormalement bas et la
+ * série comptait N + 1 points. La période précédente couvre les N jours d'avant.
+ */
+export function calendarWindows(days: number, now: Date): { current: Window; previous: Window } {
+  const shift = (d: Date, n: number) => startOfParisDay(new Date(d.getTime() + n * 86400000 + 12 * 3600000));
+  const from = shift(startOfParisDay(now), -(days - 1));
+  const prevFrom = shift(from, -days);
+  return { current: { from, to: now }, previous: { from: prevFrom, to: from } };
 }
 
 /* ── Série quotidienne ─────────────────────────────────────────────────────── */

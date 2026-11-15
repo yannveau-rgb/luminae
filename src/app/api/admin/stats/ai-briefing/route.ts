@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { chatCompletion } from '@/lib/mistral';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { fetchAll } from '@/lib/supabase/fetch-all';
 import { classifyConversationIntent } from '@/lib/intent-classifier';
 import { summarizeBotVotes, summarizeCsat } from '@/lib/support-metrics';
 
@@ -38,26 +39,41 @@ export async function GET() {
   const db = supabaseAdmin();
   const from = new Date(Date.now() - WINDOW_DAYS * 86400000).toISOString();
 
-  // Comptes exacts côté base : pas de plafond silencieux de 1 000 lignes.
-  const [totalRes, escalatedRes, feedbackRes, firstMsgsRes] = await Promise.all([
+  // Comptes exacts côté base, lectures paginées : pas de plafond silencieux.
+  let feedbackValues: string[];
+  let firstMsgs: { conversation_id: string; content: string | null; created_at: string }[];
+  const [totalRes, escalatedRes] = await Promise.all([
     db.from('conversations').select('id', { count: 'exact', head: true }).gte('created_at', from),
     db
       .from('conversations')
       .select('id', { count: 'exact', head: true })
       .gte('created_at', from)
-      .not('escalated_at', 'is', null),
-    db.from('message_feedback').select('value').gte('created_at', from).limit(5000),
-    db
-      .from('messages')
-      .select('conversation_id, content')
-      .eq('sender', 'visitor')
-      .is('deleted_at', null)
-      .gte('created_at', from)
-      .order('created_at', { ascending: true })
-      .limit(5000)
+      .not('escalated_at', 'is', null)
   ]);
+  try {
+    const [fb, msgs] = await Promise.all([
+      fetchAll<{ id: string; value: string }>((a, b) =>
+        db.from('message_feedback').select('id, value').gte('created_at', from).order('id').range(a, b)
+      ),
+      fetchAll<{ id: string; conversation_id: string; content: string | null; created_at: string }>((a, b) =>
+        db
+          .from('messages')
+          .select('id, conversation_id, content, created_at')
+          .eq('sender', 'visitor')
+          .is('deleted_at', null)
+          .gte('created_at', from)
+          .order('id')
+          .range(a, b)
+      )
+    ]);
+    feedbackValues = fb.map((f) => f.value);
+    firstMsgs = msgs.sort((x, y) => x.created_at.localeCompare(y.created_at));
+  } catch (err) {
+    console.error('[ai-briefing] lecture', err);
+    return NextResponse.json({ error: 'Lecture des indicateurs impossible.' }, { status: 500 });
+  }
 
-  const firstError = totalRes.error ?? escalatedRes.error ?? feedbackRes.error ?? firstMsgsRes.error;
+  const firstError = totalRes.error ?? escalatedRes.error;
   if (firstError) {
     console.error('[ai-briefing] lecture', firstError);
     return NextResponse.json({ error: 'Lecture des indicateurs impossible.' }, { status: 500 });
@@ -65,9 +81,8 @@ export async function GET() {
 
   const total = totalRes.count ?? 0;
   const escalated = escalatedRes.count ?? 0;
-  const values = (feedbackRes.data ?? []).map((f) => f.value as string);
-  const csat = summarizeCsat(values);
-  const votes = summarizeBotVotes(values);
+  const csat = summarizeCsat(feedbackValues);
+  const votes = summarizeBotVotes(feedbackValues);
 
   if (total < MIN_CONVERSATIONS) {
     return NextResponse.json({
@@ -82,7 +97,7 @@ export async function GET() {
   // Motifs réels : intention du premier message de chaque conversation.
   const seen = new Set<string>();
   const motives = new Map<string, number>();
-  for (const m of firstMsgsRes.data ?? []) {
+  for (const m of firstMsgs) {
     if (seen.has(m.conversation_id)) continue;
     seen.add(m.conversation_id);
     const label = classifyConversationIntent(m.content).label;
