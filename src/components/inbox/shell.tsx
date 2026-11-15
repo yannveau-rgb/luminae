@@ -75,6 +75,9 @@ export function InboxShell({
   // Tablette (768-1023 px) : la navigation complète (256 px) plus la liste ne
   // laissaient que 232 px à la conversation. Elle passe en rail d'icônes.
   const [isTablet, setIsTablet] = useState(false);
+  // Sur tablette, le rail est replié par défaut mais reste dépliable ; ce choix
+  // est distinct de celui de l'ordinateur, qu'il ne doit pas modifier en silence.
+  const [tabletExpanded, setTabletExpanded] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 768px) and (max-width: 1023px)');
     const update = () => setIsTablet(mq.matches);
@@ -414,10 +417,10 @@ export function InboxShell({
         <WorkspaceSidebar
           agent={agent}
           current={currentView}
-          collapsed={(railCollapsed || isTablet) && !mobileMenuOpen}
+          collapsed={(isTablet ? !tabletExpanded : railCollapsed) && !mobileMenuOpen}
           waitingCount={counts.waiting}
           onNavigate={switchNav}
-          onToggleCollapse={() => setRailCollapsed((c) => !c)}
+          onToggleCollapse={() => (isTablet ? setTabletExpanded((v) => !v) : setRailCollapsed((c) => !c))}
           onClose={() => setMobileMenuOpen(false)}
           onLogout={logout}
         />

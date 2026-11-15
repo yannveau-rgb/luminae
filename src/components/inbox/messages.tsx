@@ -20,6 +20,7 @@ import { BotOrb } from '@/components/widget/parts';
 import { Icon } from '@/components/icons';
 import { cn, formatTime } from '@/lib/utils';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { sanitizeHtml } from '@/lib/sanitize';
 import type { Attachment, Message } from '@/lib/types';
 import { Avatar } from './parts';
 
@@ -151,7 +152,9 @@ export function MessageRow({
   ) : (
     <>
       {m.content_html ? (
-        <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
+        // Assaini AUSSI au rendu (liste blanche, même code que le serveur) : un
+        // contenu arrivé par un autre chemin que l'API ne peut rien exécuter.
+        <div className="rich-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(m.content_html) }} />
       ) : m.content ? (
         <p className="whitespace-pre-wrap">{m.content}</p>
       ) : null}

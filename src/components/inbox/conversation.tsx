@@ -7,8 +7,8 @@ import Link from 'next/link';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb, TypingDots } from '@/components/widget/parts';
 import { cn, formatDay, formatTime, timeAgo } from '@/lib/utils';
-import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
-import { formatAgentPublicName, sanitizeElementsSummary } from '@/lib/cobrowse';
+import { parseHttpUrl, parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/types';
 import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Icon, type IconName } from '@/components/icons';
@@ -151,11 +151,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
   }, [messages, visitorTyping]);
 
+  // Relecture depuis l'API, appelée par les gestionnaires temps réel (dont la
+  // fermeture est figée à l'abonnement).
+  const loadRef = useRef(load);
+  useEffect(() => {
+    loadRef.current = load;
+  }, [load]);
+
   // Temps réel conversationnel
   useEffect(() => {
     let ch: ReturnType<typeof supabase.channel> | null = null;
     let internalCh: ReturnType<typeof supabase.channel> | null = null;
     let disposed = false;
+    let reloadTimer: ReturnType<typeof setTimeout> | null = null;
 
     const append = (payload: Message) => {
       if (!payload?.id) return;
@@ -192,37 +200,43 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       // Canaux privés : voir `src/lib/broadcast.ts`.
       ch = supabase.channel(`conv:${conversationId}`, { config: { private: true } });
       channelRef.current = ch;
-      ch.on('broadcast', { event: 'message:new' }, ({ payload }: { payload: Message }) => {
-        if (payload?.internal_note) return;
-        append(payload);
-      })
-        .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
-        .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
-          // Les notes internes transitent par `conv:internal:` (fuite RGPD sinon).
-          if (payload?.internal_note || !payload?.id) return;
-          setMessages((ms) => ms.map((m) => (m.id === payload.id ? { ...m, ...payload } : m)));
-        })
-        .on('broadcast', { event: 'message:delete' }, ({ payload }: { payload: { id?: string } }) => {
-          if (!payload?.id) return;
-          setMessages((ms) => ms.filter((m) => m.id !== payload.id));
-        })
-        .on('broadcast', { event: 'conversation:update' }, ({ payload }: { payload: Partial<Conversation> }) => {
-          setConv((c) => (c ? { ...c, ...payload } : c));
-        })
+      // SÉCURITÉ : le visiteur peut ÉMETTRE sur `conv:{id}` (indicateur de
+      // saisie, co-écran) et la policy ne filtre pas le nom de l'événement. Une
+      // charge `message:new` forgée depuis le widget (HTML piégé, faux message,
+      // faux statut) ne doit donc jamais être affichée telle quelle : ces
+      // événements ne servent que de SIGNAL, et la vérité est relue depuis
+      // l'API, qui ne renvoie que ce qui est en base.
+      const reloadFromServer = () => {
+        if (reloadTimer) clearTimeout(reloadTimer);
+        reloadTimer = setTimeout(() => loadRef.current(), 120);
+      };
+      ch.on('broadcast', { event: 'message:new' }, reloadFromServer)
+        .on('broadcast', { event: 'note:new' }, reloadFromServer)
+        .on('broadcast', { event: 'message:update' }, reloadFromServer)
+        .on('broadcast', { event: 'message:delete' }, reloadFromServer)
+        .on('broadcast', { event: 'conversation:update' }, reloadFromServer)
         .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { from?: string; on?: boolean } }) => {
           if (payload?.from === 'visitor') setVisitorTyping(!!payload.on);
         })
         .on('broadcast', { event: 'cobrowse:accepted' }, () => {
+          // Seulement en réponse à NOTRE demande en cours : une acceptation
+          // tardive (après le délai) ou forgée n'ouvre pas de session.
+          if (cobrowseStatusRef.current !== 'requested') return;
+          cobrowseStatusRef.current = 'active';
+          setCobrowseViewport(null);
           setCobrowseStatus('active');
           setCobrowseNotice(null);
           setShowDrawer(true);
           setCobrowseScreenOpen(true);
         })
         .on('broadcast', { event: 'cobrowse:rejected' }, () => {
+          if (cobrowseStatusRef.current !== 'requested') return;
+          cobrowseStatusRef.current = 'rejected';
           setCobrowseStatus('rejected');
           setCobrowseNotice('Le visiteur a refusé le co-écran.');
         })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
+          cobrowseStatusRef.current = 'idle';
           setCobrowseStatus('idle');
           setCobrowseViewport(null);
           setCobrowseLaser(null);
@@ -232,8 +246,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           // Le widget émet aussi directement sur le WebSocket, sans passer par
           // l'assainissement serveur : on applique le même filtre à la réception.
           setCobrowseViewport({
-            url: typeof payload.url === 'string' ? payload.url.slice(0, 500) : undefined,
-            title: typeof payload.title === 'string' ? payload.title.slice(0, 150) : undefined,
+            url: parseHttpUrl(payload.url)?.toString().slice(0, 500),
+            title: typeof payload.title === 'string' ? maskSensitiveText(payload.title.slice(0, 150)) : undefined,
             scrollX: Number(payload.scrollX) || 0,
             scrollY: Number(payload.scrollY) || 0,
             viewportWidth: Number(payload.viewportWidth) || 0,
@@ -266,6 +280,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     return () => {
       disposed = true;
       channelRef.current = null;
+      if (reloadTimer) clearTimeout(reloadTimer);
       if (ch) supabase.removeChannel(ch);
       if (internalCh) supabase.removeChannel(internalCh);
     };
@@ -285,11 +300,34 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   useEffect(() => {
     if (cobrowseStatus !== 'requested') return;
     const t = setTimeout(() => {
+      cobrowseStatusRef.current = 'idle';
       setCobrowseStatus('idle');
       setCobrowseNotice('Pas de réponse du visiteur. Vous pouvez renouveler la demande.');
+      // Ferme la fenêtre de demande restée ouverte chez le visiteur.
+      fetch('/api/agent/cobrowse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, action: 'stop' })
+      }).catch(() => {});
     }, 90000);
     return () => clearTimeout(t);
-  }, [cobrowseStatus]);
+  }, [cobrowseStatus, conversationId]);
+
+  // Quitter la conversation met fin au co-écran : sans cela, la barre « assistance
+  // active » restait affichée chez le visiteur et la capture continuait pour rien.
+  useEffect(
+    () => () => {
+      if (cobrowseStatusRef.current === 'active' || cobrowseStatusRef.current === 'requested') {
+        fetch('/api/agent/cobrowse', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId, action: 'stop' }),
+          keepalive: true
+        }).catch(() => {});
+      }
+    },
+    [conversationId]
+  );
 
   const visitorText = (messages || [])
     .filter((m) => m && m.sender === 'visitor')
@@ -592,6 +630,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         body: JSON.stringify({ conversationId, action: 'request' })
       });
       if (!res.ok) throw new Error(String(res.status));
+      cobrowseStatusRef.current = 'requested';
       setCobrowseStatus('requested');
     } catch {
       setCobrowseNotice('La demande de co-écran n’a pas pu être envoyée.');
@@ -600,6 +639,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }
 
   async function stopCobrowse() {
+    cobrowseStatusRef.current = 'idle';
     setCobrowseBusy(true);
     try {
       await fetch('/api/agent/cobrowse', {
@@ -642,14 +682,15 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const cobrowseButton = (
     <button
       type="button"
-      disabled={cobrowseBusy || cobrowseStatus === 'requested'}
-      onClick={() => (cobrowseStatus === 'active' ? stopCobrowse() : requestCobrowse())}
+      disabled={cobrowseBusy}
+      // Pendant la demande, le bouton l'annule (retire aussi la demande chez le visiteur).
+      onClick={() => (cobrowseStatus === 'active' || cobrowseStatus === 'requested' ? stopCobrowse() : requestCobrowse())}
       aria-pressed={cobrowseStatus === 'active'}
       title={
         cobrowseStatus === 'active'
           ? 'Arrêter le co-écran'
           : cobrowseStatus === 'requested'
-            ? 'En attente de l’accord du visiteur'
+            ? 'En attente de l’accord du visiteur — cliquer pour annuler'
             : 'Proposer au visiteur de partager sa page (avec son accord)'
       }
       className={cn(
@@ -667,7 +708,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         <Icon name="monitor" className="h-3.5 w-3.5" />
       )}
       <span className="hidden 2xl:inline">
-        {cobrowseStatus === 'active' ? 'Co-écran actif' : cobrowseStatus === 'requested' ? 'En attente…' : 'Co-écran'}
+        {cobrowseStatus === 'active' ? 'Co-écran actif' : cobrowseStatus === 'requested' ? 'Annuler la demande' : 'Co-écran'}
       </span>
     </button>
   );
