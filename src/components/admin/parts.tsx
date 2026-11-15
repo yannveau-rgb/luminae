@@ -36,7 +36,7 @@ export function SectionHeader({
   return (
     <header className="mb-6">
       <h1 className="font-display text-xl font-bold tracking-tight text-ink">{title}</h1>
-      {description && <p className="mt-1 text-[13px] leading-relaxed text-ink-500">{description}</p>}
+      {description && <p className="mt-1 text-ui text-ink-500">{description}</p>}
     </header>
   );
 }

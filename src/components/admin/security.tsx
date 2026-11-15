@@ -5,7 +5,9 @@
 import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, inputCls } from './parts';
 import { type RgpdRequest } from '@/lib/rgpd-store';
-import { cn, timeAgo } from '@/lib/utils';
+import { Badge, Button, EmptyState } from '@/components/ui';
+import { Icon } from '@/components/icons';
+import { timeAgo } from '@/lib/utils';
 
 export interface SecuritySettings {
   retention_days: number;
@@ -106,31 +108,31 @@ export function SecurityPanel() {
 
       {/* ── Registre des demandes RGPD supervisées ─────────────────────────── */}
       <Card className="p-5">
-        <div className="flex items-center justify-between border-b border-mist-200 pb-3 mb-4">
+        <div className="mb-4 flex items-center justify-between gap-3 border-b border-mist-200 pb-3">
           <div>
-            <h2 className="text-sm font-bold text-ink flex items-center gap-2">
-              <span>🔒</span>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <Icon name="lock" className="h-4 w-4 text-ink-400" />
               <span>Registre des Demandes d&apos;Effacement RGPD (Droit à l&apos;Oubli)</span>
             </h2>
-            <p className="text-[11px] text-ink-500 mt-0.5">
+            <p className="mt-0.5 text-2xs text-ink-500">
               Demandes soumises par les visiteurs ayant renseigné leurs coordonnées. Chaque suppression doit être validée manuellement par un conseiller.
             </p>
           </div>
-          <span className="rounded-full bg-aurora-100 px-2.5 py-0.5 text-xs font-bold text-lagoon-700">
+          <Badge tone="info" className="shrink-0">
             {rgpdRequests.filter((r) => r.status === 'pending').length} en attente
-          </span>
+          </Badge>
         </div>
 
         {rgpdRequests.length === 0 ? (
-          <div className="py-8 text-center text-xs text-ink-400">
-            <span className="text-xl block mb-1">🛡️</span>
-            Aucune demande d&apos;effacement RGPD en attente dans le registre.
-          </div>
+          <EmptyState
+            icon={<Icon name="shield" className="h-5 w-5" />}
+            title="Aucune demande d’effacement RGPD en attente dans le registre."
+          />
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="border-b border-mist-200 text-ink-400 font-semibold uppercase text-[10px]">
+                <tr className="border-b border-mist-200 text-2xs font-semibold uppercase tracking-wider text-ink-500">
                   <th className="pb-2">Visiteur</th>
                   <th className="pb-2">Date demande</th>
                   <th className="pb-2">Statut</th>
@@ -141,35 +143,31 @@ export function SecurityPanel() {
                 {rgpdRequests.map((r) => (
                   <tr key={r.id} className="hover:bg-mist-50/50">
                     <td className="py-3 font-medium text-ink">
-                      <p className="font-bold">{r.visitor_name || 'Visiteur'}</p>
-                      <p className="font-mono text-[10.5px] text-ink-400">{r.visitor_id}</p>
+                      <p className="font-semibold">{r.visitor_name || 'Visiteur'}</p>
+                      <p className="font-mono text-2xs text-ink-500">{r.visitor_id}</p>
                     </td>
                     <td className="py-3 text-ink-500">
                       {new Date(r.requested_at).toLocaleDateString('fr-FR')} ({timeAgo(r.requested_at)})
                     </td>
                     <td className="py-3">
-                      <span
-                        className={cn(
-                          'rounded-full px-2 py-0.5 text-[10.5px] font-bold uppercase',
-                          r.status === 'pending'
-                            ? 'bg-sun-100 text-sun-700'
-                            : 'bg-lagoon-100 text-lagoon-700'
-                        )}
-                      >
-                        {r.status === 'pending' ? '⏳ En attente de purge' : `✓ Purgé par ${r.processed_by ?? 'Agent'}`}
-                      </span>
+                      <Badge tone={r.status === 'pending' ? 'warning' : 'success'} dot>
+                        {r.status === 'pending' ? 'En attente de purge' : `Purgé par ${r.processed_by ?? 'Agent'}`}
+                      </Badge>
                     </td>
                     <td className="py-3 text-right">
                       {r.status === 'pending' ? (
-                        <button
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="danger"
                           onClick={() => executePurge(r)}
                           disabled={purgingId === r.id}
-                          className="rounded-xl bg-coral-600 px-3 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-coral-500 disabled:opacity-50"
                         >
-                          {purgingId === r.id ? 'Purge en cours…' : '🗑️ Exécuter la purge'}
-                        </button>
+                          {purgingId !== r.id && <Icon name="trash" className="h-3.5 w-3.5" />}
+                          {purgingId === r.id ? 'Purge en cours…' : 'Exécuter la purge'}
+                        </Button>
                       ) : (
-                        <span className="text-[11px] text-ink-400 font-medium">Traité</span>
+                        <span className="text-2xs font-medium text-ink-500">Traité</span>
                       )}
                     </td>
                   </tr>

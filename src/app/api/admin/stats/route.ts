@@ -2,12 +2,15 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { classifyConversationIntent, INTENT_DEFINITIONS } from '@/lib/intent-classifier';
+import { fetchAll } from '@/lib/supabase/fetch-all';
+import { parisDay } from '@/lib/support-metrics';
+
+export const maxDuration = 30;
 
 const ALLOWED_DAYS = [7, 30, 90, 365] as const;
 
-function dayKey(iso: string) {
-  return iso.slice(0, 10);
-}
+/** Jour calendaire à Paris, comme le cockpit (et non la date UTC). */
+const dayKey = (iso: string) => parisDay(iso);
 
 /** GET /api/admin/stats?days=7|30|90|365 — volumes, répartition bot/escaladées, intentions analysées. */
 export async function GET(req: Request) {
@@ -23,35 +26,46 @@ export async function GET(req: Request) {
     const from = new Date(now.getTime() - days * 86400000);
     const prevFrom = new Date(from.getTime() - days * 86400000);
 
-    const [
-      { data: convos, error: convErr },
-      { data: prevConvos, error: prevErr },
-      { data: feedback, error: fbErr },
-      { data: messages, error: msgErr }
-    ] = await Promise.all([
-      db
-        .from('conversations')
-        .select('id, created_at, escalated_at, resolved_at, source_url, status')
-        .gte('created_at', from.toISOString()),
-      db
-        .from('conversations')
-        .select('id, escalated_at')
-        .gte('created_at', prevFrom.toISOString())
-        .lt('created_at', from.toISOString()),
-      db.from('message_feedback').select('value, message_id, created_at').gte('created_at', from.toISOString()),
-      db
-        .from('messages')
-        .select('conversation_id, content, sender, created_at')
-        .is('deleted_at', null)
-        .eq('sender', 'visitor')
-        .gte('created_at', from.toISOString())
-        .order('created_at', { ascending: true })
+    // Lecture paginée : PostgREST tronque sans erreur au-delà de `max_rows`.
+    const [convos, prevConvos, feedback, messages] = await Promise.all([
+      fetchAll<{ id: string; created_at: string; escalated_at: string | null; resolved_at: string | null; source_url: string | null; status: string }>((a, b) =>
+        db
+          .from('conversations')
+          .select('id, created_at, escalated_at, resolved_at, source_url, status')
+          .gte('created_at', from.toISOString())
+          .order('id')
+          .range(a, b)
+      ),
+      fetchAll<{ id: string; escalated_at: string | null }>((a, b) =>
+        db
+          .from('conversations')
+          .select('id, escalated_at')
+          .gte('created_at', prevFrom.toISOString())
+          .lt('created_at', from.toISOString())
+          .order('id')
+          .range(a, b)
+      ),
+      fetchAll<{ id: string; value: string; message_id: string; created_at: string }>((a, b) =>
+        db
+          .from('message_feedback')
+          .select('id, value, message_id, created_at')
+          .gte('created_at', from.toISOString())
+          .order('id')
+          .range(a, b)
+      ),
+      fetchAll<{ id: string; conversation_id: string; content: string | null; sender: string; created_at: string }>((a, b) =>
+        db
+          .from('messages')
+          .select('id, conversation_id, content, sender, created_at')
+          .is('deleted_at', null)
+          .eq('sender', 'visitor')
+          .gte('created_at', from.toISOString())
+          .order('id')
+          .range(a, b)
+      )
     ]);
-
-    if (convErr) throw new Error(convErr.message);
-    if (prevErr) throw new Error(prevErr.message);
-    if (fbErr) throw new Error(fbErr.message);
-    if (msgErr) throw new Error(msgErr.message);
+    // Paginée sur l'identifiant : on retrie par date pour trouver le premier message.
+    messages.sort((x, y) => x.created_at.localeCompare(y.created_at));
 
     const rows = convos ?? [];
     const escalated = rows.filter((c) => c.escalated_at).length;
@@ -125,6 +139,7 @@ export async function GET(req: Request) {
     for (let i = days - 1; i >= 0; i--) {
       const d = new Date(now.getTime() - i * 86400000);
       const key = dayKey(d.toISOString());
+      if (daily.some((p) => p.date === key)) continue;
       daily.push({ date: key, count: counts.get(key) ?? 0 });
     }
 

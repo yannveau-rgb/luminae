@@ -11,30 +11,33 @@
 
 import { useEffect, useId, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { Icon } from '@/components/icons';
 
 /* ── Tokens ──────────────────────────────────────────────────────────────── */
 
 export const inputCls =
-  'w-full rounded-xl border border-mist-300 bg-white px-3 py-2 text-[13px] text-ink outline-none transition placeholder:text-ink-400/80 hover:border-mist-400 focus:border-lagoon-500 focus:ring-2 focus:ring-lagoon-500/15 disabled:cursor-not-allowed disabled:bg-mist-100 disabled:text-ink-400 aria-[invalid=true]:border-coral-500 aria-[invalid=true]:ring-coral-500/15';
+  'w-full rounded-lg border border-mist-300 bg-white px-3 py-2 text-ui text-ink shadow-card outline-none transition duration-150 ease-out-soft placeholder:text-ink-400/80 hover:border-mist-400 focus:border-lagoon-500 focus:ring-[3px] focus:ring-lagoon-500/15 disabled:cursor-not-allowed disabled:bg-mist-100 disabled:text-ink-400 disabled:shadow-none aria-[invalid=true]:border-coral-500 aria-[invalid=true]:ring-coral-500/15';
 
 export const textareaCls = cn(inputCls, 'min-h-[76px] resize-y leading-relaxed');
 
 export const selectCls = cn(inputCls, 'cursor-pointer pr-8');
 
+// L'enfoncement de 1 px au clic donne le retour tactile sans animation lourde.
 const buttonBase =
-  'inline-flex select-none items-center justify-center gap-1.5 rounded-lg font-semibold transition-colors disabled:pointer-events-none disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-lagoon-500';
+  'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition duration-150 ease-out-soft active:translate-y-px disabled:pointer-events-none disabled:opacity-50';
 
 const buttonVariants = {
-  primary: 'bg-lagoon-600 text-white hover:bg-lagoon-700 shadow-sm',
-  secondary: 'border border-mist-300 bg-white text-ink-700 hover:bg-mist-100 hover:text-ink shadow-sm',
+  // Le liseré clair en haut donne au bouton principal un léger relief.
+  primary: 'bg-lagoon-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(8,22,36,0.14)] hover:bg-lagoon-700',
+  secondary: 'border border-mist-300 bg-white text-ink-700 shadow-card hover:border-mist-400 hover:bg-mist-50 hover:text-ink',
   ghost: 'text-ink-600 hover:bg-mist-200/70 hover:text-ink',
-  danger: 'bg-coral-600 text-white hover:bg-coral-500 shadow-sm',
+  danger: 'bg-coral-600 text-white shadow-card hover:bg-coral-500',
   dangerGhost: 'text-coral-600 hover:bg-coral-50'
 } as const;
 
 const buttonSizes = {
   sm: 'h-8 px-2.5 text-xs',
-  md: 'h-9 px-3.5 text-[13px]',
+  md: 'h-9 px-3.5 text-ui',
   lg: 'h-10 px-4 text-sm'
 } as const;
 
@@ -80,11 +83,15 @@ export function IconButton({
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
     <button
+      // Un bouton-icône ne soumet jamais un formulaire : sans ce `type`, il
+      // devenait « submit » dans un <form> (l'éditeur de workflows
+      // enregistrait et se fermait au lieu de retirer une action).
+      type="button"
       {...props}
       aria-label={label}
       title={props.title ?? label}
       className={cn(
-        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-mist-200/70 hover:text-ink disabled:opacity-40',
+        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-500 transition duration-150 ease-out-soft hover:bg-mist-200/70 hover:text-ink active:translate-y-px disabled:opacity-40',
         className
       )}
     >
@@ -109,16 +116,16 @@ export function PageHeader({
   badge?: React.ReactNode;
 }) {
   return (
-    <header className="flex flex-col gap-3 border-b border-mist-300/70 pb-5 sm:flex-row sm:items-start sm:justify-between">
+    <header className="flex flex-col gap-4 pb-6 sm:flex-row sm:items-end sm:justify-between">
       <div className="min-w-0">
-        {eyebrow && (
-          <p className="mb-1 text-[10.5px] font-bold uppercase tracking-[0.12em] text-lagoon-600">{eyebrow}</p>
-        )}
+        {/* ink-500 et non ink-400 : sur le fond mist-100 de la page, ink-400
+            tombe à 4,3:1 en 11 px, sous le seuil AA. */}
+        {eyebrow && <p className="mb-1.5 text-2xs font-semibold uppercase tracking-[0.1em] text-ink-500">{eyebrow}</p>}
         <div className="flex flex-wrap items-center gap-2">
-          <h1 className="font-display text-[19px] font-bold leading-tight tracking-tight text-ink">{title}</h1>
+          <h1 className="font-display text-title font-semibold text-ink">{title}</h1>
           {badge}
         </div>
-        {description && <p className="mt-1.5 max-w-2xl text-[13px] leading-relaxed text-ink-500">{description}</p>}
+        {description && <p className="mt-1 max-w-2xl text-ui text-ink-500">{description}</p>}
       </div>
       {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
@@ -135,7 +142,7 @@ export function Card({
   className?: string;
   as?: 'div' | 'section' | 'article' | 'li';
 }) {
-  return <Tag className={cn('rounded-xl border border-mist-300/80 bg-white', className)}>{children}</Tag>;
+  return <Tag className={cn('rounded-xl border border-mist-300/70 bg-white shadow-card', className)}>{children}</Tag>;
 }
 
 /** Section titrée à l'intérieur d'une page (formulaire, liste, réglages). */
@@ -158,11 +165,11 @@ export function Section({
 }) {
   return (
     <Card as="section" className={cn('overflow-hidden', className)}>
-      <div className="flex flex-col gap-2 border-b border-mist-200/80 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
+      <div className="flex flex-col gap-2 border-b border-mist-200 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between sm:px-5">
         <div className="flex min-w-0 items-start gap-2.5">
           {icon && <span className="mt-0.5 text-ink-400">{icon}</span>}
           <div className="min-w-0">
-            <h2 className="text-[13px] font-semibold tracking-tight text-ink">{title}</h2>
+            <h2 className="text-sm font-semibold tracking-tight text-ink">{title}</h2>
             {description && <p className="mt-0.5 text-xs leading-relaxed text-ink-500">{description}</p>}
           </div>
         </div>
@@ -205,9 +212,9 @@ export function Field({
       </label>
       {children}
       {error ? (
-        <p className="mt-1.5 text-[11px] font-medium text-coral-600">{error}</p>
+        <p className="mt-1.5 text-2xs font-medium text-coral-600">{error}</p>
       ) : hint ? (
-        <p className="mt-1.5 text-[11px] leading-relaxed text-ink-400">{hint}</p>
+        <p className="mt-1.5 text-2xs text-ink-400">{hint}</p>
       ) : null}
     </div>
   );
@@ -242,10 +249,10 @@ export function Switch({
   return (
     <div className="flex items-start justify-between gap-4 py-1">
       <div className="min-w-0">
-        <label htmlFor={id} className="text-[13px] font-medium text-ink">
+        <label htmlFor={id} className="text-ui font-medium text-ink">
           {label}
         </label>
-        {description && <p className="mt-0.5 text-[11px] leading-relaxed text-ink-500">{description}</p>}
+        {description && <p className="mt-0.5 text-2xs text-ink-500">{description}</p>}
       </div>
       <button
         id={id}
@@ -256,13 +263,13 @@ export function Switch({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          'relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50',
+          'relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ease-out-soft disabled:opacity-50',
           checked ? 'bg-lagoon-600' : 'bg-mist-400'
         )}
       >
         <span
           className={cn(
-            'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all',
+            'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all duration-200 ease-out-soft',
             checked ? 'left-[18px]' : 'left-0.5'
           )}
         />
@@ -303,14 +310,14 @@ export function InfoHint({ text, label = 'Aide' }: { text: string; label?: strin
         onMouseLeave={() => setOpen(false)}
         onFocus={() => setOpen(true)}
         onBlur={() => setOpen(false)}
-        className="inline-flex h-4 w-4 items-center justify-center rounded-full border border-mist-400 text-[9px] font-bold text-ink-400 transition-colors hover:border-lagoon-500 hover:text-lagoon-600"
+        className="inline-flex h-4 w-4 items-center justify-center rounded-full text-ink-400 transition-colors hover:text-lagoon-600"
       >
-        i
+        <Icon name="info" className="h-3.5 w-3.5" />
       </button>
       {open && (
         <span
           role="tooltip"
-          className="absolute left-1/2 top-6 z-50 w-60 -translate-x-1/2 animate-fade-in rounded-lg border border-ink-800 bg-ink-950 px-2.5 py-2 text-[11px] font-normal leading-relaxed text-mist-200 shadow-panel"
+          className="absolute left-1/2 top-6 z-50 w-60 -translate-x-1/2 animate-pop-in rounded-lg bg-ink-950 px-2.5 py-2 text-2xs font-normal normal-case tracking-normal text-mist-200 shadow-pop"
         >
           {text}
         </span>
@@ -324,12 +331,12 @@ export function InfoHint({ text, label = 'Aide' }: { text: string; label?: strin
 export type BadgeTone = 'neutral' | 'success' | 'warning' | 'danger' | 'info' | 'ai';
 
 const badgeTones: Record<BadgeTone, string> = {
-  neutral: 'border-mist-300 bg-mist-100 text-ink-600',
-  success: 'border-lagoon-200 bg-lagoon-50 text-lagoon-700',
-  warning: 'border-sun-300/70 bg-sun-50 text-sun-700',
-  danger: 'border-coral-300 bg-coral-50 text-coral-600',
-  info: 'border-aurora-300/70 bg-aurora-100 text-aurora-600',
-  ai: 'border-aurora-300/70 bg-white text-aurora-600'
+  neutral: 'border-mist-300/80 bg-mist-100 text-ink-600',
+  success: 'border-lagoon-200/80 bg-lagoon-50 text-lagoon-700',
+  warning: 'border-sun-300/60 bg-sun-50 text-sun-700',
+  danger: 'border-coral-300/70 bg-coral-50 text-coral-600',
+  info: 'border-aurora-300/60 bg-aurora-100/70 text-aurora-600',
+  ai: 'border-aurora-300/60 bg-white text-aurora-600'
 };
 
 export function Badge({
@@ -346,7 +353,7 @@ export function Badge({
   return (
     <span
       className={cn(
-        'inline-flex items-center gap-1.5 whitespace-nowrap rounded-md border px-1.5 py-0.5 text-[10.5px] font-semibold',
+        'inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-md border px-1.5 text-2xs font-medium',
         badgeTones[tone],
         className
       )}
@@ -358,11 +365,13 @@ export function Badge({
 }
 
 const noticeTones = {
-  ok: 'border-lagoon-200 bg-lagoon-50 text-lagoon-700',
-  error: 'border-coral-300 bg-coral-50 text-coral-600',
-  warn: 'border-sun-300/70 bg-sun-50 text-sun-700',
+  ok: 'border-lagoon-200/80 bg-lagoon-50 text-lagoon-700',
+  error: 'border-coral-300/70 bg-coral-50 text-coral-600',
+  warn: 'border-sun-300/60 bg-sun-50 text-sun-700',
   info: 'border-mist-300 bg-mist-50 text-ink-600'
 } as const;
+
+const noticeIcons = { ok: 'check', error: 'alert', warn: 'alert', info: 'info' } as const;
 
 export function Notice({
   kind,
@@ -380,9 +389,7 @@ export function Notice({
       role={kind === 'error' ? 'alert' : 'status'}
       className={cn('flex items-start gap-2.5 rounded-lg border px-3 py-2.5 text-xs leading-relaxed animate-fade-in', noticeTones[kind])}
     >
-      <span aria-hidden className="mt-px shrink-0 font-bold">
-        {kind === 'ok' ? '✓' : kind === 'error' ? '!' : kind === 'warn' ? '!' : 'i'}
-      </span>
+      <Icon name={noticeIcons[kind]} className="mt-px h-4 w-4 shrink-0" />
       <div className="min-w-0 flex-1">
         {title && <p className="font-semibold">{title}</p>}
         {children}
@@ -406,9 +413,13 @@ export function EmptyState({
   className?: string;
 }) {
   return (
-    <div className={cn('flex flex-col items-center justify-center rounded-xl border border-dashed border-mist-400 px-6 py-10 text-center', className)}>
-      {icon && <div className="mb-2 text-ink-400">{icon}</div>}
-      <p className="text-[13px] font-semibold text-ink">{title}</p>
+    <div className={cn('flex flex-col items-center justify-center rounded-xl bg-mist-50 px-6 py-12 text-center', className)}>
+      {icon && (
+        <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl border border-mist-300/70 bg-white text-ink-400 shadow-card">
+          {icon}
+        </div>
+      )}
+      <p className="text-ui font-semibold text-ink">{title}</p>
       {description && <p className="mt-1 max-w-sm text-xs leading-relaxed text-ink-500">{description}</p>}
       {action && <div className="mt-3">{action}</div>}
     </div>
@@ -416,12 +427,12 @@ export function EmptyState({
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div className={cn('animate-pulse rounded-lg bg-mist-200/80', className)} />;
+  return <div className={cn('animate-pulse rounded-md bg-mist-200/80', className)} />;
 }
 
 export function SkeletonCard({ rows = 3 }: { rows?: number }) {
   return (
-    <div className="space-y-3 rounded-xl border border-mist-300/80 bg-white p-5">
+    <div className="space-y-3 rounded-xl border border-mist-300/70 bg-white p-5 shadow-card">
       <Skeleton className="h-3.5 w-1/3" />
       {Array.from({ length: rows }).map((_, i) => (
         <Skeleton key={i} className="h-9 w-full" />
@@ -432,7 +443,7 @@ export function SkeletonCard({ rows = 3 }: { rows?: number }) {
 
 export function SkeletonRow() {
   return (
-    <div className="flex items-center gap-3 rounded-xl border border-mist-300/80 bg-white p-3.5">
+    <div className="flex items-center gap-3 rounded-xl border border-mist-300/70 bg-white p-4 shadow-card">
       <Skeleton className="h-9 w-9 rounded-full" />
       <div className="flex-1 space-y-2">
         <Skeleton className="h-3 w-1/3" />
@@ -477,7 +488,9 @@ export function SaveBar({
 }) {
   if (!dirty && !error) return null;
   return (
-    <div className="sticky bottom-0 z-20 -mx-4 mt-6 border-t border-mist-300 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
+    // `--flow-offset` est posé par la coquille quand la barre d'onglets mobile
+    // flotte en bas : la barre d'enregistrement se colle au-dessus, pas dessous.
+    <div className="sticky bottom-[var(--flow-offset,0px)] z-20 -mx-4 mt-6 animate-slide-up border-t border-mist-300 bg-white/95 px-4 py-3 backdrop-blur sm:-mx-6 sm:px-6">
       <div className="mx-auto flex max-w-5xl flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <p className={cn('text-xs', error ? 'font-medium text-coral-600' : 'text-ink-500')}>
           {error ?? hint ?? 'Modifications non enregistrées.'}
@@ -518,10 +531,18 @@ export function Modal({
 }) {
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // `onClose` est souvent une fonction en ligne, recréée à chaque rendu : en
+  // dépendance de l'effet, elle relançait le focus sur le panneau à chaque
+  // frappe et volait le focus du champ en cours de saisie.
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     }
     document.addEventListener('keydown', onKey);
     const previous = document.body.style.overflow;
@@ -531,13 +552,13 @@ export function Modal({
       document.removeEventListener('keydown', onKey);
       document.body.style.overflow = previous;
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
   return (
     <div className="fixed inset-0 z-[70] flex items-end justify-center p-0 sm:items-center sm:p-6">
-      <div className="absolute inset-0 bg-ink-950/50" onClick={onClose} aria-hidden />
+      <div className="absolute inset-0 animate-fade-in bg-ink-950/40 backdrop-blur-[2px]" onClick={onClose} aria-hidden />
       <div
         ref={panelRef}
         tabIndex={-1}
@@ -553,13 +574,11 @@ export function Modal({
       >
         <div className="flex items-start justify-between gap-4 border-b border-mist-200 px-5 py-4">
           <div>
-            <h2 className="font-display text-base font-bold tracking-tight text-ink">{title}</h2>
+            <h2 className="text-sm font-semibold tracking-tight text-ink">{title}</h2>
             {description && <p className="mt-1 text-xs leading-relaxed text-ink-500">{description}</p>}
           </div>
           <IconButton label="Fermer" onClick={onClose}>
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M18 6 6 18M6 6l12 12" />
-            </svg>
+            <Icon name="close" />
           </IconButton>
         </div>
         <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
@@ -583,7 +602,7 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="tablist" className={cn('flex gap-1 overflow-x-auto', className)}>
+    <div role="tablist" className={cn('inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg bg-mist-200/70 p-0.5', className)}>
       {tabs.map((t) => {
         const active = t.key === value;
         return (
@@ -593,13 +612,13 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(t.key)}
             className={cn(
-              'flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors',
-              active ? 'bg-white text-ink shadow-sm' : 'text-ink-500 hover:bg-white/60 hover:text-ink'
+              'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition duration-150 ease-out-soft',
+              active ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
             )}
           >
             {t.label}
             {typeof t.count === 'number' && (
-              <span className={cn('rounded px-1 text-[10px] font-bold', active ? 'bg-mist-200 text-ink-600' : 'bg-mist-200/60 text-ink-500')}>
+              <span className={cn('rounded px-1 text-2xs font-semibold tabular-nums', active ? 'bg-mist-100 text-ink-600' : 'text-ink-400')}>
                 {t.count}
               </span>
             )}

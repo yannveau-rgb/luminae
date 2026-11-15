@@ -4,6 +4,7 @@
 
 import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, inputCls } from './parts';
+import { cn } from '@/lib/utils';
 
 export interface PrechatSettings {
   enabled: boolean;
@@ -71,12 +72,12 @@ export function PrechatPanel() {
 
       <div className="space-y-5">
         <Card>
-          <div className="flex items-center justify-between pb-4 border-b border-mist-200">
+          <div className="flex items-center justify-between border-b border-mist-200 pb-4">
             <div>
               <h2 className="text-sm font-semibold text-ink">Activation du Formulaire</h2>
               <p className="text-xs text-ink-500">Demander les coordonnées avant l’ouverture du dialogue.</p>
             </div>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex cursor-pointer items-center gap-2">
               <input
                 type="checkbox"
                 checked={settings.enabled}
@@ -95,7 +96,7 @@ export function PrechatPanel() {
                 label="Quand afficher le formulaire ?"
                 hint="Choisissez si le formulaire s'affiche en continu ou uniquement lorsque vos agents sont indisponibles."
               >
-                <div className="grid gap-3 sm:grid-cols-2 mt-1">
+                <div className="mt-1 grid gap-3 sm:grid-cols-2">
                   {[
                     {
                       id: 'offline_only',
@@ -116,14 +117,15 @@ export function PrechatPanel() {
                         onClick={() =>
                           setSettings((s) => ({ ...s, mode: m.id as PrechatSettings['mode'] }))
                         }
-                        className={`rounded-xl border p-3.5 text-left transition ${
+                        className={cn(
+                          'rounded-lg border p-3.5 text-left transition-colors',
                           selected
                             ? 'border-lagoon-600 bg-lagoon-50 ring-2 ring-lagoon-500/20'
-                            : 'border-mist-300 bg-white hover:border-mist-400'
-                        }`}
+                            : 'border-mist-300 bg-white hover:bg-mist-100'
+                        )}
                       >
-                        <p className="text-xs font-bold text-ink">{m.title}</p>
-                        <p className="mt-1 text-[11px] text-ink-500">{m.desc}</p>
+                        <p className="text-xs font-semibold text-ink">{m.title}</p>
+                        <p className="mt-1 text-2xs text-ink-500">{m.desc}</p>
                       </button>
                     );
                   })}
@@ -145,7 +147,7 @@ export function PrechatPanel() {
                   { key: 'require_phone', label: 'Numéro de téléphone' },
                   { key: 'require_subject', label: 'Objet / Sujet de la demande' }
                 ].map((f) => (
-                  <label key={f.key} className="flex items-center justify-between rounded-xl border border-mist-200 bg-mist-50/50 p-3 hover:bg-mist-100/50 transition cursor-pointer">
+                  <label key={f.key} className="flex cursor-pointer items-center justify-between rounded-lg border border-mist-200 bg-mist-50 p-3 transition-colors hover:bg-mist-100">
                     <span className="text-xs font-medium text-ink">{f.label}</span>
                     <input
                       type="checkbox"

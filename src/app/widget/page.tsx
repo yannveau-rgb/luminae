@@ -176,6 +176,9 @@ export default function WidgetPage() {
   const [cobrowseAgentName, setCobrowseAgentName] = useState<string>('Votre conseiller');
   const [isCobrowsing, setIsCobrowsing] = useState(false);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
+  const [cobrowseError, setCobrowseError] = useState<string | null>(null);
+  // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
+  const lastCobrowseSyncRef = useRef(0);
 
   // Dictée vocale « gérée par IA » : enregistrement → transcription Mistral
   // (Voxtral, UE) + nettoyage LLM. L'audio n'est jamais conservé.
@@ -472,7 +475,11 @@ export default function WidgetPage() {
             } catch {}
           }
 
-          // 2. Fallback / mise à jour côté backend
+          // 2. Copie assainie côté serveur, au plus toutes les 3 s : elle sert de
+          //    secours si le WebSocket est coupé, sans épuiser le quota.
+          const nowMs = Date.now();
+          if (nowMs - lastCobrowseSyncRef.current < 3000) return;
+          lastCobrowseSyncRef.current = nowMs;
           fetch('/api/widget/cobrowse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -585,7 +592,11 @@ export default function WidgetPage() {
         })
         .on('broadcast', { event: 'cobrowse:request' }, ({ payload }: { payload: any }) => {
           setCobrowseAgentName(payload?.agent_name || 'Votre conseiller');
+          setCobrowseError(null);
           setCobrowseModalOpen(true);
+          // Le widget peut être replié : sans l'ouvrir, la demande resterait
+          // invisible et le conseiller attendrait indéfiniment.
+          postToParent({ type: 'luminae:open' });
         })
         .on('broadcast', { event: 'cobrowse:cursor' }, ({ payload }: { payload: any }) => {
           postToParent({ type: 'luminae:cobrowse_cursor', ...payload });
@@ -1399,7 +1410,7 @@ export default function WidgetPage() {
             <div className="animate-fade-in">
               <MessageRow bot accent={accent} name={botName}>
                 <span>{streamingBotText}</span>
-                <span className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-xs bg-lagoon-500 align-middle" />
+                <span className="ml-1 inline-block h-3 w-1.5 animate-pulse rounded-sm bg-lagoon-500 align-middle" />
               </MessageRow>
             </div>
           ) : (
@@ -1812,6 +1823,12 @@ export default function WidgetPage() {
                 <p>• Vous pouvez interrompre la session à tout instant en un clic.</p>
               </div>
 
+              {cobrowseError && (
+                <p role="alert" className="rounded-lg bg-coral-50 px-3 py-2 text-[11px] font-medium text-coral-600">
+                  {cobrowseError}
+                </p>
+              )}
+
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -1841,8 +1858,9 @@ export default function WidgetPage() {
                   disabled={cobrowseBusy}
                   onClick={async () => {
                     setCobrowseBusy(true);
+                    setCobrowseError(null);
                     try {
-                      await fetch('/api/widget/cobrowse', {
+                      const res = await fetch('/api/widget/cobrowse', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -1851,11 +1869,16 @@ export default function WidgetPage() {
                           action: 'accept'
                         })
                       });
+                      // Sans confirmation du serveur, le conseiller n'est pas
+                      // prévenu : ne pas démarrer une session qu'il ne verrait pas.
+                      if (!res.ok) throw new Error(String(res.status));
                       setIsCobrowsing(true);
                       postToParent({ type: 'luminae:cobrowse_start' });
-                    } catch {}
+                      setCobrowseModalOpen(false);
+                    } catch {
+                      setCobrowseError('La connexion avec le conseiller a échoué. Réessayez dans un instant.');
+                    }
                     setCobrowseBusy(false);
-                    setCobrowseModalOpen(false);
                   }}
                   className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
                 >

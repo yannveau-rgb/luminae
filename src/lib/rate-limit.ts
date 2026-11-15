@@ -32,8 +32,15 @@ export const WIDGET_RULES = {
   feedback: { action: 'feedback', limit: 30, windowSeconds: 600 },
   /** Envoi d'une note de satisfaction (CSAT) après résolution. */
   csat: { action: 'csat', limit: 10, windowSeconds: 600 },
-  /** Co-navigation : consentement et ouverture de session. */
+  /** Co-navigation : consentement, refus, arrêt. */
   cobrowse: { action: 'cobrowse', limit: 30, windowSeconds: 600 },
+  /**
+   * Co-navigation : synchronisation de la page (défilement, navigation). Seau
+   * séparé : partagé avec `cobrowse`, il épuisait en quelques défilements le
+   * quota de « Arrêter », qui renvoyait alors 429 sans que personne le sache.
+   * Le widget n'envoie qu'une synchronisation toutes les 3 s au plus.
+   */
+  cobrowseSync: { action: 'cobrowse_sync', limit: 300, windowSeconds: 600 },
   /** Enregistrement du prénom du visiteur. */
   identify: { action: 'identify', limit: 10, windowSeconds: 600 },
   /** Droit à l'effacement. Serré : irréversible et coûteux (stockage + cascade). */

@@ -237,6 +237,9 @@
     if (window.location.href !== lastUrl) {
       lastUrl = window.location.href;
       sendNavigation(lastUrl, document.title);
+      // Application monopage : la nouvelle page doit être recapturée, sinon le
+      // conseiller garde la maquette de la page précédente.
+      if (isCobrowsing) setTimeout(sendViewportSync, 250);
     }
   }
 
@@ -296,6 +299,7 @@
   function stopCobrowse() {
     if (!isCobrowsing) return;
     isCobrowsing = false;
+    unwatchMutations();
     laser.style.display = 'none';
     cobrowseBar.style.display = 'none';
     try {
@@ -407,6 +411,32 @@
     } catch (e) {}
   }
 
+  // Recapture quand le contenu change (onglet ouvert, formulaire déplié…),
+  // limitée à une fois toutes les 1,5 s pour ne pas inonder le canal.
+  var mutationObserver = null;
+  var mutationTimer = null;
+  function watchMutations() {
+    if (mutationObserver || typeof MutationObserver === 'undefined') return;
+    mutationObserver = new MutationObserver(function (records) {
+      // Les mutations de nos propres éléments (laser, barre) ne comptent pas.
+      var external = records.some(function (r) {
+        return r.target !== laser && !laser.contains(r.target) && r.target !== cobrowseBar && !cobrowseBar.contains(r.target);
+      });
+      if (!external || mutationTimer) return;
+      mutationTimer = setTimeout(function () {
+        mutationTimer = null;
+        sendViewportSync();
+      }, 1500);
+    });
+    mutationObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open', 'aria-expanded'] });
+  }
+  function unwatchMutations() {
+    if (mutationObserver) mutationObserver.disconnect();
+    mutationObserver = null;
+    if (mutationTimer) clearTimeout(mutationTimer);
+    mutationTimer = null;
+  }
+
   window.addEventListener('scroll', function () {
     if (!isCobrowsing) return;
     if (scrollDebounceTimer) clearTimeout(scrollDebounceTimer);
@@ -439,12 +469,17 @@
           showProactiveBubble(String(t.message));
         }, delayMs);
       });
+    } else if (e.data.type === 'luminae:open') {
+      // Demande de co-navigation alors que le widget est replié.
+      if (!isOpen) toggle();
     } else if (e.data.type === 'luminae:cobrowse_start') {
       isCobrowsing = true;
       cobrowseBar.style.display = 'flex';
       sendViewportSync();
+      watchMutations();
     } else if (e.data.type === 'luminae:cobrowse_stop') {
       isCobrowsing = false;
+      unwatchMutations();
       laser.style.display = 'none';
       cobrowseBar.style.display = 'none';
     } else if (e.data.type === 'luminae:cobrowse_cursor') {

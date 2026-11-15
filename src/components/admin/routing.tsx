@@ -4,6 +4,8 @@
 
 import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, inputCls } from './parts';
+import { Badge } from '@/components/ui';
+import { cn } from '@/lib/utils';
 
 export interface RoutingSettings {
   mode: 'round_robin' | 'load_balanced' | 'manual';
@@ -87,21 +89,18 @@ export function RoutingPanel() {
                   key={m.id}
                   type="button"
                   onClick={() => setSettings((s) => ({ ...s, mode: m.id as RoutingSettings['mode'] }))}
-                  className={`flex flex-col rounded-xl border p-4 text-left transition ${
+                  className={cn(
+                    'flex flex-col rounded-lg border p-4 text-left transition-colors',
                     selected
                       ? 'border-lagoon-600 bg-lagoon-50 ring-2 ring-lagoon-500/20'
-                      : 'border-mist-300 bg-white hover:border-mist-400'
-                  }`}
+                      : 'border-mist-300 bg-white hover:bg-mist-100'
+                  )}
                 >
                   <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-ink">{m.title}</span>
-                    {m.badge && (
-                      <span className="rounded-full bg-lagoon-600 px-2 py-0.5 text-[10px] font-semibold text-white">
-                        {m.badge}
-                      </span>
-                    )}
+                    <span className="text-xs font-semibold text-ink">{m.title}</span>
+                    {m.badge && <Badge tone="success">{m.badge}</Badge>}
                   </div>
-                  <p className="mt-2 text-[11px] leading-relaxed text-ink-500">{m.desc}</p>
+                  <p className="mt-2 text-2xs leading-relaxed text-ink-500">{m.desc}</p>
                 </button>
               );
             })}
@@ -166,7 +165,7 @@ export function RoutingPanel() {
               </select>
             </Field>
 
-            <div className="sm:col-span-2 pt-2">
+            <div className="pt-2 sm:col-span-2">
               <label className="flex items-center gap-2.5 text-xs font-medium text-ink">
                 <input
                   type="checkbox"

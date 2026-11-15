@@ -13,8 +13,10 @@ body {
 }
 
 body {
-  @apply bg-mist text-ink antialiased;
+  @apply bg-mist-100 text-ink antialiased;
+  /* cv02 / cv03 : « 4 » et « 6 » ouverts d'Inter, plus lisibles en petite taille. */
   font-feature-settings: 'cv02', 'cv03';
+  text-rendering: optimizeLegibility;
 }
 
 ::selection {
@@ -22,9 +24,11 @@ body {
   color: #081624;
 }
 
-/* Focus clavier visible & élégant */
+/* Focus clavier visible. lagoon-500 atteint 3,9:1 sur blanc, au-dessus du
+   seuil de 3:1 exigé pour un indicateur de focus ; l'ancien cyan aurora
+   (1,9:1) se voyait mal sur les surfaces claires. */
 :focus-visible {
-  outline: 2px solid var(--focus-color, #2fc6d4);
+  outline: 2px solid var(--focus-color, #0e8c7d);
   outline-offset: 2px;
   border-radius: 6px;
 }
@@ -43,33 +47,60 @@ body {
   border-radius: 6px;
 }
 
-/* Surfaces de verre dépoli & effets IA */
-.glass-panel {
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  background: rgba(255, 255, 255, 0.85);
-  border: 1px solid rgba(220, 229, 235, 0.8);
+@layer components {
+/* ── Verre liquide ───────────────────────────────────────────────────────────
+   Uniquement pour ce qui flotte au-dessus du contenu (voir tailwind.config.ts).
+   Le liseré intérieur clair en haut imite le reflet d'un ménisque d'eau. */
+.liquid-glass {
+  background: rgba(255, 255, 255, 0.74);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 10px 30px -14px rgba(8, 22, 36, 0.22),
+    0 1px 2px rgba(8, 22, 36, 0.05);
 }
 
+.liquid-glass-ink {
+  background: linear-gradient(180deg, rgba(19, 41, 61, 0.9) 0%, rgba(8, 22, 36, 0.95) 100%);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.1),
+    0 18px 40px -16px rgba(8, 22, 36, 0.55);
+}
+
+/* Sans support du flou, on retombe sur une surface pleine plutôt que sur un
+   voile transparent illisible. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .liquid-glass { background: rgba(255, 255, 255, 0.97); }
+  .liquid-glass-ink { background: #0c1b2a; }
+}
+}
+
+/* Navigation : profondeur d'eau nocturne, lumière venue du haut. */
+.liquid-nav {
+  background:
+    radial-gradient(120% 40% at 0% 0%, rgba(47, 198, 212, 0.14), transparent 60%),
+    radial-gradient(90% 30% at 100% 100%, rgba(14, 140, 125, 0.12), transparent 70%),
+    linear-gradient(180deg, #0c1b2a 0%, #081624 100%);
+}
+
+/* Fond de page : caustiques très diffuses, comme la lumière au fond de l'eau. */
+.caustic-canvas {
+  background:
+    radial-gradient(1100px 420px at 88% -12%, rgba(47, 198, 212, 0.1), transparent 62%),
+    radial-gradient(800px 360px at 6% -8%, rgba(14, 140, 125, 0.07), transparent 60%),
+    #f4f7f9;
+}
+
+/* Surfaces sombres (connexion, accès refusé, pages légales) */
 .glass-dark {
   backdrop-filter: blur(20px);
   -webkit-backdrop-filter: blur(20px);
   background: rgba(8, 22, 36, 0.75);
   border: 1px solid rgba(255, 255, 255, 0.08);
-}
-
-.glass-pill {
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.15);
-}
-
-.aurora-bg {
-  background: 
-    radial-gradient(ellipse 80% 50% at 50% -20%, rgba(47, 198, 212, 0.15), transparent),
-    radial-gradient(ellipse 60% 40% at 80% 20%, rgba(14, 140, 125, 0.12), transparent),
-    radial-gradient(ellipse 50% 30% at 20% 40%, rgba(47, 198, 212, 0.08), transparent);
 }
 
 .aurora-dark-bg {
@@ -103,5 +134,6 @@ body {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

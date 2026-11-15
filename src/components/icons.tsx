@@ -1,8 +1,10 @@
 'use client';
 
 /**
- * Jeu d'icônes unique du back-office — tracé 1,7 px, grille 24, aucune
- * dépendance externe. Une seule famille visuelle pour toute la navigation.
+ * Jeu d'icônes unique du back-office — tracé 1,6 px, grille 24, aucune
+ * dépendance externe. Une seule famille visuelle : pas d'emoji ni de SVG
+ * inline ailleurs dans l'interface. Tailles : `h-4 w-4` (défaut, contrôles),
+ * `h-3.5 w-3.5` (dans un badge ou un texte dense), `h-5 w-5` (états vides).
  */
 
 export type IconName =
@@ -43,7 +45,29 @@ export type IconName =
   | 'logout'
   | 'panel-collapse'
   | 'play'
-  | 'sparkles';
+  | 'sparkles'
+  | 'info'
+  | 'bell'
+  | 'lock'
+  | 'mic'
+  | 'paperclip'
+  | 'send'
+  | 'user'
+  | 'globe'
+  | 'monitor'
+  | 'star'
+  | 'more'
+  | 'filter'
+  | 'trend-up'
+  | 'trend-down'
+  | 'phone'
+  | 'panel-right'
+  | 'pointer'
+  | 'eye'
+  | 'download'
+  | 'upload'
+  | 'undo'
+  | 'redo';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   overview: (
@@ -195,13 +219,91 @@ const PATHS: Record<IconName, React.ReactNode> = {
       <path d="M11 3l1.8 4.9L17.7 9.7 12.8 11.5 11 16.4l-1.8-4.9L4.3 9.7l4.9-1.8Z" />
       <path d="M18 15l.9 2.4 2.4.9-2.4.9L18 21.6l-.9-2.4-2.4-.9 2.4-.9Z" />
     </>
-  )
+  ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 11v5M12 8h.01" />
+    </>
+  ),
+  bell: (
+    <>
+      <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15Z" />
+      <path d="M10 20.5a2.2 2.2 0 0 0 4 0" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="10.5" width="14" height="10" rx="2" />
+      <path d="M8 10.5V8a4 4 0 0 1 8 0v2.5" />
+    </>
+  ),
+  mic: (
+    <>
+      <rect x="9" y="3" width="6" height="11" rx="3" />
+      <path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" />
+    </>
+  ),
+  paperclip: <path d="m20 11.5-8 8a5 5 0 0 1-7-7l8.5-8.5a3.3 3.3 0 0 1 4.7 4.7L9.7 17.2a1.7 1.7 0 0 1-2.4-2.4L15 7" />,
+  send: (
+    <>
+      <path d="M21 3 10.5 13.5" />
+      <path d="M21 3 14.5 21l-4-7.5L3 9.5Z" />
+    </>
+  ),
+  user: (
+    <>
+      <circle cx="12" cy="8" r="3.8" />
+      <path d="M4.5 20.5a7.5 7.5 0 0 1 15 0" />
+    </>
+  ),
+  globe: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M3.5 12h17M12 3.5c2.3 2.4 3.4 5.2 3.4 8.5s-1.1 6.1-3.4 8.5c-2.3-2.4-3.4-5.2-3.4-8.5S9.7 5.9 12 3.5Z" />
+    </>
+  ),
+  monitor: (
+    <>
+      <rect x="3" y="4" width="18" height="12.5" rx="2" />
+      <path d="M8.5 20.5h7M12 16.5v4" />
+    </>
+  ),
+  star: <path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9Z" />,
+  more: (
+    <>
+      <path d="M6 12h.01M12 12h.01M18 12h.01" />
+    </>
+  ),
+  filter: <path d="M4 5h16l-6 7.5V19l-4 1.5v-8Z" />,
+  'trend-up': <path d="m3.5 16.5 6-6 4 4 7-7M15 7.5h5.5V13" />,
+  'trend-down': <path d="m3.5 7.5 6 6 4-4 7 7M15 16.5h5.5V11" />,
+  phone: (
+    <path d="M6.5 3.5h3l1.5 4-2 1.3a10 10 0 0 0 6.2 6.2l1.3-2 4 1.5v3a2 2 0 0 1-2 2A16 16 0 0 1 4.5 5.5a2 2 0 0 1 2-2Z" />
+  ),
+  'panel-right': (
+    <>
+      <rect x="3" y="4" width="18" height="16" rx="2.5" />
+      <path d="M15 4v16" />
+    </>
+  ),
+  pointer: <path d="m5 3 6.5 17 2.3-7.2L21 10.5Z" />,
+  eye: (
+    <>
+      <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" />
+      <circle cx="12" cy="12" r="2.8" />
+    </>
+  ),
+  download: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14" />,
+  upload: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14" />,
+  undo: <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,
+  redo: <path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
 };
 
 export function Icon({
   name,
   className = 'h-4 w-4',
-  strokeWidth = 1.7
+  strokeWidth = 1.6
 }: {
   name: IconName;
   className?: string;

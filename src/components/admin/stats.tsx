@@ -1,10 +1,12 @@
 'use client';
 
-/** Statistiques avancées : volumes, intentions de contact analysées par IA, exports CSV/JSON. */
+/** Statistiques avancées : volumes, intentions de contact classées par mots-clés, exports CSV/JSON. */
 
 import { useCallback, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { Card, SectionHeader } from './parts';
+import { Badge, Button, Notice } from '@/components/ui';
+import { Icon } from '@/components/icons';
 
 interface IntentStat {
   id: string;
@@ -68,20 +70,23 @@ function StatTile({
     <Card className="p-4">
       <p className="text-xs font-medium text-ink-500">{label}</p>
       <div className="mt-1.5 flex items-baseline gap-2">
-        <span className="font-display text-2xl font-semibold tracking-tight text-ink">{value}</span>
+        <span className="font-display text-metric font-semibold tabular-nums text-ink">{value}</span>
         {trend && trend.direction !== 'flat' && (
           <span
             className={cn(
               'text-xs font-medium',
-              trend.direction === trend.goodDirection ? 'text-lagoon-600' : 'text-coral-600'
+              trend.direction === trend.goodDirection ? 'text-lagoon-700' : 'text-coral-600'
             )}
           >
-            {trend.direction === 'up' ? '↑' : '↓'} {trend.text}
+            <span className="inline-flex items-center gap-0.5">
+              <Icon name={trend.direction === 'up' ? 'trend-up' : 'trend-down'} className="h-3.5 w-3.5" />
+              {trend.text}
+            </span>
           </span>
         )}
-        {trend && trend.direction === 'flat' && <span className="text-xs font-medium text-ink-400">{trend.text}</span>}
+        {trend && trend.direction === 'flat' && <span className="text-xs font-medium text-ink-500">{trend.text}</span>}
       </div>
-      {subtext && <p className="mt-1 text-[11px] text-ink-400">{subtext}</p>}
+      {subtext && <p className="mt-1 text-2xs text-ink-500">{subtext}</p>}
     </Card>
   );
 }
@@ -97,7 +102,7 @@ function SplitBar({
   return (
     <Card className="p-4">
       <p className="text-xs font-medium text-ink-500">{title}</p>
-      <div className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-mist-300" role="img" aria-label={title}>
+      <div className="mt-3 flex h-3 w-full overflow-hidden rounded-full bg-mist-200" role="img" aria-label={title}>
         {segments.map((s, i) => {
           const width = pct(s.value, total);
           if (width <= 0) return null;
@@ -151,8 +156,8 @@ function DailyBarChart({ daily }: { daily: { date: string; count: number }[] }) 
           >
             <div
               className={cn(
-                'w-full rounded-t-[3px] transition-colors',
-                hover === i ? 'bg-lagoon-600' : 'bg-lagoon-400'
+                'w-full rounded-t transition-colors',
+                hover === i ? 'bg-lagoon-600' : 'bg-lagoon-500'
               )}
               style={{ height: `${Math.max(4, (d.count / max) * 100)}%` }}
             />
@@ -169,17 +174,32 @@ export function StatsPanel() {
   const [loading, setLoading] = useState(true);
   const [briefing, setBriefing] = useState<any>(null);
   const [briefingBusy, setBriefingBusy] = useState(false);
+  // Sans synthèse, on dit pourquoi : jamais de texte de remplacement présenté
+  // comme une analyse.
+  const [briefingNote, setBriefingNote] = useState<string | null>(null);
 
   const loadBriefing = useCallback(async () => {
     setBriefingBusy(true);
     try {
       const res = await fetch('/api/admin/stats/ai-briefing', { cache: 'no-store' });
-      if (res.ok) {
-        const j = await res.json();
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setBriefing(null);
+        setBriefingNote(j.error ?? 'La synthèse IA n’a pas pu être générée.');
+      } else if (!j.briefing) {
+        setBriefing(null);
+        setBriefingNote(
+          j.reason === 'insufficient_data'
+            ? `Pas encore assez de conversations pour une synthèse utile (${j.total} sur ${j.minimum} minimum, 30 derniers jours).`
+            : 'Aucune synthèse disponible.'
+        );
+      } else {
         setBriefing(j.briefing);
+        setBriefingNote(null);
       }
     } catch {
-      // ignore
+      setBriefing(null);
+      setBriefingNote('La synthèse IA n’a pas pu être générée (réseau).');
     } finally {
       setBriefingBusy(false);
     }
@@ -211,11 +231,11 @@ export function StatsPanel() {
   }
 
   if (loading && !stats) {
-    return <p className="text-sm text-ink-400">Calcul des statistiques…</p>;
+    return <p className="text-sm text-ink-500">Calcul des statistiques…</p>;
   }
 
   if (!stats) {
-    return <p className="text-sm text-coral-600">Impossible de charger les statistiques.</p>;
+    return <Notice kind="error">Impossible de charger les statistiques.</Notice>;
   }
 
   const { totals, previous, daily, intents = [] } = stats;
@@ -228,21 +248,22 @@ export function StatsPanel() {
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <SectionHeader
           title="Tableau de Bord & Statistiques"
-          description="Analysez les volumes d'activité, la performance de l'IA Lumi et les causes de contact des visiteurs."
+          description="Analysez les volumes d'activité, la performance de l'assistant Lumi et les causes de contact des visiteurs."
         />
 
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Sélecteur de période */}
-          <div className="inline-flex rounded-xl border border-mist-300 bg-white p-1 shadow-sm">
+          <div className="inline-flex rounded-lg border border-mist-300 bg-white p-0.5 shadow-card">
             {RANGES.map((r) => {
               const active = days === r.days;
               return (
                 <button
                   key={r.days}
+                  type="button"
                   onClick={() => setDays(r.days)}
                   className={cn(
-                    'rounded-lg px-2.5 py-1 text-xs font-medium transition',
-                    active ? 'bg-lagoon-600 text-white shadow-sm' : 'text-ink-600 hover:bg-mist hover:text-ink'
+                    'rounded-md px-2.5 py-1 text-xs font-medium transition-colors',
+                    active ? 'bg-lagoon-600 text-white' : 'text-ink-600 hover:bg-mist-100 hover:text-ink'
                   )}
                 >
                   {r.label}
@@ -253,70 +274,61 @@ export function StatsPanel() {
 
           {/* Boutons d'export */}
           <div className="flex items-center gap-1.5">
-            <button
+            <Button
+              type="button"
+              size="sm"
               onClick={() => triggerExport('csv')}
               title="Exporter les données au format CSV (Excel / Sheets)"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm transition hover:bg-mist-100 hover:border-mist-400"
             >
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3" />
-              </svg>
+              <Icon name="arrow-right" className="h-3.5 w-3.5 rotate-90" />
               <span>Export CSV</span>
-            </button>
+            </Button>
 
-            <button
+            <Button
+              type="button"
+              size="sm"
               onClick={() => triggerExport('json')}
               title="Exporter les données brutes au format JSON"
-              className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-ink-600 shadow-sm transition hover:bg-mist-100"
             >
               <span>JSON</span>
-            </button>
+            </Button>
           </div>
         </div>
       </div>
 
-      {/* ── SECTION EXÉCUTIVE : Synthèse Hebdomadaire IA pour la Direction ── */}
-      <div className="rounded-3xl border border-aurora-300/80 bg-gradient-to-br from-aurora-100/70 via-white to-lagoon-50/50 p-5 text-ink shadow-sm space-y-3.5 animate-fade-in">
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-aurora-300/80 pb-3">
+      {/* Synthèse rédigée par l'IA à partir des seuls indicateurs mesurés */}
+      <Card className="animate-fade-in space-y-3.5 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist-200 pb-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-tr from-amber-500 to-lagoon-600 text-white text-sm shadow-sm">
-              ✨
-            </div>
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-aurora-100/70 text-aurora-600">
+              <Icon name="sparkles" className="h-4 w-4" />
+            </span>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-display text-sm font-bold text-ink">
-                  Synthèse Stratégique & Briefing Exécutif (IA Mistral)
-                </h3>
-                <span className="rounded-full bg-lagoon-100 px-2 py-0.5 text-[10px] font-bold text-lagoon-700 border border-lagoon-200">
-                  {briefing?.period || 'Semaine en cours'}
-                </span>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-ink">Synthèse stratégique et briefing exécutif (IA Mistral)</h3>
+                <Badge tone="success">{briefing?.period || '30 derniers jours'}</Badge>
               </div>
               <p className="text-xs text-ink-500">
-                {briefing?.headline || 'Audit automatique des performances du service client.'}
+                {briefing?.headline || 'Synthèse rédigée par l’IA à partir des seuls indicateurs mesurés.'}
               </p>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={loadBriefing}
-            disabled={briefingBusy}
-            className="inline-flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs font-semibold text-ink shadow-sm hover:bg-mist transition disabled:opacity-50"
-          >
-            <span>{briefingBusy ? '⏳' : '🔄'}</span>
+          <Button type="button" size="sm" onClick={loadBriefing} loading={briefingBusy}>
+            {!briefingBusy && <Icon name="refresh" className="h-3.5 w-3.5" />}
             <span>{briefingBusy ? 'Analyse…' : 'Régénérer la synthèse'}</span>
-          </button>
+          </Button>
         </div>
 
         {briefing ? (
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 pt-1 text-xs">
+          <div className="grid gap-4 pt-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
             {/* Faits Marquants */}
-            <div className="rounded-2xl border border-mist-200 bg-white/90 p-3.5 space-y-2 shadow-sm">
-              <span className="font-bold text-lagoon-700 flex items-center gap-1.5 text-[11.5px]">
-                <span>🏆</span>
-                <span>Faits Marquants</span>
+            <div className="space-y-2 rounded-lg border border-mist-200 bg-mist-50 p-3.5">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-lagoon-700">
+                <Icon name="star" className="h-3.5 w-3.5" />
+                <span>Faits marquants</span>
               </span>
-              <ul className="space-y-1.5 text-[11px] text-ink-700 list-disc list-inside leading-relaxed">
+              <ul className="list-inside list-disc space-y-1.5 text-xs leading-relaxed text-ink-700">
                 {(briefing.highlights || []).map((h: string, idx: number) => (
                   <li key={idx} className="line-clamp-2">{h}</li>
                 ))}
@@ -324,12 +336,12 @@ export function StatsPanel() {
             </div>
 
             {/* Motifs Majeurs */}
-            <div className="rounded-2xl border border-mist-200 bg-white/90 p-3.5 space-y-2 shadow-sm">
-              <span className="font-bold text-sun-700 flex items-center gap-1.5 text-[11.5px]">
-                <span>🔍</span>
-                <span>Motifs de Contact Principaux</span>
+            <div className="space-y-2 rounded-lg border border-mist-200 bg-mist-50 p-3.5">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-sun-700">
+                <Icon name="search" className="h-3.5 w-3.5" />
+                <span>Motifs de contact principaux</span>
               </span>
-              <ul className="space-y-1.5 text-[11px] text-ink-700 list-disc list-inside leading-relaxed">
+              <ul className="list-inside list-disc space-y-1.5 text-xs leading-relaxed text-ink-700">
                 {(briefing.topMotives || []).map((m: string, idx: number) => (
                   <li key={idx} className="line-clamp-2">{m}</li>
                 ))}
@@ -337,12 +349,12 @@ export function StatsPanel() {
             </div>
 
             {/* Actions Recommandées */}
-            <div className="rounded-2xl border border-emerald-300 bg-emerald-50/50 p-3.5 space-y-2 shadow-sm sm:col-span-2 lg:col-span-1">
-              <span className="font-bold text-emerald-800 flex items-center gap-1.5 text-[11.5px]">
-                <span>🚀</span>
-                <span>3 Actions Recommandées</span>
+            <div className="space-y-2 rounded-lg border border-lagoon-200/80 bg-lagoon-50 p-3.5 sm:col-span-2 lg:col-span-1">
+              <span className="flex items-center gap-1.5 text-xs font-semibold text-lagoon-700">
+                <Icon name="arrow-right" className="h-3.5 w-3.5" />
+                <span>3 actions recommandées</span>
               </span>
-              <ul className="space-y-1.5 text-[11px] text-emerald-950 list-disc list-inside leading-relaxed font-medium">
+              <ul className="list-inside list-disc space-y-1.5 text-xs font-medium leading-relaxed text-ink-700">
                 {(briefing.recommendedActions || []).map((a: string, idx: number) => (
                   <li key={idx} className="line-clamp-2">{a}</li>
                 ))}
@@ -350,11 +362,11 @@ export function StatsPanel() {
             </div>
           </div>
         ) : (
-          <p className="text-xs text-ink-400 italic py-2">
-            Chargement de la synthèse managériale en cours…
+          <p className="py-2 text-xs text-ink-500">
+            {briefingBusy ? 'Génération de la synthèse…' : briefingNote ?? 'Aucune synthèse disponible.'}
           </p>
         )}
-      </div>
+      </Card>
 
       {/* Cartes KPI Principales */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -368,9 +380,9 @@ export function StatsPanel() {
           subtext={`vs période précédente (${previous.conversations})`}
         />
         <StatTile
-          label="Résolues 100% par le Bot"
-          value={`${botResolutionRate} %`}
-          subtext={`${totals.bot_only} discussions sans intervention humaine`}
+          label="Sans escalade vers un conseiller"
+          value={totals.conversations > 0 ? `${botResolutionRate} %` : '—'}
+          subtext={`${totals.bot_only} conversations jamais escaladées (abandons compris)`}
         />
         <StatTile
           label="Escaladées à un Conseiller"
@@ -382,9 +394,9 @@ export function StatsPanel() {
           subtext={`${pct(totals.escalated, totals.conversations)} % du volume total`}
         />
         <StatTile
-          label="Satisfaction Visiteurs (CSAT)"
+          label="Avis positifs sur le bot"
           value={totalFeedback > 0 ? `${pct(totals.feedback_up, totalFeedback)} %` : '—'}
-          subtext={`${totals.feedback_up} avis positifs sur ${totalFeedback} votes`}
+          subtext={`${totals.feedback_up} avis positifs sur ${totalFeedback} votes (hors note CSAT)`}
         />
       </div>
 
@@ -392,20 +404,20 @@ export function StatsPanel() {
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
-            <h2 className="font-display text-base font-bold text-ink flex items-center gap-2">
-              <span>🧠</span>
-              <span>Intentions & Causes de Contact (Analyse IA)</span>
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-ink">
+              <Icon name="filter" className="h-4 w-4 text-ink-400" />
+              <span>Intentions et causes de contact (classement par mots-clés)</span>
             </h2>
             <p className="text-xs text-ink-500">
-              Répartition des motifs de sollicitation analysés automatiquement sur {totals.conversations} conversations.
+              Répartition des motifs de sollicitation, classés automatiquement par mots-clés sur {totals.conversations} conversations.
             </p>
           </div>
         </div>
 
         {/* Barre de répartition proportionnelle des motifs */}
         <Card className="p-4">
-          <p className="text-xs font-medium text-ink-500 mb-2">Répartition proportionnelle des causes de contact</p>
-          <div className="flex h-3.5 w-full overflow-hidden rounded-full bg-mist-200">
+          <p className="mb-2 text-xs font-medium text-ink-500">Répartition proportionnelle des causes de contact</p>
+          <div className="flex h-3 w-full overflow-hidden rounded-full bg-mist-200">
             {intents.map((it, idx) => (
               <div
                 key={it.id}
@@ -420,18 +432,18 @@ export function StatsPanel() {
             {intents.map((it) => (
               <div
                 key={it.id}
-                className="flex items-center justify-between rounded-xl border border-mist-200 bg-mist-50/60 p-2.5 transition hover:bg-mist-100/70"
+                className="flex items-center justify-between rounded-lg border border-mist-200 bg-mist-50 p-2.5 transition-colors hover:bg-mist-100"
               >
                 <div className="flex items-center gap-2 min-w-0">
                   <span className="text-base">{it.icon}</span>
                   <div className="min-w-0">
                     <p className="truncate text-xs font-semibold text-ink">{it.label}</p>
-                    <p className="text-[10.5px] text-ink-400">{it.category}</p>
+                    <p className="text-2xs text-ink-500">{it.category}</p>
                   </div>
                 </div>
                 <div className="text-right shrink-0">
-                  <span className="text-xs font-bold text-ink">{it.percentage} %</span>
-                  <p className="text-[10px] text-ink-400">{it.count} conv.</p>
+                  <span className="text-xs font-semibold text-ink">{it.percentage} %</span>
+                  <p className="text-2xs text-ink-500">{it.count} conv.</p>
                 </div>
               </div>
             ))}
@@ -442,7 +454,7 @@ export function StatsPanel() {
         <Card className="overflow-hidden p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-mist-200 bg-mist-50/80 text-ink-500 font-semibold">
+              <thead className="border-b border-mist-200 bg-mist-50 font-semibold text-ink-500">
                 <tr>
                   <th className="px-4 py-3">Motif de Contact</th>
                   <th className="px-4 py-3">Volume & Part</th>
@@ -452,13 +464,13 @@ export function StatsPanel() {
               </thead>
               <tbody className="divide-y divide-mist-200 text-ink">
                 {intents.map((it) => (
-                  <tr key={it.id} className="hover:bg-mist-50/50 transition">
+                  <tr key={it.id} className="transition-colors hover:bg-mist-50">
                     <td className="px-4 py-3 font-medium">
                       <div className="flex items-center gap-2">
                         <span>{it.icon}</span>
                         <div>
                           <span className="font-semibold text-ink">{it.label}</span>
-                          <span className={cn('ml-2 inline-block rounded-md border px-1.5 py-0.5 text-[9.5px]', it.badgeClass)}>
+                          <span className={cn('ml-2 inline-block rounded-md border px-1.5 py-0.5 text-2xs', it.badgeClass)}>
                             {it.category}
                           </span>
                         </div>
@@ -466,20 +478,20 @@ export function StatsPanel() {
                     </td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
-                        <span className="font-bold text-ink w-10">{it.percentage} %</span>
+                        <span className="w-10 font-semibold text-ink">{it.percentage} %</span>
                         <div className="h-1.5 w-16 rounded-full bg-mist-200 overflow-hidden">
                           <div className={cn('h-full', it.colorClass)} style={{ width: `${it.percentage}%` }} />
                         </div>
-                        <span className="text-ink-400 text-[11px]">({it.count})</span>
+                        <span className="text-2xs text-ink-500">({it.count})</span>
                       </div>
                     </td>
                     <td className="px-4 py-3">
-                      <span className="font-semibold text-lagoon-600">{it.botResolutionRate} %</span>
-                      <span className="ml-1 text-ink-400 text-[11px]">({it.botOnlyCount} conv.)</span>
+                      <span className="font-semibold text-lagoon-700">{it.botResolutionRate} %</span>
+                      <span className="ml-1 text-2xs text-ink-500">({it.botOnlyCount} conv.)</span>
                     </td>
                     <td className="px-4 py-3 text-ink-600">
                       <span>{it.escalatedCount} conv.</span>
-                      <span className="ml-1 text-ink-400 text-[11px]">({pct(it.escalatedCount, it.count || 1)} %)</span>
+                      <span className="ml-1 text-2xs text-ink-500">({pct(it.escalatedCount, it.count || 1)} %)</span>
                     </td>
                   </tr>
                 ))}
@@ -495,7 +507,7 @@ export function StatsPanel() {
           title="Répartition Traitement Bot vs Conseiller Humain"
           segments={[
             {
-              label: '100% Autonome Lumi',
+              label: 'Sans escalade (Lumi seul)',
               value: totals.bot_only,
               colorClass: 'bg-aurora-500',
               textClass: 'text-aurora-600'
@@ -512,13 +524,13 @@ export function StatsPanel() {
           title="Évaluations Visiteurs (Satisfaction)"
           segments={[
             {
-              label: 'Utile (👍)',
+              label: 'Utile',
               value: totals.feedback_up,
               colorClass: 'bg-lagoon-600',
               textClass: 'text-lagoon-700'
             },
             {
-              label: 'Non utile (👎)',
+              label: 'Non utile',
               value: totals.feedback_down,
               colorClass: 'bg-coral-500',
               textClass: 'text-coral-600'

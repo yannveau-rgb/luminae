@@ -191,6 +191,26 @@ l'installation doit être rouvert pour voir le PATH.
 10 lignes `visitors` sans nom ni conversation, créées par des appels de session
 pendant les vérifications. Inertes.
 
+## Refonte visuelle (branche `refonte/design-premium`)
+
+Six lots livrés sur la branche, non fusionnés dans `main` (novembre 2026) :
+fondations du design system, navigation « verre liquide » (goutte animée,
+barre d'onglets mobile), cockpit de pilotage (`/api/admin/stats/cockpit`,
+formules testées dans `src/lib/support-metrics.ts`), boîte de réception,
+écran de conversation et co-écran, écrans d'administration.
+
+- Règles d'application : `docs/design-system-admin.md` (écran de référence
+  `src/components/admin/system-health.tsx`) et en-tête de `tailwind.config.ts`.
+- Vérifié sans débordement à 502 (minimum d'une fenêtre Chrome sous Windows),
+  768, 1024 et 1536 px sur les 18 onglets d'administration, la boîte de
+  réception et la conversation ; à 375/390/430 px en local sur données fictives.
+- Libellés « honnêtes » : aucun chiffre inventé ni « IA » annoncée pour un calcul
+  par mots-clés. Les connecteurs e-commerce et CRM sont marqués « Bientôt » :
+  leurs réglages sont enregistrés mais aucun code ne les utilise.
+- Restent à décider : fusion dans `main`, suppression ou réalisation des
+  connecteurs « Bientôt », migration restreignant les événements émis par le
+  visiteur sur `conv:{id}`, index sur les dates (statistiques).
+
 ## État de l'audit sécurité / UX / design
 
 Audit complet réalisé sur le commit `84f3d43`. 35 constats, référencés `S-`

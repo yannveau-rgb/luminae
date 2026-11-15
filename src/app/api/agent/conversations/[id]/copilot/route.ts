@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { chatCompletion } from '@/lib/mistral';
+import { chatCompletion, describeAiError } from '@/lib/mistral';
 import { retrieveContext } from '@/lib/rag';
 import { buildCopilotMessages } from '@/lib/ai-prompts';
 import type { BotSettings, Conversation, Message, VisitorContext } from '@/lib/types';
@@ -71,13 +71,19 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       { temperature: 0.4, maxTokens: 500 }
     );
 
+    // Une réponse vide ne doit pas ouvrir un panneau vide sans explication.
+    if (!suggestion?.trim()) {
+      return NextResponse.json({ error: 'Le Copilot n’a proposé aucune réponse. Réessayez.' }, { status: 502 });
+    }
+
     return NextResponse.json({
-      suggestion: suggestion?.trim() ?? '',
+      suggestion: suggestion.trim(),
       sources: articles.map((a) => ({ id: a.id, title: a.title }))
     });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[agent/copilot]', err);
-    return NextResponse.json({ error: 'La suggestion n’a pas pu être générée.' }, { status: 500 });
+    const { status, message } = describeAiError(err);
+    return NextResponse.json({ error: message }, { status });
   }
 }

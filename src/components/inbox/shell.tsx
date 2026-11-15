@@ -2,17 +2,27 @@
 
 /** Coquille unifiée Luminae : Navigation permanente à gauche (Rail / Développé / Mobile Drawer) + Conversations + Paramétrages. */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb } from '@/components/widget/parts';
 import { cn, timeAgo } from '@/lib/utils';
 import type { Agent, ConversationStatus, Notification as AppNotification } from '@/lib/types';
-import { Avatar, StatusBadge, UnreadBadge } from './parts';
+import {
+  ConversationRow,
+  ListEmpty,
+  ListSkeleton,
+  ListTabs,
+  SearchField,
+  SegmentFilters,
+  SelectionBar,
+  type FilterSegment
+} from './list';
 import { CannedPanel } from './canned-panel';
 import { AdminWorkspace } from '@/components/admin/workspace';
 import { WorkspaceSidebar } from '@/components/workspace-sidebar';
 import { Icon } from '@/components/icons';
+import { FlowTabBar, type FlowTab } from '@/components/liquid';
 import { resolveTab, type AdminTabKey, type NavKey } from '@/lib/navigation';
 import {
   getNotificationPermission,
@@ -36,7 +46,6 @@ export interface InboxItem {
   last_message: { sender: string; content: string; created_at: string } | null;
 }
 
-type FilterSegment = 'all' | 'mine' | 'waiting' | 'bot' | 'resolved';
 
 export function InboxShell({
   agent,
@@ -63,6 +72,19 @@ export function InboxShell({
     (initialView === 'inbox' ? 'inbox' : (resolveTab(initialView) ?? 'overview'));
   const currentView: NavKey = isAdmin ? resolvedTab : 'inbox';
   const [railCollapsed, setRailCollapsed] = useState<boolean>(false);
+  // Tablette (768-1023 px) : la navigation complète (256 px) plus la liste ne
+  // laissaient que 232 px à la conversation. Elle passe en rail d'icônes.
+  const [isTablet, setIsTablet] = useState(false);
+  // Sur tablette, le rail est replié par défaut mais reste dépliable ; ce choix
+  // est distinct de celui de l'ordinateur, qu'il ne doit pas modifier en silence.
+  const [tabletExpanded, setTabletExpanded] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia('(min-width: 768px) and (max-width: 1023px)');
+    const update = () => setIsTablet(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
   const [tab, setTab] = useState<'open' | 'resolved'>('open');
@@ -78,9 +100,14 @@ export function InboxShell({
   // Multi-sélection et actions groupées (résolution par lot)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [bulkBusy, setBulkBusy] = useState<boolean>(false);
+  // Mode « Sélectionner » explicite : au toucher, il n'y a pas de survol pour
+  // révéler les cases à cocher.
+  const [selectMode, setSelectMode] = useState<boolean>(false);
+  const searchRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setSelectedIds([]);
+    setSelectMode(false);
   }, [tab, segment]);
 
   useEffect(() => {
@@ -102,6 +129,19 @@ export function InboxShell({
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, []);
+
+  // Le tiroir masque la barre d'onglets, donc le bouton « Plus » qui avait le
+  // focus : on place le focus dans le tiroir, puis on le rend à « Plus » à la
+  // fermeture, sans quoi il retombe sur <body> pour un utilisateur clavier.
+  const menuWasOpen = useRef(false);
+  useEffect(() => {
+    if (mobileMenuOpen) {
+      document.querySelector<HTMLButtonElement>('aside [aria-label="Fermer le menu"]')?.focus();
+    } else if (menuWasOpen.current) {
+      requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('[data-flow-key="more"]')?.focus());
+    }
+    menuWasOpen.current = mobileMenuOpen;
+  }, [mobileMenuOpen]);
 
   async function enableBrowserNotifications() {
     const perm = await requestNotificationPermission();
@@ -243,8 +283,7 @@ export function InboxShell({
     return list;
   }, [items, tab, segment, searchQuery, agent.id]);
 
-  function toggleSelect(id: string, e?: React.MouseEvent) {
-    if (e) e.stopPropagation();
+  function toggleSelect(id: string) {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
     );
@@ -273,6 +312,7 @@ export function InboxShell({
       });
       if (res.ok) {
         setSelectedIds([]);
+        setSelectMode(false);
         await load(tab === 'resolved');
       }
     } catch (err) {
@@ -300,11 +340,18 @@ export function InboxShell({
       // Le composeur et l'édition de message sont des `contentEditable` : sans
       // ce garde, taper « j »/« k » ou les flèches pendant la rédaction changeait
       // de conversation et perdait le texte saisi.
-      const target = e.target as HTMLElement | null;
-      if (!target) return;
+      // La cible peut ne pas être un élément (événement émis sur window) :
+      // `closest` n'existerait pas et le gestionnaire planterait.
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (target.isContentEditable) return;
       if (target.closest('[contenteditable="true"], [role="textbox"], [role="dialog"]')) return;
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && searchRef.current?.offsetParent) {
+        e.preventDefault();
+        searchRef.current?.focus();
+        return;
+      }
       if (filteredItems.length === 0) return;
 
       const currentIndex = filteredItems.findIndex((i) => i.id === selectedId);
@@ -333,12 +380,27 @@ export function InboxShell({
     }
   }
 
+  // Barre d'onglets mobile : les quatre destinations les plus fréquentes, le
+  // reste passe par « Plus » (tiroir complet). Masquée pendant une conversation
+  // ouverte, où elle gênerait le composeur et le clavier, et pour un conseiller,
+  // qui n'a qu'une destination.
+  const FLOW_KEYS = ['overview', 'inbox', 'stats', 'bot'] as const;
+  const flowTabs: FlowTab[] = [
+    { key: 'overview', label: 'Vue d’ensemble', icon: 'overview' },
+    { key: 'inbox', label: 'Conversations', icon: 'inbox', badge: counts.waiting },
+    { key: 'stats', label: 'Analyses', icon: 'stats' },
+    { key: 'bot', label: 'Agent IA', icon: 'agent' },
+    { key: 'more', label: 'Toutes les rubriques', icon: 'menu', action: true }
+  ];
+  const flowActive = (FLOW_KEYS as readonly string[]).includes(currentView) ? currentView : 'more';
+  const showFlowBar = isAdmin && !(currentView === 'inbox' && selectedId) && !mobileMenuOpen;
+
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-mist">
+    <div className="flex h-[100dvh] w-screen overflow-hidden bg-mist-100">
       {/* Backdrop Mobile Drawer */}
       {mobileMenuOpen && (
         <div
-          className="fixed inset-0 z-50 bg-ink-950/60 backdrop-blur-xs md:hidden"
+          className="fixed inset-0 z-50 animate-fade-in bg-ink-950/50 backdrop-blur-[3px] md:hidden"
           onClick={() => setMobileMenuOpen(false)}
           aria-hidden
         />
@@ -348,17 +410,17 @@ export function InboxShell({
       <aside
         aria-label="Navigation"
         className={cn(
-          'fixed inset-y-0 left-0 z-50 shrink-0 shadow-2xl transition-transform duration-200 ease-out md:static md:z-40 md:shadow-none',
+          'fixed inset-y-0 left-0 z-50 shrink-0 shadow-2xl transition-transform duration-300 ease-out-soft md:static md:z-40 md:shadow-none',
           mobileMenuOpen ? 'translate-x-0' : '-translate-x-full md:translate-x-0'
         )}
       >
         <WorkspaceSidebar
           agent={agent}
           current={currentView}
-          collapsed={railCollapsed && !mobileMenuOpen}
+          collapsed={(isTablet ? !tabletExpanded : railCollapsed) && !mobileMenuOpen}
           waitingCount={counts.waiting}
           onNavigate={switchNav}
-          onToggleCollapse={() => setRailCollapsed((c) => !c)}
+          onToggleCollapse={() => (isTablet ? setTabletExpanded((v) => !v) : setRailCollapsed((c) => !c))}
           onClose={() => setMobileMenuOpen(false)}
           onLogout={logout}
         />
@@ -373,102 +435,99 @@ export function InboxShell({
             {/* ── Colonne Liste des conversations ─────────────────────────────────── */}
             <aside
               className={cn(
-                'flex w-full shrink-0 flex-col border-r border-mist-300 bg-white md:w-[270px] lg:w-[295px]',
-                selectedId ? 'hidden md:flex' : 'flex'
+                'flex w-full shrink-0 flex-col border-r border-mist-200 bg-white md:w-[280px] lg:w-[300px] xl:w-[320px]',
+                selectedId ? 'hidden md:flex' : 'flex',
+                // Place réservée sous la liste pour la barre d'onglets flottante.
+                showFlowBar && 'pb-[calc(84px+env(safe-area-inset-bottom))] md:pb-0'
               )}
             >
-              {/* En-tête de la liste des conversations avec hamburger mobile */}
-              <header className="relative z-30 flex items-center justify-between border-b border-mist-300/80 px-4 py-3 bg-white/80 backdrop-blur-md">
-                <div className="flex items-center gap-2">
+              {/* En-tête : titre, réponses rapides, notifications */}
+              <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 px-3">
+                <div className="flex min-w-0 items-center gap-1.5">
                   <button
+                    type="button"
                     onClick={() => setMobileMenuOpen(true)}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-600 hover:bg-mist transition md:hidden"
-                    title="Ouvrir le menu de navigation"
-                    aria-label="Menu de navigation"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-mist-100 md:hidden"
+                    aria-label="Ouvrir le menu de navigation"
                   >
-                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <line x1="3" y1="12" x2="21" y2="12" />
-                      <line x1="3" y1="6" x2="21" y2="6" />
-                      <line x1="3" y1="18" x2="21" y2="18" />
-                    </svg>
+                    <Icon name="menu" />
                   </button>
-                  <span className="font-display text-sm font-bold tracking-tight text-ink">Boîte de réception</span>
-                  <span className="rounded-full bg-lagoon-100 px-2 py-0.5 text-[10.5px] font-bold text-lagoon-700">
+                  <h1 className="truncate pl-1 font-display text-sm font-semibold tracking-tight text-ink">Conversations</h1>
+                  <span
+                    className="rounded-full bg-mist-100 px-1.5 text-2xs font-semibold leading-5 text-ink-600 tabular-nums"
+                    aria-label={`${items.length} conversation${items.length > 1 ? 's' : ''}`}
+                  >
                     {items.length}
                   </span>
                 </div>
 
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
                   <button
+                    type="button"
                     onClick={() => setCannedOpen(true)}
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-500 transition hover:bg-mist hover:text-ink"
-                    title="Réponses rapides (⚡)"
+                    className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-mist-100 hover:text-ink"
+                    title="Réponses rapides"
                     aria-label="Réponses rapides"
                   >
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                      <path d="M13 2L3 14h9l-1 8 10-12h-9l1-8z" />
-                    </svg>
+                    <Icon name="canned" />
                   </button>
 
                   {/* Centre de notifications */}
                   <div className="relative">
                     <button
+                      type="button"
                       onClick={() => setNotifOpen((o) => !o)}
-                      className="relative flex h-8 w-8 items-center justify-center rounded-xl text-ink-500 transition hover:bg-mist hover:text-ink"
+                      className="relative flex h-9 w-9 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-mist-100 hover:text-ink"
                       title="Notifications"
-                      aria-label="Notifications"
+                      aria-label={notifs.length > 0 ? `Notifications (${notifs.length} non lues)` : 'Notifications'}
                       aria-expanded={notifOpen}
                     >
-                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                        <path d="M18 8a6 6 0 00-12 0c0 7-3 9-3 9h18s-3-2-3-9" />
-                        <path d="M13.7 21a2 2 0 01-3.4 0" />
-                      </svg>
+                      <Icon name="bell" />
                       {notifs.length > 0 && (
-                        <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-coral-500 ring-2 ring-white" />
+                        <span className="absolute right-2 top-2 h-2 w-2 rounded-full bg-coral-500 ring-2 ring-white" />
                       )}
                     </button>
 
                     {notifOpen && (
                       <>
-                        <div
-                          className="fixed inset-0 z-40"
-                          onClick={() => setNotifOpen(false)}
-                          aria-hidden
-                        />
+                        <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} aria-hidden />
                         <div
                           role="dialog"
                           aria-label="Centre de notifications"
-                          className="absolute -right-16 md:-right-20 top-10 z-50 w-80 max-w-[calc(100vw-24px)] animate-slide-up rounded-2xl border border-mist-300 bg-white p-3 shadow-panel"
+                          className="absolute -right-2 top-11 z-50 w-80 max-w-[calc(100vw-24px)] animate-pop-in rounded-xl border border-mist-300/70 bg-white/95 p-2 shadow-pop backdrop-blur-xl"
                         >
-                          <div className="flex items-center justify-between pb-2 border-b border-mist-300/60">
-                            <span className="text-xs font-bold uppercase tracking-wider text-ink">Notifications</span>
+                          <div className="flex items-center justify-between px-2 pb-2 pt-1">
+                            <span className="text-xs font-semibold text-ink">Notifications</span>
                             {notifs.length > 0 && (
-                              <button onClick={markAllRead} className="text-xs font-semibold text-lagoon-600 hover:underline">
-                                Tout marquer lu
+                              <button type="button" onClick={markAllRead} className="text-xs font-medium text-lagoon-600 hover:underline">
+                                Tout marquer comme lu
                               </button>
                             )}
                           </div>
                           {notificationSupported() && browserPermission === 'default' && (
                             <button
+                              type="button"
                               onClick={enableBrowserNotifications}
-                              className="mt-2 w-full rounded-xl bg-lagoon-50 px-3 py-2 text-left text-xs font-medium text-lagoon-700 transition hover:bg-lagoon-100"
+                              className="mb-1 flex w-full items-center gap-2 rounded-lg bg-lagoon-50 px-3 py-2 text-left text-xs font-medium text-lagoon-700 transition-colors hover:bg-lagoon-100"
                             >
-                              🔔 Activer les notifications du navigateur
+                              <Icon name="bell" className="h-3.5 w-3.5" />
+                              Activer les notifications du navigateur
                             </button>
                           )}
                           {notifs.length === 0 ? (
-                            <p className="py-6 text-center text-xs text-ink-400">Aucune notification.</p>
+                            <p className="px-2 py-6 text-center text-xs text-ink-500">Aucune notification.</p>
                           ) : (
-                            <ul className="mt-2 max-h-72 space-y-1 overflow-y-auto">
+                            <ul className="max-h-72 space-y-0.5 overflow-y-auto">
                               {notifs.map((n) => (
                                 <li key={n.id}>
                                   <button
+                                    type="button"
                                     onClick={() => openNotification(n)}
-                                    className="w-full rounded-xl p-2 text-left transition hover:bg-mist-100"
+                                    className="w-full rounded-lg px-2 py-2 text-left transition-colors hover:bg-mist-50"
                                   >
-                                    <p className="text-xs font-semibold text-ink">{n.title}</p>
+                                    <p className="text-xs font-medium text-ink">{n.title}</p>
                                     {n.body && <p className="mt-0.5 line-clamp-2 text-xs text-ink-500">{n.body}</p>}
-                                    <p className="mt-1 text-[10px] text-ink-400">{timeAgo(n.created_at)}</p>
+                                    <p className="mt-1 text-2xs text-ink-500">{timeAgo(n.created_at)}</p>
                                   </button>
                                 </li>
                               ))}
@@ -481,395 +540,109 @@ export function InboxShell({
                 </div>
               </header>
 
-              {/* Barre de recherche instantanée */}
-              <div className="p-3 border-b border-mist-300/60 bg-white">
-                <div className="relative flex items-center">
-                  <svg
-                    className="absolute left-3 h-4 w-4 text-ink-400 pointer-events-none"
-                    fill="none"
-                    viewBox="0 0 24 24"
-                    stroke="currentColor"
-                  >
-                    <path
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      strokeWidth={2}
-                      d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-                    />
-                  </svg>
-                  <input
-                    type="text"
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="Rechercher (nom, message)…"
-                    className="w-full rounded-xl border border-mist-300 bg-mist-50 pl-9 pr-8 py-2 text-xs text-ink outline-none transition focus:border-lagoon-400 focus:bg-white focus:ring-2 focus:ring-lagoon-400/20"
-                  />
-                  {searchQuery && (
-                    <button
-                      type="button"
-                      onClick={() => setSearchQuery('')}
-                      className="absolute right-2.5 text-ink-400 hover:text-ink text-xs"
-                    >
-                      ✕
-                    </button>
-                  )}
-                </div>
+              {/* Recherche, état, filtres */}
+              <div className="space-y-2.5 border-b border-mist-200 p-3">
+                <SearchField ref={searchRef} value={searchQuery} onChange={setSearchQuery} />
+                <ListTabs
+                  tab={tab}
+                  onChange={(t) => {
+                    setTab(t);
+                    setSegment(t === 'open' ? 'all' : 'resolved');
+                  }}
+                />
+                {tab === 'open' && <SegmentFilters segment={segment} counts={counts} onChange={setSegment} />}
               </div>
 
-              {/* Bascule En cours / Résolues */}
-              <div className="flex border-b border-mist-300/60 bg-mist-50 p-1.5 gap-1 text-xs">
-                <button
-                  onClick={() => {
-                    setTab('open');
-                    setSegment('all');
-                  }}
-                  className={cn(
-                    'flex-1 rounded-lg py-1.5 font-medium transition text-center',
-                    tab === 'open' ? 'bg-white text-ink shadow-sm' : 'text-ink-500 hover:text-ink'
-                  )}
-                >
-                  En cours
-                </button>
-                <button
-                  onClick={() => {
-                    setTab('resolved');
-                    setSegment('resolved');
-                  }}
-                  className={cn(
-                    'flex-1 rounded-lg py-1.5 font-medium transition text-center',
-                    tab === 'resolved' ? 'bg-white text-ink shadow-sm' : 'text-ink-500 hover:text-ink'
-                  )}
-                >
-                  Résolues
-                </button>
-              </div>
-
-              {/* Segments rapides (uniquement pour les conversations ouvertes) */}
-              {tab === 'open' && (
-                <div className="flex gap-1 overflow-x-auto px-3 py-2 border-b border-mist-300/60 bg-white text-[11px]">
-                  <button
-                    onClick={() => setSegment('all')}
-                    className={cn(
-                      'flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition shrink-0',
-                      segment === 'all' ? 'bg-ink text-white' : 'text-ink-500 hover:bg-mist'
-                    )}
-                  >
-                    <span>Tous</span>
-                    <span className="rounded-full bg-white/20 px-1.5 py-0.5 text-[9.5px]">{counts.all}</span>
-                  </button>
-
-                  <button
-                    onClick={() => setSegment('mine')}
-                    className={cn(
-                      'flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition shrink-0',
-                      segment === 'mine' ? 'bg-lagoon-600 text-white' : 'text-ink-500 hover:bg-mist'
-                    )}
-                  >
-                    <span>À moi</span>
-                    <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[9.5px]">{counts.mine}</span>
-                  </button>
-
-                  <button
-                    onClick={() => setSegment('waiting')}
-                    className={cn(
-                      'flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition shrink-0',
-                      segment === 'waiting' ? 'bg-sun-600 text-white' : 'text-ink-500 hover:bg-mist'
-                    )}
-                  >
-                    <span>En attente</span>
-                    {counts.waiting > 0 && (
-                      <span className="rounded-full bg-sun-500 px-1.5 py-0.5 text-[9.5px] text-white animate-pulse">
-                        {counts.waiting}
-                      </span>
-                    )}
-                  </button>
-
-                  <button
-                    onClick={() => setSegment('bot')}
-                    className={cn(
-                      'flex items-center gap-1 rounded-lg px-2.5 py-1 font-medium transition shrink-0',
-                      segment === 'bot' ? 'bg-aurora-600 text-white' : 'text-ink-500 hover:bg-mist'
-                    )}
-                  >
-                    <span>Bot</span>
-                    <span className="rounded-full bg-black/10 px-1.5 py-0.5 text-[9.5px]">{counts.bot}</span>
-                  </button>
-                </div>
-              )}
-
-              {/* Barre d'action groupée / Sélection globale */}
               {filteredItems.length > 0 && (
-                <div
-                  className={cn(
-                    'flex items-center justify-between border-b px-3 py-1.5 text-xs transition-colors',
-                    selectedIds.length > 0
-                      ? 'border-lagoon-300 bg-lagoon-50/90 text-lagoon-700 shadow-sm'
-                      : 'border-mist-200 bg-mist-50/60 text-ink-500'
-                  )}
-                >
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={selectAll}
-                      title={
-                        selectedIds.length === filteredItems.length
-                          ? 'Tout désélectionner'
-                          : 'Tout sélectionner'
-                      }
-                      className={cn(
-                        'flex h-4 w-4 items-center justify-center rounded border transition',
-                        selectedIds.length === filteredItems.length && filteredItems.length > 0
-                          ? 'border-lagoon-600 bg-lagoon-600 text-white'
-                          : selectedIds.length > 0
-                            ? 'border-lagoon-600 bg-lagoon-100 text-lagoon-700'
-                            : 'border-mist-400 bg-white hover:border-ink-400'
-                      )}
-                    >
-                      {selectedIds.length > 0 && (
-                        <svg className="h-3 w-3 stroke-current stroke-[2.5]" viewBox="0 0 24 24" fill="none">
-                          <polyline points="20 6 9 17 4 12" />
-                        </svg>
-                      )}
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={selectAll}
-                      className="text-[11px] font-medium hover:text-ink transition"
-                    >
-                      {selectedIds.length > 0 ? (
-                        <span className="font-bold text-lagoon-700">
-                          {selectedIds.length} sélectionnée{selectedIds.length > 1 ? 's' : ''}
-                        </span>
-                      ) : (
-                        <span>Tout cocher ({filteredItems.length})</span>
-                      )}
-                    </button>
-                  </div>
-
-                  {selectedIds.length > 0 && (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        disabled={bulkBusy}
-                        onClick={() => executeBulkAction(tab === 'resolved' ? 'reopen' : 'resolve')}
-                        className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm hover:bg-lagoon-700 active:scale-95 transition disabled:opacity-50"
-                      >
-                        {bulkBusy ? (
-                          <span>Patientez…</span>
-                        ) : tab === 'resolved' ? (
-                          <>
-                            <span>🔄</span>
-                            <span>Rouvrir ({selectedIds.length})</span>
-                          </>
-                        ) : (
-                          <>
-                            <span>✅</span>
-                            <span>Tout résoudre ({selectedIds.length})</span>
-                          </>
-                        )}
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={clearSelection}
-                        className="rounded-lg p-1 text-lagoon-700 hover:bg-lagoon-200/60 transition"
-                        title="Annuler la sélection"
-                      >
-                        ✕
-                      </button>
-                    </div>
-                  )}
-                </div>
+                <SelectionBar
+                  total={filteredItems.length}
+                  selected={selectedIds.length}
+                  selectMode={selectMode}
+                  busy={bulkBusy}
+                  tab={tab}
+                  onToggleAll={selectAll}
+                  onToggleMode={() => setSelectMode((m) => !m)}
+                  onBulk={() => executeBulkAction(tab === 'resolved' ? 'reopen' : 'resolve')}
+                  onClear={() => {
+                    clearSelection();
+                    setSelectMode(false);
+                  }}
+                />
               )}
 
-              {/* Liste des conversations avec cartes enrichies */}
-              <ul className="flex-1 overflow-y-auto divide-y divide-mist-300/40">
-                {loading && (
-                  <li className="space-y-3 p-4">
-                    {[1, 2, 3, 4].map((n) => (
-                      <div key={n} className="flex animate-pulse items-center gap-3 rounded-2xl bg-mist-100 p-3">
-                        <div className="h-10 w-10 shrink-0 rounded-full bg-mist-300" />
-                        <div className="flex-1 space-y-2">
-                          <div className="h-4 w-28 rounded bg-mist-300" />
-                          <div className="h-3 w-44 rounded bg-mist-200" />
-                        </div>
-                      </div>
-                    ))}
-                  </li>
-                )}
+              <ul className="flex-1 divide-y divide-mist-200/70 overflow-y-auto overscroll-contain" aria-label="Liste des conversations">
+                {loading && <ListSkeleton />}
 
                 {!loading && filteredItems.length === 0 && (
-                  <li className="p-8 text-center text-xs text-ink-400">
-                    {searchQuery
-                      ? 'Aucune conversation ne correspond à votre recherche.'
-                      : tab === 'open'
-                        ? 'Aucune conversation dans cette vue. 🎉'
-                        : 'Aucune conversation résolue.'}
-                  </li>
+                  <ListEmpty
+                    searching={Boolean(searchQuery.trim())}
+                    tab={tab}
+                    segment={segment}
+                    onReset={() => {
+                      setSearchQuery('');
+                      if (tab === 'open') setSegment('all');
+                    }}
+                  />
                 )}
 
-                {filteredItems.map((it) => {
-                  const isSelected = selectedId === it.id;
-                  const isChecked = selectedIds.includes(it.id);
-                  return (
-                    <li key={it.id} className="relative group">
-                      <div
-                        className={cn(
-                          'relative flex items-start gap-2.5 p-3 text-left transition-all',
-                          isChecked ? 'bg-lagoon-50/80' : isSelected ? 'bg-lagoon-50/50' : 'hover:bg-mist-50 bg-white'
-                        )}
-                      >
-                        {/* Liseré indicateur d'état à gauche */}
-                        <span
-                          className={cn(
-                            'absolute left-0 top-0 bottom-0 w-1 transition-all',
-                            isSelected && 'w-1.5 bg-lagoon-600',
-                            !isSelected && !isChecked && it.status === 'waiting' && 'bg-sun-500',
-                            !isSelected && !isChecked && it.status === 'bot' && 'bg-aurora-400',
-                            !isSelected && !isChecked && it.status === 'assigned' && 'bg-lagoon-400',
-                            !isSelected && !isChecked && it.status === 'resolved' && 'bg-transparent'
-                          )}
-                        />
-
-                        {/* Checkbox de sélection rapide */}
-                        <button
-                          type="button"
-                          onClick={(e) => toggleSelect(it.id, e)}
-                          title={isChecked ? 'Désélectionner' : 'Sélectionner'}
-                          aria-label={isChecked ? 'Désélectionner la conversation' : 'Sélectionner la conversation'}
-                          className={cn(
-                            'mt-1 flex h-4 w-4 shrink-0 items-center justify-center rounded border transition z-10',
-                            isChecked
-                              ? 'border-lagoon-600 bg-lagoon-600 text-white shadow-sm'
-                              : selectedIds.length > 0
-                                ? 'border-mist-400 bg-white hover:border-lagoon-500'
-                                : 'opacity-0 group-hover:opacity-100 focus-visible:opacity-100 border-mist-400 bg-white hover:border-lagoon-500'
-                          )}
-                        >
-                          {isChecked && (
-                            <svg className="h-3 w-3 stroke-current stroke-[2.5]" viewBox="0 0 24 24" fill="none">
-                              <polyline points="20 6 9 17 4 12" />
-                            </svg>
-                          )}
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() => router.push(`/inbox/${it.id}`)}
-                          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
-                        >
-                          <Avatar name={it.visitor_name ?? 'Visiteur'} size={34} />
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center justify-between gap-1.5">
-                              <span className="truncate text-xs font-bold text-ink">
-                                {it.visitor_name ?? 'Visiteur'}
-                              </span>
-                              <span className="shrink-0 text-[10.5px] font-medium text-ink-400">
-                                {timeAgo(it.updated_at)}
-                              </span>
-                            </div>
-
-                            {it.last_message && (
-                              <p className="mt-1 line-clamp-1 text-xs text-ink-600 leading-snug">
-                                <span className="font-medium text-ink-500">
-                                  {it.last_message.sender === 'agent'
-                                    ? 'Vous : '
-                                    : it.last_message.sender === 'bot'
-                                      ? 'Bot : '
-                                      : ''}
-                                </span>
-                                {it.last_message.content}
-                              </p>
-                            )}
-
-                            <div className="mt-2 flex items-center gap-1.5">
-                              <StatusBadge status={it.status} />
-
-                              {(() => {
-                                const msg = (it.last_message?.content || '').toLowerCase();
-                                if (
-                                  msg.includes('inadmissible') ||
-                                  msg.includes('marre') ||
-                                  msg.includes('arnaque') ||
-                                  msg.includes('plainte') ||
-                                  msg.includes('incompétent') ||
-                                  msg.includes('remboursement') ||
-                                  msg.includes('urgent') ||
-                                  msg.includes('bloqué') ||
-                                  msg.includes('panne') ||
-                                  msg.includes('scandaleux') ||
-                                  msg.includes('déçu')
-                                ) {
-                                  return (
-                                    <span
-                                      className="rounded-md bg-coral-50 px-1.5 py-0.5 text-[9.5px] font-bold text-coral-600 border border-coral-300 animate-pulse"
-                                      title="Sentiment : Frustration / Urgence détectée"
-                                    >
-                                      😠 Urgent
-                                    </span>
-                                  );
-                                }
-                                if (
-                                  msg.includes('merci') ||
-                                  msg.includes('parfait') ||
-                                  msg.includes('super') ||
-                                  msg.includes('génial') ||
-                                  msg.includes('impeccable') ||
-                                  msg.includes('résolu') ||
-                                  msg.includes('top')
-                                ) {
-                                  return (
-                                    <span
-                                      className="rounded-md bg-lagoon-50 px-1.5 py-0.5 text-[9.5px] font-bold text-lagoon-700 border border-lagoon-200"
-                                      title="Sentiment : Client très satisfait"
-                                    >
-                                      😊 Satisfait
-                                    </span>
-                                  );
-                                }
-                                return null;
-                              })()}
-
-                              {it.assigned_name && (
-                                <span className="truncate rounded-md bg-mist-200/80 px-1.5 py-0.5 text-[10px] font-medium text-ink-600">
-                                  👤 {it.assigned_name}
-                                </span>
-                              )}
-
-                              <span className="flex-1" />
-                              <UnreadBadge count={it.unread_count} />
-                            </div>
-                          </div>
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
+                {!loading &&
+                  filteredItems.map((it) => (
+                    <ConversationRow
+                      key={it.id}
+                      item={it}
+                      active={selectedId === it.id}
+                      checked={selectedIds.includes(it.id)}
+                      showCheckbox={selectMode || selectedIds.length > 0}
+                      onOpen={() => router.push(`/inbox/${it.id}`)}
+                      onToggle={() => toggleSelect(it.id)}
+                    />
+                  ))}
               </ul>
             </aside>
 
             {/* ── Zone de Conversation Principale ──────────────────────────────────── */}
             <main className={cn('flex min-w-0 flex-1 flex-col', !selectedId && 'hidden md:flex')}>
               {children ?? (
-                <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-                  <BotOrb size={56} glow />
+                <div className="caustic-canvas flex flex-1 flex-col items-center justify-center gap-5 px-6 text-center">
+                  <BotOrb size={52} glow />
                   <div>
-                    <p className="font-display text-lg font-bold text-ink">Sélectionnez une conversation</p>
-                    <p className="mt-1 text-xs text-ink-500 max-w-sm leading-relaxed">
-                      Utilisez les touches <kbd className="rounded border border-mist-300 bg-white px-1.5 py-0.5 text-[11px] font-mono shadow-sm">J</kbd> et <kbd className="rounded border border-mist-300 bg-white px-1.5 py-0.5 text-[11px] font-mono shadow-sm">K</kbd> pour naviguer rapidement.
-                    </p>
+                    <p className="font-display text-title font-semibold text-ink">Sélectionnez une conversation</p>
+                    <p className="mt-1.5 max-w-sm text-xs text-ink-500">Raccourcis clavier de la boîte de réception :</p>
                   </div>
+                  <dl className="grid grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 text-left text-xs text-ink-600">
+                    {[
+                      [['J', 'K'], 'Conversation suivante / précédente'],
+                      [['/'], 'Rechercher'],
+                      [['Entrée'], 'Envoyer la réponse'],
+                      [['Maj', 'Entrée'], 'Saut de ligne']
+                    ].map(([keys, label]) => (
+                      <div key={label as string} className="contents">
+                        <dt className="flex justify-end gap-1">
+                          {(keys as string[]).map((k) => (
+                            <kbd key={k} className="min-w-[24px] rounded-md border border-mist-300 bg-white px-1.5 py-0.5 text-center font-sans text-2xs font-medium text-ink-700 shadow-card">
+                              {k}
+                            </kbd>
+                          ))}
+                        </dt>
+                        <dd>{label as string}</dd>
+                      </div>
+                    ))}
+                  </dl>
                 </div>
               )}
             </main>
           </>
         ) : (
           /* ── Espace d'administration : un seul rendu pour tous les écrans ────── */
-          <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto bg-mist">
-            {/* Sur mobile, la navigation n'est accessible que par ce bouton. */}
-            <div className="sticky top-0 z-10 flex items-center gap-2 border-b border-mist-300/80 bg-white px-3 py-2 md:hidden">
+          <main
+            className={cn(
+              'caustic-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
+              showFlowBar &&
+                'pb-[calc(84px+env(safe-area-inset-bottom))] max-md:[--flow-offset:calc(84px+env(safe-area-inset-bottom))] md:pb-0'
+            )}
+          >
+            {/* En-tête mobile collant : le contenu défile dessous, d'où le verre. */}
+            <div className="liquid-glass sticky top-0 z-10 flex items-center gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 py-2 md:hidden">
               <button
                 type="button"
                 onClick={() => setMobileMenuOpen(true)}
@@ -878,7 +651,7 @@ export function InboxShell({
               >
                 <Icon name="menu" className="h-4 w-4" />
               </button>
-              <span className="font-display text-[13px] font-bold text-ink">Luminae</span>
+              <span className="font-display text-ui font-semibold text-ink">Luminae</span>
             </div>
 
             <AdminWorkspace
@@ -889,6 +662,20 @@ export function InboxShell({
           </main>
         )}
       </div>
+
+      {showFlowBar && (
+        <div
+          className="pointer-events-none fixed inset-x-0 bottom-0 z-40 animate-slide-up px-4 md:hidden"
+          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
+        >
+          <FlowTabBar
+            className="pointer-events-auto mx-auto w-full max-w-[420px]"
+            tabs={flowTabs}
+            active={flowActive}
+            onSelect={(key) => (key === 'more' ? setMobileMenuOpen(true) : switchNav(key as NavKey))}
+          />
+        </div>
+      )}
 
       {cannedOpen && <CannedPanel agent={agent} variant="modal" onClose={() => setCannedOpen(false)} />}
     </div>

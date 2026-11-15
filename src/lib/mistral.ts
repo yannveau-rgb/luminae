@@ -181,3 +181,24 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
   return data.data.map((d: any) => d.embedding as number[]);
 }
 
+/**
+ * Message compréhensible pour une erreur Mistral, et statut HTTP à renvoyer.
+ * Sans cela, toutes les pannes de l'IA (quota épuisé, clé refusée, service
+ * indisponible) ressortaient en « La suggestion n'a pas pu être générée », et
+ * personne ne savait qu'il fallait regarder le compte Mistral.
+ */
+export function describeAiError(err: unknown): { status: number; message: string } {
+  const text = err instanceof Error ? err.message : String(err ?? '');
+  const code = Number(/Mistral[^0-9]*?(\d{3})/.exec(text)?.[1]);
+  if (code === 429 || /rate.?limit/i.test(text)) {
+    return {
+      status: 503,
+      message: 'Le service d’IA (Mistral) refuse les requêtes : limite ou quota atteint. Vérifiez le compte Mistral.'
+    };
+  }
+  if (code === 401 || code === 403 || /MISTRAL_API_KEY manquante/.test(text)) {
+    return { status: 503, message: 'La clé du service d’IA (Mistral) est absente ou refusée.' };
+  }
+  if (code >= 500) return { status: 503, message: 'Le service d’IA (Mistral) est momentanément indisponible.' };
+  return { status: 500, message: 'La suggestion n’a pas pu être générée.' };
+}

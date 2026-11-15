@@ -1,0 +1,454 @@
+'use client';
+
+/**
+ * Colonne « liste des conversations » de la boîte de réception.
+ *
+ * Composants de PRÉSENTATION uniquement : l'état (filtres, sélection, temps
+ * réel, raccourcis J/K) reste dans `shell.tsx`. Ce découpage permet de refondre
+ * l'apparence sans toucher à la logique qui a déjà été corrigée plusieurs fois.
+ *
+ * Choix d'ergonomie :
+ *  - une ligne = trois niveaux de lecture : qui / quoi / état ;
+ *  - non lu = nom en gras + pastille, pas seulement une couleur ;
+ *  - cases à cocher : visibles au survol sur ordinateur, et derrière un mode
+ *    « Sélectionner » explicite au toucher (une case invisible au survol est
+ *    inaccessible sur téléphone) ;
+ *  - cibles tactiles ≥ 44 px.
+ */
+
+import { forwardRef } from 'react';
+import { Icon } from '@/components/icons';
+import { Skeleton } from '@/components/ui';
+import { cn, timeAgo } from '@/lib/utils';
+import type { ConversationStatus } from '@/lib/types';
+import { Avatar, StatusBadge, UnreadBadge } from './parts';
+
+export type ListTab = 'open' | 'resolved';
+export type FilterSegment = 'all' | 'mine' | 'waiting' | 'bot' | 'resolved';
+
+export interface ListItem {
+  id: string;
+  status: ConversationStatus;
+  visitor_name: string | null;
+  assigned_name: string | null;
+  unread_count: number;
+  updated_at: string;
+  last_message: { sender: string; content: string; created_at: string } | null;
+}
+
+/* ── Recherche ─────────────────────────────────────────────────────────────── */
+
+export const SearchField = forwardRef<HTMLInputElement, { value: string; onChange: (v: string) => void }>(
+  function SearchField({ value, onChange }, ref) {
+    return (
+      <div className="relative">
+        <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-400" />
+        <input
+          ref={ref}
+          type="search"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder="Nom ou message…"
+          aria-label="Rechercher dans les conversations"
+          className="h-9 w-full rounded-lg border border-mist-300/80 bg-mist-50 pl-9 pr-16 text-ui text-ink outline-none transition duration-150 ease-out-soft placeholder:text-ink-400 hover:border-mist-400 focus:border-lagoon-500 focus:bg-white focus:ring-[3px] focus:ring-lagoon-500/15 [&::-webkit-search-cancel-button]:hidden"
+        />
+        {value ? (
+          <button
+            type="button"
+            onClick={() => onChange('')}
+            aria-label="Effacer la recherche"
+            className="absolute right-1.5 top-1/2 flex h-6 w-6 -translate-y-1/2 items-center justify-center rounded-md text-ink-400 transition-colors hover:bg-mist-200 hover:text-ink"
+          >
+            <Icon name="close" className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <kbd
+            aria-hidden
+            className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-mist-300 bg-white px-1.5 font-sans text-2xs text-ink-500 md:block"
+          >
+            /
+          </kbd>
+        )}
+      </div>
+    );
+  }
+);
+
+/* ── En cours / Résolues ───────────────────────────────────────────────────── */
+
+export function ListTabs({ tab, onChange }: { tab: ListTab; onChange: (t: ListTab) => void }) {
+  return (
+    // Groupe de boutons à état (aria-pressed) plutôt qu'un `tablist` : celui-ci
+    // promet une navigation aux flèches et des panneaux associés absents ici.
+    <div role="group" aria-label="État des conversations" className="grid grid-cols-2 gap-0.5 rounded-lg bg-mist-200/70 p-0.5">
+      {(
+        [
+          ['open', 'En cours'],
+          ['resolved', 'Résolues']
+        ] as const
+      ).map(([key, label]) => (
+        <button
+          key={key}
+          type="button"
+          aria-pressed={tab === key}
+          onClick={() => onChange(key)}
+          className={cn(
+            'h-8 rounded-md text-xs font-medium transition duration-150 ease-out-soft',
+            tab === key ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
+          )}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/* ── Filtres rapides ───────────────────────────────────────────────────────── */
+
+// Libellés courts : les quatre filtres tiennent sur une ligne dès 256 px
+// (colonne en largeur tablette) ; le libellé complet passe en infobulle.
+const SEGMENTS: { key: Exclude<FilterSegment, 'resolved'>; label: string; full: string; dot?: string }[] = [
+  { key: 'all', label: 'Toutes', full: 'Toutes les conversations en cours' },
+  { key: 'mine', label: 'À moi', full: 'Conversations qui me sont assignées' },
+  { key: 'waiting', label: 'Attente', full: 'En attente d’un conseiller', dot: 'bg-sun-500' },
+  { key: 'bot', label: 'Bot', full: 'Traitées par le bot', dot: 'bg-aurora-500' }
+];
+
+export function SegmentFilters({
+  segment,
+  counts,
+  onChange
+}: {
+  segment: FilterSegment;
+  counts: Record<'all' | 'mine' | 'waiting' | 'bot', number>;
+  onChange: (s: FilterSegment) => void;
+}) {
+  return (
+    <div role="group" aria-label="Filtrer les conversations" className="grid grid-cols-4 gap-1">
+      {SEGMENTS.map((s) => {
+        const active = segment === s.key;
+        const n = counts[s.key];
+        return (
+          <button
+            key={s.key}
+            type="button"
+            aria-pressed={active}
+            title={s.full}
+            onClick={() => onChange(s.key)}
+            className={cn(
+              // Colonne de 256 à 296 px utiles selon l'écran : texte réduit hors
+              // mobile, pastille seulement à partir de 1280 px, rien de tronqué.
+              'flex h-7 min-w-0 items-center justify-center gap-1 rounded-full border px-1 text-2xs font-medium transition duration-150 ease-out-soft max-md:text-xs',
+              active
+                ? 'border-ink-900 bg-ink-900 text-white'
+                : 'border-mist-300/80 bg-white text-ink-600 hover:border-mist-400 hover:text-ink'
+            )}
+          >
+            {s.dot && <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full md:max-xl:hidden', s.dot)} />}
+            <span className="truncate">{s.label}</span>
+            <span className={cn('tabular-nums', active ? 'text-mist-300' : 'text-ink-500')}>{n}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/* ── Barre de sélection ────────────────────────────────────────────────────── */
+
+export function SelectionBar({
+  total,
+  selected,
+  selectMode,
+  busy,
+  tab,
+  onToggleAll,
+  onToggleMode,
+  onBulk,
+  onClear
+}: {
+  total: number;
+  selected: number;
+  selectMode: boolean;
+  busy: boolean;
+  tab: ListTab;
+  onToggleAll: () => void;
+  onToggleMode: () => void;
+  onBulk: () => void;
+  onClear: () => void;
+}) {
+  const all = selected === total && total > 0;
+  const active = selected > 0 || selectMode;
+  return (
+    <div
+      className={cn(
+        'flex h-10 items-center justify-between gap-2 border-b px-3 text-xs transition-colors duration-150',
+        selected > 0 ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700' : 'border-mist-200 text-ink-500'
+      )}
+    >
+      {active ? (
+        <button
+          type="button"
+          onClick={onToggleAll}
+          aria-pressed={all ? true : selected > 0 ? 'mixed' : false}
+          className="flex h-8 items-center gap-2 rounded-md pr-2 font-medium"
+        >
+          <Checkbox checked={all} mixed={selected > 0 && !all} />
+          {selected > 0 ? `${selected} sélectionnée${selected > 1 ? 's' : ''}` : `Tout sélectionner (${total})`}
+        </button>
+      ) : (
+        <span className="tabular-nums">
+          {total} conversation{total > 1 ? 's' : ''}
+        </span>
+      )}
+
+      <div className="flex items-center gap-1">
+        {selected > 0 ? (
+          <>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={onBulk}
+              className="inline-flex h-7 items-center gap-1.5 rounded-md bg-lagoon-600 px-2.5 font-medium text-white shadow-card transition hover:bg-lagoon-700 active:translate-y-px disabled:opacity-50"
+            >
+              <Icon name={tab === 'resolved' ? 'refresh' : 'check'} className="h-3.5 w-3.5" />
+              {busy ? 'Patientez…' : tab === 'resolved' ? `Rouvrir (${selected})` : `Résoudre (${selected})`}
+            </button>
+            <button
+              type="button"
+              onClick={onClear}
+              aria-label="Annuler la sélection"
+              className="flex h-7 w-7 items-center justify-center rounded-md transition-colors hover:bg-lagoon-100"
+            >
+              <Icon name="close" className="h-3.5 w-3.5" />
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            onClick={onToggleMode}
+            aria-pressed={selectMode}
+            className="h-7 rounded-md px-2 font-medium text-ink-600 transition-colors hover:bg-mist-100 hover:text-ink"
+          >
+            {selectMode ? 'Terminer' : 'Sélectionner'}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Checkbox({ checked, mixed }: { checked: boolean; mixed?: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={cn(
+        'flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors duration-150',
+        checked || mixed ? 'border-lagoon-600 bg-lagoon-600 text-white' : 'border-mist-400 bg-white'
+      )}
+    >
+      {checked && <Icon name="check" className="h-3 w-3" strokeWidth={2.5} />}
+      {!checked && mixed && <span className="h-0.5 w-2 rounded-full bg-white" />}
+    </span>
+  );
+}
+
+/* ── Ligne de conversation ─────────────────────────────────────────────────── */
+
+/**
+ * Signal heuristique tiré du dernier message (mots-clés, pas d'IA) : il oriente
+ * le regard, il ne qualifie pas le client. Le libellé et l'infobulle le disent.
+ */
+export function sentimentSignal(content: string | undefined | null): 'urgent' | 'positive' | null {
+  const msg = (content ?? '').toLowerCase();
+  if (/inadmissible|marre|arnaque|plainte|incompétent|remboursement|urgent|bloqué|panne|scandaleux|déçu/.test(msg)) {
+    return 'urgent';
+  }
+  if (/merci|parfait|super|génial|impeccable|résolu|\btop\b/.test(msg)) return 'positive';
+  return null;
+}
+
+export function ConversationRow({
+  item,
+  active,
+  checked,
+  showCheckbox,
+  onOpen,
+  onToggle
+}: {
+  item: ListItem;
+  active: boolean;
+  checked: boolean;
+  /** Mode sélection explicite : la case est visible partout, toucher compris. */
+  showCheckbox: boolean;
+  onOpen: () => void;
+  onToggle: () => void;
+}) {
+  const unread = item.unread_count > 0;
+  const name = item.visitor_name ?? 'Visiteur';
+  const signal = sentimentSignal(item.last_message?.content);
+  const prefix =
+    item.last_message?.sender === 'agent' ? 'Vous : ' : item.last_message?.sender === 'bot' ? 'Bot : ' : '';
+
+  return (
+    <li className="group relative">
+      {/* Liseré de la conversation ouverte : seul accent fort de la liste. */}
+      <span
+        aria-hidden
+        className={cn(
+          'absolute inset-y-1.5 left-0 w-[3px] rounded-r-full transition-all duration-200 ease-out-soft',
+          active ? 'bg-lagoon-600 shadow-[0_0_8px_rgba(14,140,125,0.45)]' : item.status === 'waiting' ? 'bg-sun-500/80' : 'bg-transparent'
+        )}
+      />
+      <div
+        className={cn(
+          'flex items-start gap-2 py-3 pl-3 pr-3 transition-colors duration-150',
+          checked ? 'bg-lagoon-50' : active ? 'bg-lagoon-50/60' : 'hover:bg-mist-50'
+        )}
+      >
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-pressed={checked}
+          aria-label={`Sélectionner ${name}`}
+          className={cn(
+            '-my-1 -ml-1 flex h-11 w-7 shrink-0 items-center justify-center transition-opacity duration-150',
+            showCheckbox || checked
+              ? 'opacity-100'
+              : // Au survol sur ordinateur ; retirée au toucher, où elle serait invisible.
+                'opacity-0 focus-visible:opacity-100 group-hover:opacity-100 [@media(hover:none)]:hidden'
+          )}
+        >
+          <Checkbox checked={checked} />
+        </button>
+
+        <button
+          type="button"
+          // En mode sélection, toucher la ligne la coche : c'est ce qu'on attend
+          // au doigt, la case seule étant une petite cible.
+          onClick={showCheckbox ? onToggle : onOpen}
+          aria-current={active ? 'true' : undefined}
+          className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
+        >
+          <Avatar name={name} size={34} />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-baseline justify-between gap-2">
+              <span className={cn('truncate text-ui text-ink', unread ? 'font-semibold' : 'font-medium')}>{name}</span>
+              <span className={cn('shrink-0 text-2xs tabular-nums', unread ? 'font-medium text-lagoon-700' : 'text-ink-500')}>
+                {timeAgo(item.updated_at)}
+              </span>
+            </span>
+
+            <span className="mt-0.5 flex items-center gap-2">
+              <span className={cn('line-clamp-1 flex-1 text-xs', unread ? 'text-ink-700' : 'text-ink-500')}>
+                {item.last_message ? (
+                  <>
+                    {prefix && <span className="text-ink-500">{prefix}</span>}
+                    {item.last_message.content}
+                  </>
+                ) : (
+                  <span className="italic">Aucun message</span>
+                )}
+              </span>
+              <UnreadBadge count={item.unread_count} />
+            </span>
+
+            <span className="mt-2 flex min-w-0 items-center gap-1.5">
+              <StatusBadge status={item.status} />
+              {signal === 'urgent' && (
+                <span
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-coral-300 bg-white px-1.5 text-2xs font-medium text-coral-600"
+                  title="Mots d’urgence ou de mécontentement repérés dans le dernier message"
+                >
+                  <Icon name="alert" className="h-3 w-3" />
+                  Urgent
+                </span>
+              )}
+              {signal === 'positive' && (
+                <span
+                  className="inline-flex h-5 items-center rounded-md border border-lagoon-200/80 bg-lagoon-50 px-1.5 text-2xs font-medium text-lagoon-700"
+                  title="Mots de satisfaction repérés dans le dernier message"
+                >
+                  Satisfait
+                </span>
+              )}
+              {item.assigned_name && (
+                <span className="ml-auto inline-flex min-w-0 items-center gap-1 text-2xs text-ink-500" title={`Assignée à ${item.assigned_name}`}>
+                  <Icon name="user" className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{item.assigned_name}</span>
+                </span>
+              )}
+            </span>
+          </span>
+        </button>
+      </div>
+    </li>
+  );
+}
+
+/* ── Chargement et vide ────────────────────────────────────────────────────── */
+
+export function ListSkeleton() {
+  return (
+    <li aria-busy="true" aria-label="Chargement des conversations">
+      {[0, 1, 2, 3, 4].map((n) => (
+        <div key={n} className="flex items-start gap-2.5 border-b border-mist-200/70 px-4 py-3.5" style={{ opacity: 1 - n * 0.15 }}>
+          <Skeleton className="h-[34px] w-[34px] rounded-full" />
+          <div className="flex-1 space-y-2 pt-0.5">
+            <div className="flex justify-between">
+              <Skeleton className="h-3 w-24" />
+              <Skeleton className="h-2.5 w-8" />
+            </div>
+            <Skeleton className="h-2.5 w-11/12" />
+            <Skeleton className="h-4 w-16" />
+          </div>
+        </div>
+      ))}
+    </li>
+  );
+}
+
+export function ListEmpty({
+  searching,
+  tab,
+  segment,
+  onReset
+}: {
+  searching: boolean;
+  tab: ListTab;
+  segment: FilterSegment;
+  onReset: () => void;
+}) {
+  const filtered = searching || (tab === 'open' && segment !== 'all');
+  const title = searching
+    ? 'Aucun résultat'
+    : tab === 'resolved'
+      ? 'Aucune conversation résolue'
+      : segment === 'mine'
+        ? 'Rien ne vous est assigné'
+        : segment === 'waiting'
+          ? 'Personne n’attend de conseiller'
+          : segment === 'bot'
+            ? 'Aucune conversation avec le bot'
+            : 'Boîte de réception vide';
+  const text = searching
+    ? 'Aucune conversation ne correspond à cette recherche.'
+    : tab === 'open' && segment === 'all'
+      ? 'Les nouvelles conversations du widget apparaîtront ici en temps réel.'
+      : null;
+  return (
+    <li className="flex flex-col items-center px-6 py-14 text-center">
+      <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-mist-300/70 bg-white text-ink-400 shadow-card">
+        <Icon name={searching ? 'search' : tab === 'resolved' ? 'check' : 'inbox'} className="h-5 w-5" />
+      </span>
+      <p className="mt-3 text-ui font-semibold text-ink">{title}</p>
+      {text && <p className="mt-1 max-w-[220px] text-xs text-ink-500">{text}</p>}
+      {filtered && (
+        <button type="button" onClick={onReset} className="mt-3 text-xs font-medium text-lagoon-600 hover:underline">
+          {searching ? 'Effacer la recherche' : 'Voir toutes les conversations'}
+        </button>
+      )}
+    </li>
+  );
+}

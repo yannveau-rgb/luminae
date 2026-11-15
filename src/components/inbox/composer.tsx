@@ -8,6 +8,7 @@
  */
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import type { CannedResponse } from '@/lib/types';
 
@@ -413,14 +414,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     <div className="relative">
       {/* Picker réponses prédéfinies flottant */}
       {pickerOpen && matches.length > 0 && (
-        <div className="absolute bottom-full left-0 mb-2 w-88 max-w-full overflow-hidden rounded-2xl border border-mist-300 bg-white shadow-panel z-30 animate-slide-up">
-          <div className="flex items-center justify-between border-b border-mist-200 px-3.5 py-2 bg-mist-50">
-            <span className="text-[10.5px] font-bold uppercase tracking-wider text-ink-500">
-              ⚡ Réponses rapides disponibles
+        <div className="absolute bottom-full left-0 z-30 mb-2 w-88 max-w-full animate-pop-in overflow-hidden rounded-xl border border-mist-300/70 bg-white shadow-pop">
+          <div className="flex items-center justify-between border-b border-mist-200 px-3 py-2">
+            <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+              <Icon name="canned" className="h-3.5 w-3.5 text-ink-500" />
+              Réponses prédéfinies
             </span>
-            <span className="text-[10px] text-ink-400 font-mono">Entrée ou Tab</span>
+            <span className="text-2xs text-ink-500">↑↓ puis Entrée</span>
           </div>
-          <ul className="divide-y divide-mist-100 max-h-56 overflow-y-auto">
+          <ul role="listbox" aria-label="Réponses prédéfinies" className="max-h-56 divide-y divide-mist-100 overflow-y-auto">
             {matches.map((c, i) => (
               <li key={c.id}>
                 <button
@@ -429,17 +431,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     e.preventDefault();
                     pickCanned(c);
                   }}
+                  role="option"
+                  aria-selected={i === highlight}
                   className={cn(
-                    'block w-full px-3.5 py-2 text-left transition',
+                    'block w-full px-3 py-2 text-left transition-colors',
                     i === highlight ? 'bg-lagoon-50' : 'hover:bg-mist-50'
                   )}
                 >
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-ink">
-                      <span className="text-lagoon-600 font-mono">/{c.shortcode}</span> · {c.title}
-                    </span>
-                    <span className="text-[10px] text-ink-400 font-medium">Insérer</span>
-                  </div>
+                  <span className="flex items-center gap-1.5 text-xs">
+                    <span className="font-mono font-medium text-lagoon-700">/{c.shortcode}</span>
+                    <span className="truncate font-medium text-ink">{c.title}</span>
+                  </span>
                   <span className="mt-0.5 block line-clamp-1 text-xs text-ink-500">{c.content}</span>
                 </button>
               </li>
@@ -448,210 +450,78 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       )}
 
-      {/* Barre d'outils unifiée & compacte (1 seule ligne : Mode + Formatage + Copilot IA + Modèles) */}
-      <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5">
-        <div className="flex items-center gap-1">
-          {onToggleNoteMode && (
-            <div className="mr-1 inline-flex rounded-lg border border-mist-300 bg-mist-50 p-0.5">
-              <button
-                type="button"
-                onClick={() => onToggleNoteMode(false)}
-                className={cn(
-                  'rounded-md px-2 py-0.5 text-[11px] font-semibold transition',
-                  !noteMode ? 'bg-ink text-white shadow-sm' : 'text-ink-500 hover:text-ink'
-                )}
-              >
-                Répondre
-              </button>
-              <button
-                type="button"
-                onClick={() => onToggleNoteMode(true)}
-                className={cn(
-                  'flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold transition',
-                  noteMode ? 'bg-sun-600 text-white shadow-sm' : 'text-ink-500 hover:text-ink'
-                )}
-                title="Note privée interne visible uniquement par l'équipe"
-              >
-                <span>🔒</span>
-                <span>Note</span>
-              </button>
-            </div>
-          )}
-
-          <ToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
-            <span className="font-bold text-xs">B</span>
-          </ToolButton>
-          <ToolButton label="Italique (Ctrl+I)" onClick={() => exec('italic')}>
-            <span className="italic text-xs font-serif">I</span>
-          </ToolButton>
-          <ToolButton label="Liste à puces" onClick={() => exec('insertUnorderedList')}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <line x1="8" y1="6" x2="21" y2="6" />
-              <line x1="8" y1="12" x2="21" y2="12" />
-              <line x1="8" y1="18" x2="21" y2="18" />
-              <line x1="3" y1="6" x2="3.01" y2="6" />
-              <line x1="3" y1="12" x2="3.01" y2="12" />
-              <line x1="3" y1="18" x2="3.01" y2="18" />
-            </svg>
-          </ToolButton>
-          <ToolButton label="Insérer un lien (URL)" onClick={openLinkModal}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" />
-              <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" />
-            </svg>
-          </ToolButton>
-          <ToolButton label="Joindre un fichier ou une image" onClick={() => fileInputRef.current?.click()}>
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
-            </svg>
-          </ToolButton>
-          <button
-            type="button"
-            onMouseDown={(e) => e.preventDefault()}
-            onClick={toggleVoiceDictation}
-            disabled={transcribing}
-            title={
-              isRecording
-                ? 'Enregistrement en cours… Cliquez pour arrêter et transcrire'
-                : 'Dicter la réponse à la voix (transcription IA)'
-            }
-            aria-label={isRecording ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
-            className={cn(
-              'flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition disabled:opacity-50',
-              isRecording
-                ? 'bg-coral-50 text-coral-600 border border-coral-300 animate-pulse'
-                : 'text-ink-600 hover:bg-mist hover:text-ink'
-            )}
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z" />
-              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
-              <line x1="12" y1="19" x2="12" y2="23" />
-              <line x1="8" y1="23" x2="16" y2="23" />
-            </svg>
-            <span className="hidden md:inline">
-              {transcribing ? 'Transcription…' : isRecording ? 'Arrêter' : 'Dicter'}
-            </span>
-          </button>
-          {uploading && <span className="ml-1 text-[11px] text-lagoon-600 font-semibold animate-pulse">Envoi…</span>}
-        </div>
-
-        <div className="flex items-center gap-1.5">
-          {charCount > 0 && (
-            <span className="text-[10px] text-ink-400 font-mono hidden sm:inline">
-              {charCount} car.
-            </span>
-          )}
-
-          {onRunCopilot && !noteMode && (
-            <button
-              type="button"
-              onClick={onRunCopilot}
-              disabled={copilotBusy}
-              className="inline-flex items-center gap-1 rounded-lg border border-aurora-300 bg-aurora-100/40 px-2.5 py-1 text-[11px] font-bold text-lagoon-700 transition hover:bg-aurora-100 disabled:opacity-50"
-              title="Générer une suggestion de réponse avec Copilot IA"
-            >
-              <span>✨</span>
-              <span>{copilotBusy ? 'Copilot…' : 'Copilot IA'}</span>
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => {
-              setQuery('');
-              setPickerOpen((o) => !o);
-            }}
-            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-lagoon-700 bg-lagoon-50 hover:bg-lagoon-100 transition border border-lagoon-200"
-            title="Ouvrir les réponses prédéfinies (/)"
-          >
-            <span>⚡</span>
-            <span className="hidden sm:inline">Modèles</span>
-            <kbd className="rounded bg-white px-1 text-[10px] text-ink-500 border border-mist-300 font-mono">/</kbd>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setExpanded((e) => !e)}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 hover:bg-mist hover:text-ink transition"
-            title={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
-            aria-label={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
-          >
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-              {expanded ? (
-                <path d="M4 14h6v6m10-10h-6V4m0 6l7-7M4 20l6-6" />
-              ) : (
-                <path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7" />
-              )}
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      {/* Enregistrement vocal en cours */}
+      {/* Bandeaux d'état : dictée, transcription, erreur d'envoi de fichier */}
       {isRecording && (
-        <div className="mb-1.5 flex items-center justify-between rounded-xl border border-coral-300 bg-coral-50 px-3 py-1 text-xs text-coral-600">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="h-2 w-2 shrink-0 rounded-full bg-coral-500 animate-ping" />
-            <span className="font-semibold truncate">
-              Enregistrement en cours… parlez, puis cliquez sur « Arrêter » pour transcrire.
-            </span>
-          </div>
+        <div className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-coral-300/70 bg-coral-50 px-3 py-1.5 text-xs text-coral-600">
+          <span className="flex min-w-0 items-center gap-2">
+            <span className="h-2 w-2 shrink-0 animate-ping rounded-full bg-coral-500" aria-hidden />
+            <span className="truncate font-medium">Enregistrement… parlez, puis arrêtez pour transcrire.</span>
+          </span>
           <button
             type="button"
             onClick={stopRecording}
-            className="ml-2 shrink-0 rounded bg-white px-2 py-0.5 text-[10.5px] font-bold text-coral-600 border border-coral-300 hover:bg-coral-100"
+            className="h-6 shrink-0 rounded-md bg-white px-2 font-medium text-coral-600 shadow-card hover:bg-coral-100"
           >
             Arrêter
           </button>
         </div>
       )}
-
-      {/* Transcription IA en cours */}
       {transcribing && (
-        <div className="mb-1.5 flex items-center gap-2 rounded-xl border border-aurora-300 bg-aurora-100/50 px-3 py-1 text-xs text-lagoon-700">
-          <span className="h-2 w-2 shrink-0 rounded-full bg-lagoon-500 animate-pulse" />
-          <span className="font-semibold">Transcription IA en cours…</span>
+        <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-aurora-300/60 bg-aurora-100/50 px-3 py-1.5 text-xs text-aurora-600">
+          <span className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
+          <span className="font-medium">Transcription en cours…</span>
         </div>
       )}
-
-      {/* Erreur d'upload éventuelle */}
       {uploadError && (
-        <div className="mb-1.5 flex items-center justify-between rounded-xl bg-coral-50 border border-coral-300 px-3 py-1.5 text-xs text-coral-600">
-          <span>⚠️ {uploadError}</span>
-          <button type="button" onClick={() => setUploadError(null)} className="ml-2 font-bold hover:underline">
-            ✕
+        <div role="alert" className="mb-2 flex items-center justify-between gap-2 rounded-lg border border-coral-300/70 bg-coral-50 px-3 py-1.5 text-xs text-coral-600">
+          <span className="flex items-center gap-1.5">
+            <Icon name="alert" className="h-3.5 w-3.5" />
+            {uploadError}
+          </span>
+          <button
+            type="button"
+            onClick={() => setUploadError(null)}
+            aria-label="Fermer"
+            className="flex h-6 w-6 items-center justify-center rounded-md hover:bg-coral-100"
+          >
+            <Icon name="close" className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
-      {/* Pièces jointes en attente */}
-      {attachments.length > 0 && (
-        <div className="mb-1.5 flex flex-wrap gap-1.5">
-          {attachments.map((a, i) => (
-            <div
-              key={a.storage_path}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-2 py-1 text-xs shadow-sm"
-            >
-              <span>{a.mime_type.startsWith('image/') ? '🖼️' : '📄'}</span>
-              <span className="font-medium text-ink max-w-[140px] truncate">{a.file_name}</span>
-              <span className="text-[10px] text-ink-400 font-mono">({formatBytes(a.size_bytes)})</span>
-              <button
-                type="button"
-                onClick={() => setAttachments((list) => list.filter((_, j) => j !== i))}
-                className="ml-0.5 text-ink-400 hover:text-coral-600 text-xs font-bold"
-                aria-label="Retirer"
+      {/* Carte de rédaction : éditeur + barre d'outils + envoi */}
+      <div
+        className={cn(
+          'rounded-xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-[3px]',
+          noteMode
+            ? 'border-sun-300 bg-white focus-within:border-sun-500 focus-within:ring-sun-300/30'
+            : 'border-mist-300 bg-white focus-within:border-lagoon-500 focus-within:ring-lagoon-500/15'
+        )}
+      >
+        {attachments.length > 0 && (
+          <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
+            {attachments.map((a, i) => (
+              <span
+                key={a.storage_path}
+                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-mist-300/80 bg-mist-50 py-1 pl-2 pr-1 text-xs"
               >
-                ✕
-              </button>
-            </div>
-          ))}
-        </div>
-      )}
+                <Icon name={a.mime_type.startsWith('image/') ? 'overview' : 'paperclip'} className="h-3.5 w-3.5 shrink-0 text-ink-500" />
+                <span className="max-w-[140px] truncate font-medium text-ink">{a.file_name}</span>
+                <span className="text-2xs tabular-nums text-ink-500">{formatBytes(a.size_bytes)}</span>
+                <button
+                  type="button"
+                  onClick={() => setAttachments((list) => list.filter((_, j) => j !== i))}
+                  className="flex h-5 w-5 items-center justify-center rounded text-ink-500 hover:bg-mist-200 hover:text-coral-600"
+                  aria-label={`Retirer ${a.file_name}`}
+                >
+                  <Icon name="close" className="h-3 w-3" />
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
 
-      {/* Zone de texte principale compacte et auto-extensible */}
-      <div className="flex items-end gap-2">
-        <div className="relative min-w-0 flex-1">
+        <div className="relative">
           <div
             ref={editorRef}
             contentEditable
@@ -669,44 +539,147 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onPaste={onPaste}
             onBlur={() => onTyping(false)}
             className={cn(
-              'rich-content w-full overflow-y-auto rounded-xl border px-3.5 py-2 text-xs sm:text-sm leading-relaxed text-ink outline-none transition',
-              noteMode
-                ? 'border-sun-300 bg-sun-50/60 focus:border-sun-500 focus:ring-2 focus:ring-sun-300/30'
-                : 'border-mist-300 bg-white focus:border-lagoon-400 focus:ring-2 focus:ring-lagoon-400/20',
-              expanded ? 'min-h-[160px] max-h-[320px]' : 'min-h-[40px] max-h-32'
+              'rich-content w-full overflow-y-auto bg-transparent px-3.5 pb-1 pt-2.5 text-sm leading-relaxed text-ink outline-none',
+              expanded ? 'min-h-[160px] max-h-[320px]' : 'min-h-[44px] max-h-36'
             )}
             suppressContentEditableWarning
           />
           {empty && (
-            <span className="pointer-events-none absolute inset-x-3.5 top-2 truncate text-xs sm:text-sm text-ink-400">
-              {noteMode
-                ? 'Note interne réservée à l’équipe… (« / » modèles, Entrée pour enregistrer)'
-                : 'Votre réponse au visiteur… (« / » modèles rapides, Entrée pour envoyer)'}
+            <span className="pointer-events-none absolute inset-x-3.5 top-2.5 truncate text-sm text-ink-400">
+              {noteMode ? 'Note pour l’équipe… (« / » pour les modèles)' : 'Votre réponse… (« / » pour les modèles)'}
             </span>
           )}
         </div>
 
-        {/* Bouton d'envoi ergonomique */}
-        <button
-          onClick={submit}
-          disabled={sending}
-          className={cn(
-            'flex h-[40px] shrink-0 items-center justify-center gap-1.5 rounded-xl px-4 text-xs sm:text-sm font-bold text-white shadow-glow-sm transition disabled:opacity-40',
-            noteMode ? 'bg-sun-600 hover:bg-sun-700' : 'bg-lagoon-600 hover:bg-lagoon-500'
-          )}
-        >
-          {sending ? (
-            <span className="h-4 w-4 animate-spin rounded-full border-2 border-white border-t-transparent" />
-          ) : (
-            <>
-              <span>{noteMode ? '🔒 Noter' : 'Envoyer'}</span>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
-                <line x1="22" y1="2" x2="11" y2="13" />
-                <polygon points="22 2 15 22 11 13 2 9 22 2" />
-              </svg>
-            </>
-          )}
-        </button>
+        {/* Peut passer sur deux lignes quand la conversation est étroite (panneau
+            de contexte ou co-écran ouverts) plutôt que de faire chevaucher les boutons. */}
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 pt-1">
+          <div className="flex min-w-0 items-center gap-0.5">
+            {onToggleNoteMode && (
+              <div role="group" aria-label="Destinataire" className="mr-1 inline-flex rounded-lg bg-mist-100 p-0.5">
+                <button
+                  type="button"
+                  aria-pressed={!noteMode}
+                  onClick={() => onToggleNoteMode(false)}
+                  className={cn(
+                    'h-7 rounded-md px-2 text-xs font-medium transition-colors',
+                    !noteMode ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
+                  )}
+                >
+                  Répondre
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={noteMode}
+                  onClick={() => onToggleNoteMode(true)}
+                  title="Note interne : visible uniquement par l’équipe"
+                  className={cn(
+                    'flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors',
+                    noteMode ? 'bg-sun-600 text-white shadow-card' : 'text-ink-500 hover:text-ink'
+                  )}
+                >
+                  <Icon name="lock" className="h-3 w-3" />
+                  Note
+                </button>
+              </div>
+            )}
+
+            {/* Mise en forme : masquée sur mobile, où la place va au texte. */}
+            <span className="hidden items-center gap-0.5 sm:flex">
+              <ToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
+                <span className="text-xs font-bold">B</span>
+              </ToolButton>
+              <ToolButton label="Italique (Ctrl+I)" onClick={() => exec('italic')}>
+                <span className="font-serif text-xs italic">I</span>
+              </ToolButton>
+              <ToolButton label="Liste à puces" onClick={() => exec('insertUnorderedList')}>
+                <Icon name="menu" className="h-3.5 w-3.5" />
+              </ToolButton>
+              <ToolButton label="Insérer un lien" onClick={openLinkModal}>
+                <Icon name="external" className="h-3.5 w-3.5" />
+              </ToolButton>
+            </span>
+            <ToolButton label="Joindre un fichier ou une image" onClick={() => fileInputRef.current?.click()}>
+              <Icon name="paperclip" className="h-3.5 w-3.5" />
+            </ToolButton>
+            <button
+              type="button"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={toggleVoiceDictation}
+              disabled={transcribing}
+              title={isRecording ? 'Arrêter et transcrire' : 'Dicter la réponse (transcription IA)'}
+              aria-label={isRecording ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
+              aria-pressed={isRecording}
+              className={cn(
+                'flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors disabled:opacity-50',
+                isRecording ? 'bg-coral-50 text-coral-600' : 'text-ink-600 hover:bg-mist-100 hover:text-ink'
+              )}
+            >
+              <Icon name="mic" className="h-3.5 w-3.5" />
+              {transcribing && <span>Transcription…</span>}
+            </button>
+            {uploading && <span className="ml-1 text-2xs font-medium text-lagoon-700">Envoi du fichier…</span>}
+          </div>
+
+          <div className="ml-auto flex shrink-0 items-center gap-1">
+            {charCount > 0 && <span className="hidden text-2xs tabular-nums text-ink-500 md:inline">{charCount} car.</span>}
+
+            {onRunCopilot && !noteMode && (
+              <button
+                type="button"
+                onClick={onRunCopilot}
+                disabled={copilotBusy}
+                className="flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-aurora-600 transition-colors hover:bg-aurora-100/60 disabled:opacity-50"
+                title="Proposer une réponse avec le Copilot IA"
+              >
+                <Icon name="sparkles" className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">{copilotBusy ? 'Copilot…' : 'Copilot'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setQuery('');
+                setPickerOpen((o) => !o);
+              }}
+              aria-expanded={pickerOpen}
+              className="flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-ink-600 transition-colors hover:bg-mist-100 hover:text-ink"
+              title="Réponses prédéfinies (/)"
+            >
+              <Icon name="canned" className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">Modèles</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className="hidden h-8 w-8 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-mist-100 hover:text-ink sm:flex"
+              title={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
+              aria-label={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
+              aria-pressed={expanded}
+            >
+              <Icon name="panel-collapse" className={cn('h-3.5 w-3.5 transition-transform', expanded ? 'rotate-90' : '-rotate-90')} />
+            </button>
+
+            <button
+              type="button"
+              onClick={submit}
+              disabled={sending}
+              className={cn(
+                'ml-0.5 flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium text-white shadow-card transition-colors active:translate-y-px disabled:opacity-40',
+                noteMode ? 'bg-sun-600 hover:bg-sun-700' : 'bg-lagoon-600 hover:bg-lagoon-700'
+              )}
+            >
+              {sending ? (
+                <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-white border-t-transparent" aria-hidden />
+              ) : (
+                <Icon name={noteMode ? 'lock' : 'send'} className="h-3.5 w-3.5" />
+              )}
+              {noteMode ? 'Noter' : 'Envoyer'}
+            </button>
+          </div>
+        </div>
       </div>
 
       {/* Modale d'insertion de lien accessible */}
@@ -715,16 +688,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           role="dialog"
           aria-modal="true"
           aria-labelledby="link-dialog-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+          className="fixed inset-0 z-50 flex animate-fade-in items-center justify-center bg-ink-950/40 p-4 backdrop-blur-[2px]"
           onKeyDown={(e) => {
             if (e.key === 'Escape') setLinkDialogOpen(false);
           }}
         >
           <form
             onSubmit={confirmLink}
-            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-panel"
+            className="w-full max-w-sm animate-scale-in rounded-2xl border border-mist-300/70 bg-white p-5 shadow-panel"
           >
-            <h3 id="link-dialog-title" className="font-display text-sm font-bold text-ink">
+            <h3 id="link-dialog-title" className="text-sm font-semibold text-ink">
               Insérer un lien hypertexte
             </h3>
             <div className="mt-3 space-y-2.5">
@@ -735,7 +708,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   value={linkText}
                   onChange={(e) => setLinkText(e.target.value)}
                   placeholder="Ex. Guide d'utilisation"
-                  className="w-full rounded-xl border border-mist-300 px-3 py-2 text-sm outline-none focus:border-lagoon-400"
+                  className="w-full rounded-lg border border-mist-300 px-3 py-2 text-ui shadow-card outline-none focus:border-lagoon-500 focus:ring-[3px] focus:ring-lagoon-500/15"
                 />
               </label>
               <label className="block">
@@ -747,7 +720,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   value={linkUrl}
                   onChange={(e) => setLinkUrl(e.target.value)}
                   placeholder="https://exemple.fr/doc"
-                  className="w-full rounded-xl border border-mist-300 px-3 py-2 text-sm outline-none focus:border-lagoon-400"
+                  className="w-full rounded-lg border border-mist-300 px-3 py-2 text-ui shadow-card outline-none focus:border-lagoon-500 focus:ring-[3px] focus:ring-lagoon-500/15"
                 />
               </label>
             </div>
@@ -755,14 +728,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <button
                 type="button"
                 onClick={() => setLinkDialogOpen(false)}
-                className="rounded-xl border border-mist-300 px-3.5 py-1.5 text-xs font-semibold text-ink-600 hover:bg-mist"
+                className="h-8 rounded-lg border border-mist-300 px-3 text-xs font-medium text-ink-700 hover:bg-mist-50"
               >
                 Annuler
               </button>
               <button
                 type="submit"
                 disabled={!linkUrl.trim() || !/^https?:\/\//i.test(linkUrl.trim())}
-                className="rounded-xl bg-lagoon-600 px-4 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-500 disabled:opacity-40 shadow-sm"
+                className="h-8 rounded-lg bg-lagoon-600 px-3 text-xs font-medium text-white shadow-card hover:bg-lagoon-700 disabled:opacity-40"
               >
                 Insérer le lien
               </button>
@@ -793,7 +766,7 @@ function ToolButton({ label, onClick, children }: { label: string; onClick: () =
       aria-label={label}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className="flex h-7 min-w-7 items-center justify-center rounded-lg px-1.5 text-sm text-ink-600 transition hover:bg-mist hover:text-ink"
+      className="flex h-8 min-w-8 items-center justify-center rounded-md px-1.5 text-sm text-ink-600 transition-colors hover:bg-mist-100 hover:text-ink"
     >
       {children}
     </button>

@@ -1,19 +1,48 @@
 'use client';
 
 /**
- * Vue d'ensemble : centre de pilotage du support.
+ * Vue d'ensemble : cockpit de pilotage du support.
  *
- * Chaque indicateur provient d'une route existante. Aucune valeur n'est
- * simulée : quand une donnée n'a pas pu être chargée, on l'affiche comme
- * indisponible plutôt que de laisser croire à un état sain.
+ * Chaque chiffre vient de `/api/admin/stats/cockpit`, dont les formules sont
+ * dans `@/lib/support-metrics` (testées). Aucune valeur n'est simulée : sans
+ * donnée, on affiche « — » et on dit pourquoi, plutôt que de laisser croire à
+ * un état sain. Chaque moyenne est accompagnée de son effectif.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useRouter } from 'next/navigation';
-import Link from 'next/link';
-import { Badge, Button, Card, EmptyState, Notice, Skeleton, type BadgeTone } from '@/components/ui';
+import { Badge, Button, Card, InfoHint, Notice, Skeleton, Tabs, type BadgeTone } from '@/components/ui';
 import { Icon, type IconName } from '@/components/icons';
+import { ActivityChart, RingGauge, SERIES, Sparkline } from '@/components/charts';
 import { cn } from '@/lib/utils';
+import type {
+  AgentPerformance,
+  AverageWithN,
+  BotVotes,
+  Comparison,
+  CsatSummary,
+  DayPoint
+} from '@/lib/support-metrics';
+
+/* ── Données ───────────────────────────────────────────────────────────────── */
+
+interface Cockpit {
+  range: { days: number; from: string; to: string };
+  now: { waiting: number; assigned: number; botActive: number; botActiveHours: number };
+  volumes: { incoming: Comparison; resolved: Comparison; escalated: Comparison };
+  delays: {
+    firstResponse: { current: AverageWithN; previous: AverageWithN; unanswered: number };
+    resolution: { current: AverageWithN; previous: AverageWithN };
+  };
+  bot: {
+    withoutHuman: { count: number; total: number; rate: number | null };
+    withoutHumanPrevious: { count: number; total: number; rate: number | null };
+    votes: BotVotes;
+  };
+  csat: { current: CsatSummary; previous: CsatSummary };
+  agents: AgentPerformance[];
+  daily: DayPoint[];
+}
 
 type Severity = 'critical' | 'warning' | 'info';
 
@@ -35,46 +64,17 @@ interface HealthCheck {
   message: string;
 }
 
-interface OverviewData {
-  waiting: number | null;
-  open: number | null;
-  unresolved: number | null;
-  stats: {
-    conversations: number;
-    bot_only: number;
-    escalated: number;
-    resolved: number;
-    feedback_up: number;
-    feedback_down: number;
-  } | null;
-  statsError: string | null;
+interface Side {
   articles: { total: number; unindexed: number } | null;
-  articlesError: string | null;
-  team: { id: string; full_name: string | null; email: string; role: string }[] | null;
-  teamError: string | null;
-  settings: { company_name: string | null; welcome_message: string } | null;
-  settingsError: string | null;
-  health: { overallStatus: 'healthy' | 'degraded' | 'down'; checks: HealthCheck[] } | null;
-  healthError: string | null;
-  healthCheckedAt: string | null;
+  team: { id: string }[] | null;
+  companyName: string | null | undefined;
 }
 
-const EMPTY: OverviewData = {
-  waiting: null,
-  open: null,
-  unresolved: null,
-  stats: null,
-  statsError: null,
-  articles: null,
-  articlesError: null,
-  team: null,
-  teamError: null,
-  settings: null,
-  settingsError: null,
-  health: null,
-  healthError: null,
-  healthCheckedAt: null
-};
+const PERIODS = [
+  { key: '7', label: '7 jours' },
+  { key: '30', label: '30 jours' },
+  { key: '90', label: '90 jours' }
+] as const;
 
 async function getJson<T>(url: string): Promise<T> {
   const res = await fetch(url, { cache: 'no-store' });
@@ -82,8 +82,25 @@ async function getJson<T>(url: string): Promise<T> {
   return (await res.json()) as T;
 }
 
-function severityTone(s: Severity): BadgeTone {
-  return s === 'critical' ? 'danger' : s === 'warning' ? 'warning' : 'info';
+/* ── Mise en forme ─────────────────────────────────────────────────────────── */
+
+export function formatDuration(ms: number | null) {
+  if (ms === null) return '—';
+  const s = Math.round(ms / 1000);
+  if (s < 60) return `${s} s`;
+  const min = Math.round(s / 60);
+  if (min < 60) return `${min} min`;
+  const h = Math.floor(min / 60);
+  if (h < 48) return min % 60 ? `${h} h ${String(min % 60).padStart(2, '0')}` : `${h} h`;
+  return `${Math.round(h / 24)} j`;
+}
+
+/** Message de sonde lisible : on coupe le JSON brut renvoyé par certaines API
+ *  (l'erreur Mistral entière s'affichait, et faisait déborder la page). */
+export function humanizeProbe(message: string) {
+  if (/429|rate.?limit/i.test(message)) return 'Limite de requêtes atteinte — réessayez plus tard.';
+  const cut = message.indexOf('{');
+  return (cut > 0 ? message.slice(0, cut) : message).replace(/[\s:·-]+$/, '').trim() || message;
 }
 
 const HEALTH_LABEL: Record<HealthCheck['status'], { label: string; tone: BadgeTone }> = {
@@ -100,47 +117,40 @@ const CHECK_ICON: Record<string, IconName> = {
   security_origins: 'shield'
 };
 
+/* ── Panneau ───────────────────────────────────────────────────────────────── */
+
 export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const router = useRouter();
-  const [data, setData] = useState<OverviewData>(EMPTY);
+  const [days, setDays] = useState<'7' | '30' | '90'>('30');
+  const [cockpit, setCockpit] = useState<Cockpit | null>(null);
+  const [cockpitError, setCockpitError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [refreshingHealth, setRefreshingHealth] = useState(false);
+  const [side, setSide] = useState<Side>({ articles: null, team: null, companyName: undefined });
+  const [health, setHealth] = useState<{ overallStatus: 'healthy' | 'degraded' | 'down'; checks: HealthCheck[] } | null>(null);
+  const [healthError, setHealthError] = useState<string | null>(null);
+  const [healthBusy, setHealthBusy] = useState(false);
+  const [checkedAt, setCheckedAt] = useState<Date | null>(null);
 
-  const loadHealth = useCallback(async () => {
-    setRefreshingHealth(true);
+  const loadCockpit = useCallback(async (d: string) => {
+    setLoading(true);
     try {
-      const health = await getJson<OverviewData['health']>('/api/admin/diagnostics');
-      setData((d) => ({ ...d, health, healthError: null, healthCheckedAt: new Date().toISOString() }));
+      setCockpit(await getJson<Cockpit>(`/api/admin/stats/cockpit?days=${d}`));
+      setCockpitError(null);
     } catch {
-      setData((d) => ({ ...d, health: null, healthError: 'Le diagnostic n’a pas pu être exécuté.' }));
+      setCockpitError('Les indicateurs n’ont pas pu être calculés.');
     } finally {
-      setRefreshingHealth(false);
+      setLoading(false);
+      setCheckedAt(new Date());
     }
   }, []);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    const [inbox, stats, articles, team, settings] = await Promise.allSettled([
-      getJson<{ conversations: Array<{ status: string; escalated_at: string | null }> }>('/api/agent/inbox'),
-      getJson<{ totals: NonNullable<OverviewData['stats']> }>('/api/admin/stats?days=7'),
+  const loadSide = useCallback(async () => {
+    const [articles, team, settings] = await Promise.allSettled([
       getJson<{ articles: Array<{ indexed: boolean }> }>('/api/admin/articles'),
-      getJson<{ agents: NonNullable<OverviewData['team']> }>('/api/admin/agents'),
-      getJson<{ settings: { company_name?: string | null; welcome_message?: string } }>('/api/admin/bot-settings')
+      getJson<{ agents: { id: string }[] }>('/api/admin/agents'),
+      getJson<{ settings: { company_name?: string | null } }>('/api/admin/bot-settings')
     ]);
-
-    setData((prev) => ({
-      ...prev,
-      waiting:
-        inbox.status === 'fulfilled'
-          ? inbox.value.conversations.filter((c) => c.status === 'waiting').length
-          : null,
-      open: inbox.status === 'fulfilled' ? inbox.value.conversations.length : null,
-      unresolved:
-        inbox.status === 'fulfilled'
-          ? inbox.value.conversations.filter((c) => c.status !== 'resolved').length
-          : null,
-      stats: stats.status === 'fulfilled' ? stats.value.totals : null,
-      statsError: stats.status === 'rejected' ? 'Statistiques indisponibles.' : null,
+    setSide({
       articles:
         articles.status === 'fulfilled'
           ? {
@@ -148,197 +158,379 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
               unindexed: articles.value.articles.filter((a) => !a.indexed).length
             }
           : null,
-      articlesError: articles.status === 'rejected' ? 'Base de connaissances indisponible.' : null,
       team: team.status === 'fulfilled' ? team.value.agents : null,
-      teamError: team.status === 'rejected' ? 'Équipe indisponible.' : null,
-      settings:
-        settings.status === 'fulfilled'
-          ? {
-              company_name: settings.value.settings?.company_name ?? '',
-              welcome_message: settings.value.settings?.welcome_message ?? ''
-            }
-          : null,
-      settingsError: settings.status === 'rejected' ? 'Réglages de l’agent indisponibles.' : null
-    }));
-    setLoading(false);
+      companyName: settings.status === 'fulfilled' ? (settings.value.settings?.company_name ?? '') : undefined
+    });
+  }, []);
+
+  const loadHealth = useCallback(async () => {
+    setHealthBusy(true);
+    try {
+      setHealth(await getJson<NonNullable<typeof health>>('/api/admin/diagnostics'));
+      setHealthError(null);
+    } catch {
+      setHealth(null);
+      setHealthError('Le diagnostic n’a pas pu être exécuté.');
+    } finally {
+      setHealthBusy(false);
+    }
   }, []);
 
   useEffect(() => {
-    load();
+    loadCockpit(days);
+  }, [days, loadCockpit]);
+
+  useEffect(() => {
+    loadSide();
     loadHealth();
-  }, [load, loadHealth]);
+  }, [loadSide, loadHealth]);
+
+  function refresh() {
+    loadCockpit(days);
+    loadSide();
+    loadHealth();
+  }
 
   /** Actions réellement justifiées par les données chargées. */
   const actions = useMemo(() => {
     const list: ActionItem[] = [];
-
-    if (data.waiting && data.waiting > 0) {
+    const waiting = cockpit?.now.waiting ?? 0;
+    if (waiting > 0) {
       list.push({
         id: 'waiting',
         severity: 'critical',
-        title: `${data.waiting} conversation${data.waiting > 1 ? 's' : ''} en attente d’un conseiller`,
+        title: `${waiting} conversation${waiting > 1 ? 's' : ''} en attente d’un conseiller`,
         detail: 'Ces visiteurs ont demandé un humain et n’ont pas encore reçu de réponse.',
-        cta: 'Ouvrir la boîte de réception',
+        cta: 'Répondre',
         tab: 'inbox'
       });
     }
-
-    if (data.health && data.health.overallStatus !== 'healthy') {
-      const broken = data.health.checks.filter((c) => c.status === 'down' || c.status === 'degraded');
+    if (health && health.overallStatus !== 'healthy') {
+      const broken = health.checks.filter((c) => c.status === 'down' || c.status === 'degraded');
       if (broken.length > 0) {
         list.push({
           id: 'health',
           severity: broken.some((c) => c.status === 'down') ? 'critical' : 'warning',
           title: `${broken.length} composant${broken.length > 1 ? 's' : ''} à vérifier`,
           detail: broken.map((c) => c.name).join(' · '),
-          cta: 'Voir le diagnostic',
+          cta: 'Diagnostic',
           tab: 'health'
         });
       }
     }
-
-    if (!data.health && data.healthError) {
-      list.push({
-        id: 'health-error',
-        severity: 'warning',
-        title: 'Diagnostic système indisponible',
-        detail: data.healthError,
-        cta: 'Relancer le diagnostic',
-        tab: 'health'
-      });
-    }
-
-    if (data.articles && data.articles.unindexed > 0) {
-      list.push({
-        id: 'unindexed',
-        severity: 'warning',
-        title: `${data.articles.unindexed} article${data.articles.unindexed > 1 ? 's' : ''} non indexé${data.articles.unindexed > 1 ? 's' : ''}`,
-        detail: 'L’agent ne peut pas s’appuyer sur ces articles tant que l’indexation n’a pas réussi.',
-        cta: 'Ouvrir la base de connaissances',
-        tab: 'kb'
-      });
-    }
-
-    if (data.articles && data.articles.total === 0) {
+    if (side.articles && side.articles.total === 0) {
       list.push({
         id: 'no-kb',
         severity: 'critical',
         title: 'Aucune connaissance disponible',
         detail: 'Sans article, l’agent ne répond à aucune question et transfère toutes les demandes.',
-        cta: 'Ajouter un article',
+        cta: 'Ajouter',
+        tab: 'kb'
+      });
+    } else if (side.articles && side.articles.unindexed > 0) {
+      const n = side.articles.unindexed;
+      list.push({
+        id: 'unindexed',
+        severity: 'warning',
+        title: `${n} article${n > 1 ? 's' : ''} non indexé${n > 1 ? 's' : ''}`,
+        detail: 'L’agent ne peut pas s’appuyer sur ces articles tant que l’indexation n’a pas réussi.',
+        cta: 'Ouvrir',
         tab: 'kb'
       });
     }
-
-    if (data.settings && !data.settings.company_name) {
+    if (side.companyName === '') {
       list.push({
         id: 'identity',
         severity: 'info',
         title: 'Identité de l’entreprise non renseignée',
-        detail: 'Le nom et l’activité aident l’agent à adopter le bon ton et les bonnes références.',
-        cta: 'Configurer l’agent',
+        detail: 'Le nom et l’activité aident l’agent à adopter le bon ton.',
+        cta: 'Configurer',
         tab: 'bot'
       });
     }
-
-    if (data.team && data.team.length <= 1) {
+    if (side.team && side.team.length <= 1) {
       list.push({
         id: 'team',
         severity: 'info',
         title: 'Aucun autre conseiller enregistré',
         detail: 'Sans second conseiller, les demandes d’humain restent en file d’attente.',
-        cta: 'Gérer l’équipe',
+        cta: 'Équipe',
         tab: 'team'
       });
     }
-
     return list;
-  }, [data]);
+  }, [cockpit, health, side]);
 
-  const botResolution =
-    data.stats && data.stats.conversations > 0
-      ? Math.round((data.stats.bot_only / data.stats.conversations) * 100)
-      : null;
+  const c = cockpit;
+  const periodLabel = `${days} derniers jours, aujourd’hui compris`;
 
   return (
     <div className="space-y-5">
-      {/* Indicateurs — uniquement des mesures issues des conversations réelles */}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Kpi
-          label="En attente d’un humain"
-          value={data.waiting}
-          hint="Conversations escaladées sans réponse"
-          tone={data.waiting && data.waiting > 0 ? 'warning' : 'neutral'}
+      {/* Barre de pilotage : période + actualisation */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs
+          tabs={PERIODS.map((p) => ({ key: p.key, label: p.label }))}
+          value={days}
+          onChange={(k) => setDays(k)}
         />
-        <Kpi label="Conversations ouvertes" value={data.open} hint="En cours de traitement" />
-        <Kpi
-          label="Résolues (7 jours)"
-          value={data.stats?.resolved ?? null}
-          hint={data.stats ? `${data.stats.conversations} conversations créées sur la période` : data.statsError ?? undefined}
-        />
-        <Kpi
-          label="Résolues par l’agent IA (7 j)"
-          value={botResolution}
-          suffix={botResolution !== null ? ' %' : undefined}
-          hint="Conversations sans escalade humaine"
-          tone="ai"
-        />
+        <div className="flex items-center gap-2">
+          {checkedAt && (
+            <span className="hidden text-2xs text-ink-500 sm:inline">
+              Mis à jour à {checkedAt.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}
+            </span>
+          )}
+          <Button size="sm" variant="secondary" onClick={refresh} loading={loading || healthBusy}>
+            {!(loading || healthBusy) && <Icon name="refresh" className="h-3.5 w-3.5" />}
+            Actualiser
+          </Button>
+        </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-[1.35fr_1fr]">
-        {/* À faire maintenant */}
-        <Card className="p-0">
-          <div className="flex items-center justify-between border-b border-mist-200 px-4 py-3">
-            <div>
-              <h2 className="text-[13px] font-semibold text-ink">À faire maintenant</h2>
-              <p className="text-[11px] text-ink-500">Actions justifiées par l’état actuel de votre espace.</p>
-            </div>
-            <Button size="sm" variant="ghost" onClick={() => { load(); loadHealth(); }} loading={refreshingHealth}>
-              <Icon name="refresh" className="h-3.5 w-3.5" />
-              Actualiser
-            </Button>
-          </div>
+      {cockpitError && (
+        <Notice kind="error" title="Indicateurs indisponibles" action={<Button size="sm" onClick={() => loadCockpit(days)}>Réessayer</Button>}>
+          {cockpitError}
+        </Notice>
+      )}
 
-          {loading ? (
-            <div className="space-y-2 p-3">
-              <Skeleton className="h-14 w-full" />
-              <Skeleton className="h-14 w-full" />
-              <Skeleton className="h-14 w-full" />
-            </div>
-          ) : actions.length === 0 ? (
-            <div className="p-4">
-              <EmptyState
-                icon={<Icon name="check" className="h-6 w-6 text-lagoon-600" />}
-                title="Rien ne bloque le support"
-                description="Aucune conversation en attente, aucune erreur détectée sur les composants surveillés."
-                action={
-                  <Button size="sm" variant="secondary" onClick={() => onNavigate('stats')}>
-                    Voir les statistiques
-                  </Button>
-                }
-                className="border-0"
+      {/* 1. Maintenant — l'état en direct, indépendant de la période */}
+      <section aria-labelledby="now-title">
+        <h2 id="now-title" className="mb-2 flex items-center gap-2 text-2xs font-semibold uppercase tracking-[0.1em] text-ink-500">
+          <span className="relative flex h-2 w-2">
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-lagoon-400 opacity-60 motion-reduce:hidden" />
+            <span className="relative inline-flex h-2 w-2 rounded-full bg-lagoon-500" />
+          </span>
+          En ce moment
+        </h2>
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <NowTile
+            icon="alert"
+            label="En attente d’un conseiller"
+            value={c?.now.waiting}
+            loading={loading && !c}
+            urgent={(c?.now.waiting ?? 0) > 0}
+            onClick={() => router.push('/inbox')}
+          />
+          <NowTile
+            icon="team"
+            label="En cours avec un conseiller"
+            value={c?.now.assigned}
+            loading={loading && !c}
+            onClick={() => router.push('/inbox')}
+          />
+          <NowTile
+            icon="agent"
+            label={`Avec le bot (actives < ${c?.now.botActiveHours ?? 24} h)`}
+            value={c?.now.botActive}
+            loading={loading && !c}
+            onClick={() => router.push('/inbox')}
+          />
+        </div>
+      </section>
+
+      {/* 2. Indicateurs de la période */}
+      <section aria-label={`Indicateurs — ${periodLabel}`} className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiCard
+          label="Conversations entrantes"
+          value={c ? c.volumes.incoming.current.toLocaleString('fr-FR') : null}
+          loading={loading && !c}
+          delta={c ? <CountDelta cmp={c.volumes.incoming} direction="neutral" /> : null}
+          spark={c?.daily.map((d) => d.incoming)}
+        />
+        <KpiCard
+          label="Résolues"
+          value={c ? c.volumes.resolved.current.toLocaleString('fr-FR') : null}
+          loading={loading && !c}
+          delta={c ? <CountDelta cmp={c.volumes.resolved} direction="up" /> : null}
+          spark={c?.daily.map((d) => d.resolved)}
+        />
+        <KpiCard
+          label="1re réponse humaine"
+          hint="Moyenne, de la demande de conseiller à sa première réponse"
+          value={c ? formatDuration(c.delays.firstResponse.current.averageMs) : null}
+          loading={loading && !c}
+          delta={c ? <DurationDelta cur={c.delays.firstResponse.current} prev={c.delays.firstResponse.previous} /> : null}
+          footer={
+            c ? (
+              <FirstResponseFooter answered={c.delays.firstResponse.current.n} unanswered={c.delays.firstResponse.unanswered} />
+            ) : null
+          }
+        />
+        <KpiCard
+          label="Délai de résolution"
+          hint="Moyenne, de l’ouverture de la conversation à sa résolution"
+          value={c ? formatDuration(c.delays.resolution.current.averageMs) : null}
+          loading={loading && !c}
+          delta={c ? <DurationDelta cur={c.delays.resolution.current} prev={c.delays.resolution.previous} /> : null}
+          footer={
+            c ? (
+              <span className="text-ink-500">
+                {c.delays.resolution.current.n === 0
+                  ? 'Aucune résolution sur la période'
+                  : `Sur ${c.delays.resolution.current.n} résolution${c.delays.resolution.current.n > 1 ? 's' : ''}`}
+              </span>
+            ) : null
+          }
+        />
+      </section>
+
+      {/* 3. Activité + bot */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Card className="p-4 sm:p-5">
+          <CardTitle title="Activité" subtitle={`Par jour, ${periodLabel}`} />
+          <div className="mt-4">
+            {c ? (
+              <ActivityChart
+                caption={`Conversations entrantes et résolues par jour, ${periodLabel}`}
+                data={c.daily.map((d) => ({ date: d.date, incoming: d.incoming, resolved: d.resolved }))}
+                series={[
+                  { key: 'incoming', label: 'Entrantes', color: SERIES.primary, area: true },
+                  { key: 'resolved', label: 'Résolues', color: SERIES.secondary }
+                ]}
               />
+            ) : (
+              <Skeleton className="h-[260px] w-full" />
+            )}
+          </div>
+        </Card>
+
+        <Card className="flex flex-col p-4 sm:p-5">
+          <CardTitle title="Agent IA" subtitle={periodLabel} />
+          {c ? (
+            <>
+              <div className="mt-4 flex items-center gap-4">
+                <RingGauge value={c.bot.withoutHuman.rate} label="Conversations menées par le bot seul" />
+                <div className="min-w-0 text-xs text-ink-600">
+                  <p className="text-ui font-medium text-ink">Menées par le bot seul</p>
+                  <p className="text-2xs text-ink-500">Ni escalade, ni conseiller</p>
+                  <p className="mt-1">
+                    {c.bot.withoutHuman.total > 0
+                      ? `${c.bot.withoutHuman.count} sur ${c.bot.withoutHuman.total} conversations`
+                      : 'Aucune conversation sur la période'}
+                  </p>
+                </div>
+              </div>
+              <p className="mt-3 rounded-lg bg-mist-50 px-3 py-2 text-2xs text-ink-500">
+                Abandons compris : ce n’est pas un taux de résolution.
+              </p>
+              <dl className="mt-auto grid grid-cols-2 gap-3 border-t border-mist-200 pt-4 text-xs">
+                <div>
+                  <dt className="text-ink-500">Escalades</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums text-ink">
+                    {c.volumes.escalated.current}
+                    <CountDelta cmp={c.volumes.escalated} direction="down" compact />
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-ink-500">Votes sur ses réponses</dt>
+                  <dd className="mt-0.5 text-sm font-semibold tabular-nums text-ink">
+                    {c.bot.votes.up + c.bot.votes.down > 0 ? (
+                      <span>
+                        {c.bot.votes.positiveRate} %{' '}
+                        <span className="text-2xs font-normal text-ink-500">
+                          positifs ({c.bot.votes.up}/{c.bot.votes.up + c.bot.votes.down})
+                        </span>
+                      </span>
+                    ) : (
+                      <span className="text-2xs font-normal text-ink-500">Aucun vote</span>
+                    )}
+                  </dd>
+                </div>
+              </dl>
+            </>
+          ) : (
+            <Skeleton className="mt-4 h-40 w-full" />
+          )}
+        </Card>
+      </div>
+
+      {/* 4. Conseillers + satisfaction */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+        <Card className="overflow-hidden">
+          <div className="px-4 pt-4 sm:px-5 sm:pt-5">
+            <CardTitle title="Conseillers" subtitle={periodLabel} />
+          </div>
+          {c ? (
+            c.agents.length === 0 ? (
+              <p className="px-5 py-8 text-center text-xs text-ink-500">Aucun conseiller enregistré.</p>
+            ) : (
+              <AgentsTable agents={c.agents} />
+            )
+          ) : (
+            <div className="p-5">
+              <Skeleton className="h-24 w-full" />
+            </div>
+          )}
+        </Card>
+
+        <Card className="flex flex-col p-4 sm:p-5">
+          <CardTitle title="Satisfaction" subtitle="Notes données par les visiteurs (CSAT)" />
+          {c ? (
+            c.csat.current.count > 0 ? (
+              <div className="mt-4 flex items-center gap-4">
+                <RingGauge value={c.csat.current.satisfiedRate} label="Visiteurs satisfaits" color={SERIES.primary} />
+                <div className="text-xs text-ink-600">
+                  <p className="font-display text-metric font-semibold tabular-nums text-ink">
+                    {c.csat.current.average?.toLocaleString('fr-FR')}
+                    <span className="text-sm font-medium text-ink-500"> / 5</span>
+                  </p>
+                  <p className="mt-1">
+                    {c.csat.current.count} note{c.csat.current.count > 1 ? 's' : ''} · notes 4 et 5 au centre
+                  </p>
+                  {c.csat.previous.average !== null && (
+                    <p className="mt-0.5 text-ink-500">
+                      Période précédente : {c.csat.previous.average.toLocaleString('fr-FR')} / 5
+                    </p>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <div className="mt-4 flex flex-1 flex-col items-center justify-center rounded-xl bg-mist-50 px-4 py-6 text-center">
+                <Icon name="star" className="h-5 w-5 text-ink-400" />
+                <p className="mt-2 text-ui font-medium text-ink">Aucune note sur la période</p>
+                <p className="mt-1 text-2xs text-ink-500">
+                  Les visiteurs notent l’échange à la fin d’une conversation avec un conseiller.
+                </p>
+              </div>
+            )
+          ) : (
+            <Skeleton className="mt-4 h-32 w-full" />
+          )}
+        </Card>
+      </div>
+
+      {/* 5. À faire + état des composants */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
+        <Card className="overflow-hidden">
+          <div className="border-b border-mist-200 px-4 py-3 sm:px-5">
+            <CardTitle title="À faire maintenant" subtitle="Actions justifiées par l’état actuel de votre espace" />
+          </div>
+          {actions.length === 0 ? (
+            <div className="flex items-center gap-3 px-5 py-6">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-lagoon-50 text-lagoon-600">
+                <Icon name="check" />
+              </span>
+              <div>
+                <p className="text-ui font-medium text-ink">Rien ne bloque le support</p>
+                <p className="text-2xs text-ink-500">Aucune attente ni erreur détectée sur les composants surveillés.</p>
+              </div>
             </div>
           ) : (
             <ul className="divide-y divide-mist-200/80">
               {actions.map((a) => (
                 <li key={a.id}>
                   <button
+                    type="button"
                     onClick={() => (a.tab === 'inbox' ? router.push('/inbox') : onNavigate(a.tab))}
-                    className="group flex w-full items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-mist-50"
+                    className="group flex w-full items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-mist-50 sm:px-5"
                   >
-                    <span className="mt-0.5">
-                      <Badge tone={severityTone(a.severity)} dot>
-                        {a.severity === 'critical' ? 'Urgent' : a.severity === 'warning' ? 'À traiter' : 'Conseil'}
-                      </Badge>
-                    </span>
+                    <SeverityDot severity={a.severity} />
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-semibold text-ink">{a.title}</span>
-                      <span className="mt-0.5 block text-[11.5px] leading-relaxed text-ink-500">{a.detail}</span>
+                      <span className="block text-ui font-medium text-ink">{a.title}</span>
+                      <span className="mt-0.5 block text-2xs text-ink-500">{a.detail}</span>
                     </span>
-                    <span className="mt-0.5 hidden shrink-0 items-center gap-1 text-[11.5px] font-semibold text-lagoon-600 group-hover:underline sm:flex">
-                      {a.cta}
-                      <Icon name="chevron-right" className="h-3.5 w-3.5" />
+                    <span className="flex shrink-0 items-center gap-0.5 text-xs font-medium text-lagoon-600">
+                      <span className="hidden sm:inline">{a.cta}</span>
+                      <Icon name="chevron-right" className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                     </span>
                   </button>
                 </li>
@@ -347,62 +539,43 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
           )}
         </Card>
 
-        {/* État des composants */}
-        <Card className="p-0">
-          <div className="flex items-center justify-between border-b border-mist-200 px-4 py-3">
-            <div>
-              <h2 className="text-[13px] font-semibold text-ink">État des composants</h2>
-              <p className="text-[11px] text-ink-500">
-                {data.healthCheckedAt
-                  ? `Vérifié à ${new Date(data.healthCheckedAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' })}`
-                  : 'Sondes réelles, exécutées à la demande'}
-              </p>
-            </div>
-            {data.health && (
+        <Card className="overflow-hidden">
+          <div className="flex items-center justify-between gap-3 border-b border-mist-200 px-4 py-3 sm:px-5">
+            <CardTitle title="État des composants" subtitle="Sondes réelles, exécutées à la demande" />
+            {health && (
               <Badge
-                tone={
-                  data.health.overallStatus === 'healthy'
-                    ? 'success'
-                    : data.health.overallStatus === 'degraded'
-                      ? 'warning'
-                      : 'danger'
-                }
+                tone={health.overallStatus === 'healthy' ? 'success' : health.overallStatus === 'degraded' ? 'warning' : 'danger'}
                 dot
               >
-                {data.health.overallStatus === 'healthy'
-                  ? 'Sain'
-                  : data.health.overallStatus === 'degraded'
-                    ? 'Dégradé'
-                    : 'Incident'}
+                {health.overallStatus === 'healthy' ? 'Sain' : health.overallStatus === 'degraded' ? 'Dégradé' : 'Incident'}
               </Badge>
             )}
           </div>
-
-          {refreshingHealth && !data.health ? (
-            <div className="space-y-2 p-3">
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
-              <Skeleton className="h-10 w-full" />
+          {healthBusy && !health ? (
+            <div className="space-y-2 p-4">
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
+              <Skeleton className="h-9 w-full" />
             </div>
-          ) : data.healthError ? (
+          ) : healthError ? (
             <div className="p-4">
               <Notice kind="error" title="Diagnostic impossible">
-                {data.healthError}
+                {healthError}
               </Notice>
             </div>
-          ) : data.health ? (
+          ) : health ? (
             <ul className="divide-y divide-mist-200/80">
-              {data.health.checks.map((c) => (
-                <li key={c.id} className="flex items-center gap-3 px-4 py-2.5">
-                  <Icon name={CHECK_ICON[c.id] ?? 'health'} className="h-4 w-4 shrink-0 text-ink-400" />
+              {health.checks.map((check) => (
+                <li key={check.id} className="flex items-center gap-3 px-4 py-2.5 sm:px-5">
+                  <Icon name={CHECK_ICON[check.id] ?? 'health'} className="h-4 w-4 shrink-0 text-ink-400" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-xs font-medium text-ink">{c.name}</p>
-                    <p className="truncate text-[10.5px] text-ink-400">
-                      {c.latencyMs > 0 ? `${c.latencyMs} ms · ` : ''}
-                      {c.message}
+                    <p className="truncate text-xs font-medium text-ink">{check.name}</p>
+                    <p className="truncate text-2xs text-ink-500" title={check.message}>
+                      {check.latencyMs > 0 ? `${check.latencyMs} ms · ` : ''}
+                      {humanizeProbe(check.message)}
                     </p>
                   </div>
-                  <Badge tone={HEALTH_LABEL[c.status].tone}>{HEALTH_LABEL[c.status].label}</Badge>
+                  <Badge tone={HEALTH_LABEL[check.status].tone}>{HEALTH_LABEL[check.status].label}</Badge>
                 </li>
               ))}
             </ul>
@@ -410,72 +583,258 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
         </Card>
       </div>
 
-      {/* Raccourcis */}
-      <Card className="p-0">
-        <div className="border-b border-mist-200 px-4 py-3">
-          <h2 className="text-[13px] font-semibold text-ink">Accès rapides</h2>
-        </div>
-        <div className="grid grid-cols-2 gap-px bg-mist-200/70 sm:grid-cols-4">
-          {[
-            { tab: 'bot', icon: 'agent' as IconName, label: 'Configurer l’agent', sub: 'Identité, ton, règles' },
-            { tab: 'agent-test', icon: 'test' as IconName, label: 'Tester une question', sub: 'Avec le vrai moteur IA' },
-            { tab: 'kb', icon: 'knowledge' as IconName, label: 'Ajouter une connaissance', sub: 'Article, import, URL' },
-            { tab: 'install', icon: 'code' as IconName, label: 'Installer le widget', sub: 'Script et vérification' }
-          ].map((s) => (
-            <button
-              key={s.tab}
-              onClick={() => onNavigate(s.tab)}
-              className="group flex flex-col items-start gap-1 bg-white px-4 py-3.5 text-left transition-colors hover:bg-mist-50"
-            >
-              <Icon name={s.icon} className="h-4 w-4 text-lagoon-600" />
-              <span className="text-xs font-semibold text-ink group-hover:text-lagoon-700">{s.label}</span>
-              <span className="text-[10.5px] text-ink-400">{s.sub}</span>
-            </button>
-          ))}
-        </div>
-      </Card>
-
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2 px-1 text-[11px] text-ink-400">
-        <span className="inline-flex items-center gap-1.5">
-          <span className="h-1.5 w-1.5 rounded-full bg-lagoon-500" />
-          Données chargées depuis votre espace de production
-        </span>
-        <Link href="/inbox" className="font-medium text-lagoon-600 hover:underline">
-          Aller aux conversations
-        </Link>
+      {/* 6. Raccourcis */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {[
+          { tab: 'bot', icon: 'agent' as IconName, label: 'Configurer l’agent', sub: 'Identité, ton, règles' },
+          { tab: 'agent-test', icon: 'test' as IconName, label: 'Tester une question', sub: 'Avec le vrai moteur IA' },
+          { tab: 'kb', icon: 'knowledge' as IconName, label: 'Ajouter une connaissance', sub: 'Article, import, URL' },
+          { tab: 'install', icon: 'code' as IconName, label: 'Installer le widget', sub: 'Script et vérification' }
+        ].map((s) => (
+          <button
+            key={s.tab}
+            type="button"
+            onClick={() => onNavigate(s.tab)}
+            className="group flex flex-col items-start gap-2 rounded-xl border border-mist-300/70 bg-white p-4 text-left shadow-card transition duration-200 ease-out-soft hover:-translate-y-0.5 hover:border-lagoon-200 hover:shadow-card-hover"
+          >
+            <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-600 transition-colors group-hover:bg-lagoon-100">
+              <Icon name={s.icon} />
+            </span>
+            <span>
+              <span className="block text-xs font-semibold text-ink">{s.label}</span>
+              <span className="block text-2xs text-ink-500">{s.sub}</span>
+            </span>
+          </button>
+        ))}
       </div>
     </div>
   );
 }
 
-function Kpi({
+/* ── Sous-composants ───────────────────────────────────────────────────────── */
+
+function CardTitle({ title, subtitle }: { title: string; subtitle?: string }) {
+  return (
+    <div className="min-w-0">
+      <h2 className="text-sm font-semibold tracking-tight text-ink">{title}</h2>
+      {subtitle && <p className="mt-0.5 text-2xs text-ink-500">{subtitle}</p>}
+    </div>
+  );
+}
+
+function NowTile({
+  icon,
   label,
   value,
-  suffix,
-  hint,
-  tone = 'neutral'
+  loading,
+  urgent,
+  onClick
 }: {
+  icon: IconName;
   label: string;
-  value: number | null;
-  suffix?: string;
-  hint?: string;
-  tone?: 'neutral' | 'warning' | 'ai';
+  value: number | undefined;
+  loading: boolean;
+  urgent?: boolean;
+  onClick: () => void;
 }) {
   return (
-    <Card className="p-3.5">
-      <p className="text-[11px] font-medium text-ink-500">{label}</p>
-      <div className="mt-1 flex items-baseline gap-1">
-        <span
-          className={cn(
-            'font-display text-[26px] font-bold leading-none tracking-tight',
-            value === null ? 'text-mist-500' : tone === 'warning' ? 'text-sun-600' : tone === 'ai' ? 'text-aurora-600' : 'text-ink'
-          )}
-        >
-          {value === null ? '—' : value.toLocaleString('fr-FR')}
-        </span>
-        {value !== null && suffix && <span className="text-sm font-semibold text-ink-400">{suffix}</span>}
-      </div>
-      {hint && <p className="mt-1.5 line-clamp-2 text-[10.5px] leading-snug text-ink-400">{hint}</p>}
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'group flex items-center gap-3 rounded-xl border bg-white px-4 py-3 text-left shadow-card transition duration-200 ease-out-soft hover:-translate-y-0.5 hover:shadow-card-hover',
+        urgent ? 'border-sun-300/80' : 'border-mist-300/70'
+      )}
+    >
+      <span
+        className={cn(
+          'flex h-9 w-9 shrink-0 items-center justify-center rounded-lg',
+          urgent ? 'bg-sun-50 text-sun-600' : 'bg-mist-100 text-ink-500'
+        )}
+      >
+        <Icon name={icon} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-xs text-ink-500">{label}</span>
+        {loading ? (
+          <Skeleton className="mt-1 h-6 w-10" />
+        ) : (
+          <span className={cn('block font-display text-title font-semibold tabular-nums', urgent ? 'text-sun-600' : 'text-ink')}>
+            {value ?? '—'}
+          </span>
+        )}
+      </span>
+      <Icon name="chevron-right" className="h-4 w-4 shrink-0 text-ink-400 transition-transform group-hover:translate-x-0.5" />
+    </button>
+  );
+}
+
+function KpiCard({
+  label,
+  hint,
+  value,
+  loading,
+  delta,
+  spark,
+  footer
+}: {
+  label: string;
+  hint?: string;
+  value: string | null;
+  loading: boolean;
+  delta: React.ReactNode;
+  spark?: number[];
+  footer?: React.ReactNode;
+}) {
+  return (
+    <Card className="flex flex-col p-4">
+      {/* InfoHint et non `title` : la définition doit rester lisible au toucher et au clavier. */}
+      <p className="flex items-center gap-1 text-xs font-medium text-ink-500">
+        {label}
+        {hint && <InfoHint text={hint} label={`Définition : ${label}`} />}
+      </p>
+      {loading ? (
+        <Skeleton className="mt-2 h-8 w-20" />
+      ) : (
+        <p className="mt-1.5 font-display text-metric font-semibold tabular-nums text-ink">{value ?? '—'}</p>
+      )}
+      <div className="mt-1 min-h-[16px] text-2xs">{!loading && delta}</div>
+      {spark && spark.length > 1 ? (
+        <Sparkline values={spark} className="mt-auto pt-3" />
+      ) : footer ? (
+        <p className="mt-auto pt-3 text-2xs">{footer}</p>
+      ) : null}
     </Card>
+  );
+}
+
+/** Effectif du délai de 1re réponse ET escalades jamais répondues : le délai
+ *  moyen ne porte que sur les escalades répondues et pourrait sinon s'améliorer
+ *  en laissant les cas difficiles sans réponse. */
+function FirstResponseFooter({ answered, unanswered }: { answered: number; unanswered: number }) {
+  return (
+    <span className="text-ink-500">
+      {answered === 0 ? 'Aucune escalade répondue' : `Sur ${answered} escalade${answered > 1 ? 's' : ''} répondue${answered > 1 ? 's' : ''}`}
+      {unanswered > 0 && (
+        <span className="font-medium text-coral-600">
+          {' · '}
+          {unanswered} sans réponse
+        </span>
+      )}
+    </span>
+  );
+}
+
+/** Écart de volume. `direction` dit quel sens est favorable (couleur + texte). */
+function CountDelta({
+  cmp,
+  direction,
+  compact
+}: {
+  cmp: Comparison;
+  direction: 'up' | 'down' | 'neutral';
+  compact?: boolean;
+}) {
+  if (!cmp.comparable) {
+    // La période précédente existe mais valait 0 : pas de pourcentage possible.
+    return compact ? null : <span className="text-ink-500">0 sur la période précédente</span>;
+  }
+  if (cmp.diff === 0) {
+    return <span className={cn('text-ink-500', compact && 'ml-1.5 text-2xs font-normal')}>stable</span>;
+  }
+  const good = direction === 'neutral' ? null : direction === 'up' ? cmp.diff > 0 : cmp.diff < 0;
+  const text =
+    cmp.percent !== null
+      ? `${cmp.percent > 0 ? '+' : ''}${cmp.percent} %`
+      : `${cmp.diff > 0 ? '+' : ''}${cmp.diff}`;
+  return (
+    <span
+      className={cn(
+        'inline-flex items-center gap-0.5 font-medium',
+        compact && 'ml-1.5 text-2xs',
+        good === null ? 'text-ink-600' : good ? 'text-lagoon-700' : 'text-coral-600'
+      )}
+    >
+      <Icon name={cmp.diff > 0 ? 'trend-up' : 'trend-down'} className="h-3.5 w-3.5" />
+      {text}
+      {!compact && <span className="font-normal text-ink-500"> vs {cmp.previous}</span>}
+    </span>
+  );
+}
+
+/** Écart de délai : plus court = mieux. */
+function DurationDelta({ cur, prev }: { cur: AverageWithN; prev: AverageWithN }) {
+  if (cur.averageMs === null) return <span className="text-ink-500">Pas de mesure sur la période</span>;
+  if (prev.averageMs === null) return <span className="text-ink-500">Pas de période précédente comparable</span>;
+  const diff = cur.averageMs - prev.averageMs;
+  if (Math.abs(diff) < 1000) return <span className="text-ink-500">stable</span>;
+  const better = diff < 0;
+  return (
+    <span className={cn('inline-flex items-center gap-0.5 font-medium', better ? 'text-lagoon-700' : 'text-coral-600')}>
+      <Icon name={better ? 'trend-down' : 'trend-up'} className="h-3.5 w-3.5" />
+      {better ? '−' : '+'}
+      {formatDuration(Math.abs(diff))}
+      <span className="font-normal text-ink-500"> vs {formatDuration(prev.averageMs)}</span>
+    </span>
+  );
+}
+
+function SeverityDot({ severity }: { severity: Severity }) {
+  const label = severity === 'critical' ? 'Urgent' : severity === 'warning' ? 'À traiter' : 'Conseil';
+  return (
+    <span className="flex w-16 shrink-0 items-center gap-1.5 text-2xs font-medium text-ink-600">
+      <span
+        aria-hidden
+        className={cn(
+          'h-2 w-2 rounded-full',
+          severity === 'critical' ? 'bg-coral-500' : severity === 'warning' ? 'bg-sun-500' : 'bg-aurora-500'
+        )}
+      />
+      {label}
+    </span>
+  );
+}
+
+function AgentsTable({ agents }: { agents: AgentPerformance[] }) {
+  return (
+    <div className="mt-3 overflow-x-auto">
+      <table className="w-full min-w-[480px] text-left text-xs">
+        <thead>
+          <tr className="border-y border-mist-200 bg-mist-50/60 text-2xs uppercase tracking-[0.06em] text-ink-500">
+            <th scope="col" className="px-4 py-2 font-medium sm:px-5">Conseiller</th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">Réponses</th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">Conversations</th>
+            <th scope="col" className="px-3 py-2 text-right font-medium">Résolues</th>
+            <th scope="col" className="px-4 py-2 text-right font-medium sm:px-5">1re réponse</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-mist-200/70">
+          {agents.map((a) => (
+            <tr key={a.agentId} className="transition-colors hover:bg-mist-50/60">
+              <td className="px-4 py-2.5 sm:px-5">
+                <span className="flex items-center gap-2.5">
+                  <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-ink-800 text-2xs font-semibold text-white">
+                    {a.name
+                      .split(/\s+/)
+                      .map((p) => p[0])
+                      .slice(0, 2)
+                      .join('')
+                      .toUpperCase()}
+                  </span>
+                  <span className="truncate font-medium text-ink">{a.name}</span>
+                </span>
+              </td>
+              <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">{a.replies}</td>
+              <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">{a.conversations}</td>
+              <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">{a.resolved}</td>
+              <td className="px-4 py-2.5 text-right tabular-nums text-ink-700 sm:px-5">
+                {formatDuration(a.firstResponse.averageMs)}
+                {a.firstResponse.n > 0 && <span className="ml-1 text-2xs text-ink-500">(n={a.firstResponse.n})</span>}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   );
 }
