@@ -194,6 +194,10 @@ const config: Config = {
           '0%': { opacity: '0', transform: 'scale(0.95)' },
           '100%': { opacity: '1', transform: 'scale(1)' }
         },
+        'chart-reveal': {
+          '0%': { transform: 'scaleX(0)' },
+          '100%': { transform: 'scaleX(1)' }
+        },
         'pop-in': {
           '0%': { opacity: '0', transform: 'translateY(-4px) scale(0.98)' },
           '100%': { opacity: '1', transform: 'translateY(0) scale(1)' }
@@ -207,7 +211,8 @@ const config: Config = {
         'slide-up': 'slide-up 0.3s cubic-bezier(0.2, 0.8, 0.25, 1) both',
         'slide-left': 'slide-left 0.25s cubic-bezier(0.2, 0.8, 0.25, 1) both',
         'scale-in': 'scale-in 0.2s cubic-bezier(0.2, 0.8, 0.25, 1) both',
-        'pop-in': 'pop-in 0.16s cubic-bezier(0.2, 0.8, 0.25, 1) both'
+        'pop-in': 'pop-in 0.16s cubic-bezier(0.2, 0.8, 0.25, 1) both',
+        'chart-reveal': 'chart-reveal 0.7s cubic-bezier(0.2, 0.8, 0.25, 1) both'
       }
     }
   },
