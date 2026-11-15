@@ -137,15 +137,15 @@ export function SegmentFilters({
             title={s.full}
             onClick={() => onChange(s.key)}
             className={cn(
-              // Entre 768 et 1024 px la colonne ne fait que 256 px utiles : texte
-              // réduit et pastille masquée pour que rien ne soit tronqué.
-              'flex h-7 min-w-0 items-center justify-center gap-1 rounded-full border px-1 text-2xs font-medium transition duration-150 ease-out-soft max-md:text-xs lg:px-1.5 lg:text-xs',
+              // Colonne de 256 à 296 px utiles selon l'écran : texte réduit hors
+              // mobile, pastille seulement à partir de 1280 px, rien de tronqué.
+              'flex h-7 min-w-0 items-center justify-center gap-1 rounded-full border px-1 text-2xs font-medium transition duration-150 ease-out-soft max-md:text-xs',
               active
                 ? 'border-ink-900 bg-ink-900 text-white'
                 : 'border-mist-300/80 bg-white text-ink-600 hover:border-mist-400 hover:text-ink'
             )}
           >
-            {s.dot && <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full md:max-lg:hidden', s.dot)} />}
+            {s.dot && <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full md:max-xl:hidden', s.dot)} />}
             <span className="truncate">{s.label}</span>
             <span className={cn('tabular-nums', active ? 'text-mist-300' : 'text-ink-500')}>{n}</span>
           </button>
