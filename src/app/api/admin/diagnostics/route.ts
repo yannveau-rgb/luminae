@@ -162,16 +162,21 @@ export async function GET() {
   }
 
   // 4. Diagnostic Domaines autorisés & Sécurité Widget
-  const allowedOriginsEnv = process.env.WIDGET_ALLOWED_ORIGINS;
+  const allowedOriginsEnv = (process.env.WIDGET_ALLOWED_ORIGINS ?? '').trim();
+  // `*` (ou une liste qui le contient) laisse le widget intégrable partout :
+  // l'afficher « Opérationnel » laissait croire à une restriction.
+  const openToAll = !allowedOriginsEnv || allowedOriginsEnv.split(',').some((o) => o.trim() === '*');
   checks.push({
     id: 'security_origins',
     name: 'Sécurité d’intégration & Origines (Iframe)',
     category: 'security',
-    status: allowedOriginsEnv ? 'healthy' : 'warning',
+    status: openToAll ? 'warning' : 'healthy',
     latencyMs: 1,
-    message: allowedOriginsEnv
-      ? `Domaines restreints : ${allowedOriginsEnv}`
-      : 'WIDGET_ALLOWED_ORIGINS non renseigné : intégration ouverte à tous les domaines hôtes.'
+    message: !allowedOriginsEnv
+      ? 'WIDGET_ALLOWED_ORIGINS non renseigné : intégration ouverte à tous les domaines hôtes.'
+      : openToAll
+        ? 'WIDGET_ALLOWED_ORIGINS vaut « * » : intégration ouverte à tous les domaines hôtes.'
+        : `Domaines autorisés : ${allowedOriginsEnv}`
   });
 
   // Évaluation de l'état global

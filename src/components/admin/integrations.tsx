@@ -609,7 +609,7 @@ export function IntegrationsPanel() {
                   <span className="flex h-9 w-9 items-center justify-center rounded-lg border border-mist-200 bg-mist-50 text-xs font-semibold text-ink-600">
                     H
                   </span>
-                  <Badge tone="success">Connecteur Natif</Badge>
+                  <Badge tone="neutral">Bientôt</Badge>
                 </div>
                 <h4 className="mt-3 text-sm font-semibold text-ink">HubSpot CRM</h4>
                 <p className="mt-1 text-xs leading-relaxed text-ink-500">

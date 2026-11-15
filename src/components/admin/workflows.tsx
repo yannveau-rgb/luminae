@@ -454,6 +454,7 @@ export function WorkflowsPanel() {
                     </span>
 
                     <IconButton
+                      type="button"
                       label="Retirer l’action"
                       onClick={() => removeAction(idx)}
                       className="h-6 w-6 hover:text-coral-600"

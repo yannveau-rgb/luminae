@@ -30,7 +30,8 @@ const NODE_TYPE_META: Record<string, { icon: IconName; label: string }> = {
   message: { icon: 'send', label: 'Message' },
   buttons: { icon: 'pointer', label: 'Choix' },
   condition: { icon: 'clock', label: 'Condition' },
-  action: { icon: 'workflow', label: 'Action' }
+  action: { icon: 'workflow', label: 'Action' },
+  end: { icon: 'check', label: 'Fin' }
 };
 
 export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasProps) {
@@ -707,7 +708,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               title="Annuler (Ctrl+Z)"
               aria-label="Annuler"
             >
-              <Icon name="arrow-left" className="h-3.5 w-3.5" />
+              <Icon name="undo" className="h-3.5 w-3.5" />
             </button>
             <button
               type="button"
@@ -717,7 +718,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               title="Rétablir (Ctrl+Y)"
               aria-label="Rétablir"
             >
-              <Icon name="arrow-right" className="h-3.5 w-3.5" />
+              <Icon name="redo" className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -793,7 +794,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             title="Exporter JSON"
             aria-label="Exporter en JSON"
           >
-            <Icon name="external" className="h-3.5 w-3.5" />
+            <Icon name="download" className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
@@ -802,7 +803,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             title="Importer JSON"
             aria-label="Importer un JSON"
           >
-            <Icon name="paperclip" className="h-3.5 w-3.5" />
+            <Icon name="upload" className="h-3.5 w-3.5" />
           </button>
 
           {/* Ajouter Bloc */}
@@ -819,7 +820,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
           <button
             type="button"
             onClick={startSimulator}
-            className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-3 py-1 text-2xs font-medium text-white hover:bg-aurora-500 transition-colors"
+            className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-3 py-1 text-2xs font-medium text-white hover:bg-ink-700 transition-colors"
           >
             <Icon name="test" className="h-3.5 w-3.5" />
             <span>Tester</span>
@@ -1278,7 +1279,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               <button
                 type="submit"
                 disabled={aiLoading || !aiInput.trim()}
-                className="rounded-lg bg-aurora-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-aurora-500 disabled:opacity-40"
+                className="rounded-lg bg-aurora-600 px-3 py-2 text-xs font-medium text-white transition-colors hover:bg-ink-700 disabled:opacity-40"
               >
                 Envoyer
               </button>

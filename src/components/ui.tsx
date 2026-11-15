@@ -83,6 +83,10 @@ export function IconButton({
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & { label: string }) {
   return (
     <button
+      // Un bouton-icône ne soumet jamais un formulaire : sans ce `type`, il
+      // devenait « submit » dans un <form> (l'éditeur de workflows
+      // enregistrait et se fermait au lieu de retirer une action).
+      type="button"
       {...props}
       aria-label={label}
       title={props.title ?? label}

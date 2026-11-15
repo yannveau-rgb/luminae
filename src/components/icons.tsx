@@ -65,7 +65,9 @@ export type IconName =
   | 'pointer'
   | 'eye'
   | 'download'
-  | 'upload';
+  | 'upload'
+  | 'undo'
+  | 'redo';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   overview: (
@@ -293,7 +295,9 @@ const PATHS: Record<IconName, React.ReactNode> = {
     </>
   ),
   download: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14" />,
-  upload: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14" />
+  upload: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14" />,
+  undo: <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,
+  redo: <path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
 };
 
 export function Icon({

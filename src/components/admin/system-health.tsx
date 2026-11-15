@@ -99,7 +99,9 @@ export function SystemHealthPanel() {
     );
   }
 
-  const overall = report ? OVERALL[report.overallStatus] : null;
+  // Valeur inattendue côté serveur : on retombe sur l'état le plus prudent
+  // plutôt que de masquer le rapport ou de planter.
+  const overall = report ? (OVERALL[report.overallStatus] ?? OVERALL.down) : null;
 
   return (
     <div className="mx-auto max-w-4xl animate-fade-in space-y-4">
@@ -150,7 +152,7 @@ export function SystemHealthPanel() {
           {/* Détail par composant */}
           <div className="grid gap-3 sm:grid-cols-2">
             {report.checks.map((c) => {
-              const st = STATUS[c.status];
+              const st = STATUS[c.status] ?? STATUS.down;
               return (
                 <Card key={c.id} className="space-y-2.5 p-4">
                   <div className="flex items-start justify-between gap-3">
