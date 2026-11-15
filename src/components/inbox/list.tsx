@@ -78,7 +78,9 @@ export const SearchField = forwardRef<HTMLInputElement, { value: string; onChang
 
 export function ListTabs({ tab, onChange }: { tab: ListTab; onChange: (t: ListTab) => void }) {
   return (
-    <div role="tablist" aria-label="État des conversations" className="grid grid-cols-2 gap-0.5 rounded-lg bg-mist-200/70 p-0.5">
+    // Groupe de boutons à état (aria-pressed) plutôt qu'un `tablist` : celui-ci
+    // promet une navigation aux flèches et des panneaux associés absents ici.
+    <div role="group" aria-label="État des conversations" className="grid grid-cols-2 gap-0.5 rounded-lg bg-mist-200/70 p-0.5">
       {(
         [
           ['open', 'En cours'],
@@ -88,8 +90,7 @@ export function ListTabs({ tab, onChange }: { tab: ListTab; onChange: (t: ListTa
         <button
           key={key}
           type="button"
-          role="tab"
-          aria-selected={tab === key}
+          aria-pressed={tab === key}
           onClick={() => onChange(key)}
           className={cn(
             'h-8 rounded-md text-xs font-medium transition duration-150 ease-out-soft',
@@ -124,7 +125,7 @@ export function SegmentFilters({
   onChange: (s: FilterSegment) => void;
 }) {
   return (
-    <div role="toolbar" aria-label="Filtrer les conversations" className="grid grid-cols-4 gap-1">
+    <div role="group" aria-label="Filtrer les conversations" className="grid grid-cols-4 gap-1">
       {SEGMENTS.map((s) => {
         const active = segment === s.key;
         const n = counts[s.key];
@@ -133,7 +134,6 @@ export function SegmentFilters({
             key={s.key}
             type="button"
             aria-pressed={active}
-            aria-label={`${s.full} (${n})`}
             title={s.full}
             onClick={() => onChange(s.key)}
             className={cn(
@@ -188,7 +188,12 @@ export function SelectionBar({
       )}
     >
       {active ? (
-        <button type="button" onClick={onToggleAll} className="flex h-8 items-center gap-2 rounded-md pr-2 font-medium">
+        <button
+          type="button"
+          onClick={onToggleAll}
+          aria-pressed={all ? true : selected > 0 ? 'mixed' : false}
+          className="flex h-8 items-center gap-2 rounded-md pr-2 font-medium"
+        >
           <Checkbox checked={all} mixed={selected > 0 && !all} />
           {selected > 0 ? `${selected} sélectionnée${selected > 1 ? 's' : ''}` : `Tout sélectionner (${total})`}
         </button>
@@ -306,7 +311,7 @@ export function ConversationRow({
           type="button"
           onClick={onToggle}
           aria-pressed={checked}
-          aria-label={checked ? `Désélectionner ${name}` : `Sélectionner ${name}`}
+          aria-label={`Sélectionner ${name}`}
           className={cn(
             '-my-1 -ml-1 flex h-11 w-7 shrink-0 items-center justify-center transition-opacity duration-150',
             showCheckbox || checked
@@ -320,7 +325,9 @@ export function ConversationRow({
 
         <button
           type="button"
-          onClick={onOpen}
+          // En mode sélection, toucher la ligne la coche : c'est ce qu'on attend
+          // au doigt, la case seule étant une petite cible.
+          onClick={showCheckbox ? onToggle : onOpen}
           aria-current={active ? 'true' : undefined}
           className="flex min-w-0 flex-1 items-start gap-2.5 text-left"
         >
@@ -351,7 +358,7 @@ export function ConversationRow({
               <StatusBadge status={item.status} />
               {signal === 'urgent' && (
                 <span
-                  className="inline-flex h-5 items-center gap-1 rounded-md border border-coral-300/70 bg-coral-50 px-1.5 text-2xs font-medium text-coral-600"
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-coral-300 bg-white px-1.5 text-2xs font-medium text-coral-600"
                   title="Mots d’urgence ou de mécontentement repérés dans le dernier message"
                 >
                   <Icon name="alert" className="h-3 w-3" />

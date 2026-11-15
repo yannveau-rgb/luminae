@@ -94,6 +94,7 @@ export function InboxShell({
 
   useEffect(() => {
     setSelectedIds([]);
+    setSelectMode(false);
   }, [tab, segment]);
 
   useEffect(() => {
@@ -297,6 +298,7 @@ export function InboxShell({
       });
       if (res.ok) {
         setSelectedIds([]);
+        setSelectMode(false);
         await load(tab === 'resolved');
       }
     } catch (err) {
@@ -329,7 +331,7 @@ export function InboxShell({
       if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
       if (target.isContentEditable) return;
       if (target.closest('[contenteditable="true"], [role="textbox"], [role="dialog"]')) return;
-      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey) {
+      if (e.key === '/' && !e.metaKey && !e.ctrlKey && !e.altKey && searchRef.current?.offsetParent) {
         e.preventDefault();
         searchRef.current?.focus();
         return;
@@ -435,14 +437,12 @@ export function InboxShell({
                     <Icon name="menu" />
                   </button>
                   <h1 className="truncate pl-1 font-display text-sm font-semibold tracking-tight text-ink">Conversations</h1>
-                  {counts.unreadTotal > 0 && (
-                    <span
-                      className="rounded-full bg-lagoon-600 px-1.5 text-2xs font-semibold leading-5 text-white tabular-nums"
-                      aria-label={`${counts.unreadTotal} message${counts.unreadTotal > 1 ? 's' : ''} non lu${counts.unreadTotal > 1 ? 's' : ''}`}
-                    >
-                      {counts.unreadTotal > 99 ? '99+' : counts.unreadTotal}
-                    </span>
-                  )}
+                  <span
+                    className="rounded-full bg-mist-100 px-1.5 text-2xs font-semibold leading-5 text-ink-600 tabular-nums"
+                    aria-label={`${items.length} conversation${items.length > 1 ? 's' : ''}`}
+                  >
+                    {items.length}
+                  </span>
                 </div>
 
                 <div className="flex items-center gap-0.5">
@@ -478,7 +478,7 @@ export function InboxShell({
                         <div
                           role="dialog"
                           aria-label="Centre de notifications"
-                          className="liquid-glass absolute -right-2 top-11 z-50 w-80 max-w-[calc(100vw-24px)] animate-pop-in rounded-xl p-2"
+                          className="absolute -right-2 top-11 z-50 w-80 max-w-[calc(100vw-24px)] animate-pop-in rounded-xl border border-mist-300/70 bg-white/95 p-2 shadow-pop backdrop-blur-xl"
                         >
                           <div className="flex items-center justify-between px-2 pb-2 pt-1">
                             <span className="text-xs font-semibold text-ink">Notifications</span>
@@ -507,7 +507,7 @@ export function InboxShell({
                                   <button
                                     type="button"
                                     onClick={() => openNotification(n)}
-                                    className="w-full rounded-lg px-2 py-2 text-left transition-colors hover:bg-white/80"
+                                    className="w-full rounded-lg px-2 py-2 text-left transition-colors hover:bg-mist-50"
                                   >
                                     <p className="text-xs font-medium text-ink">{n.title}</p>
                                     {n.body && <p className="mt-0.5 line-clamp-2 text-xs text-ink-500">{n.body}</p>}

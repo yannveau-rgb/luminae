@@ -103,7 +103,7 @@ export function DayDivider({ iso }: { iso: string }) {
 export function UnreadBadge({ count }: { count: number }) {
   if (count <= 0) return null;
   return (
-    // lagoon-600 (blanc à 5,4:1) : « à lire », pas une alerte ; pas de
+    // lagoon-600 (blanc à 5,2:1) : « à lire », pas une alerte ; pas de
     // clignotement permanent, la graisse du nom signale déjà le non-lu.
     <span
       className="inline-flex h-[18px] min-w-[18px] shrink-0 items-center justify-center rounded-full bg-lagoon-600 px-1 text-2xs font-semibold text-white tabular-nums"
