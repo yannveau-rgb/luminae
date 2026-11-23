@@ -304,6 +304,7 @@
     unwatchMutations();
     laser.style.display = 'none';
     cobrowseBar.style.display = 'none';
+    cobrowseFrame.style.display = 'none';
     try {
       frame.contentWindow.postMessage({ type: 'luminae:cobrowse_stop_from_host' }, expectedOrigin);
     } catch (e) {}
@@ -452,19 +453,11 @@
   var cobrowseFrame = document.createElement('div');
   cobrowseFrame.id = 'luminae-cobrowse-frame';
   cobrowseFrame.setAttribute('aria-hidden', 'true');
-  document.body.appendChild(cobrowseFrame);
 
   // Arrêt d'urgence clavier (touche Échap) pendant une session de co-navigation.
   window.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' && isCobrowsing) {
-      isCobrowsing = false;
-      unwatchMutations();
-      laser.style.display = 'none';
-      cobrowseBar.style.display = 'none';
-      cobrowseFrame.style.display = 'none';
-      if (frame && frame.contentWindow) {
-        frame.contentWindow.postMessage({ type: 'luminae:cobrowse_stop_from_host' }, expectedOrigin);
-      }
+      stopCobrowse();
     }
   });
 
@@ -553,6 +546,7 @@
     document.body.appendChild(launcher);
     document.body.appendChild(laser);
     document.body.appendChild(cobrowseBar);
+    document.body.appendChild(cobrowseFrame);
   }
   if (document.body) mount();
   else document.addEventListener('DOMContentLoaded', mount);

@@ -191,6 +191,7 @@ export default function WidgetPage() {
   const [cobrowseModalOpen, setCobrowseModalOpen] = useState(false);
   const [cobrowseAgentName, setCobrowseAgentName] = useState<string>('Votre conseiller');
   const [isCobrowsing, setIsCobrowsing] = useState(false);
+  const isCobrowsingRef = useRef(false);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
   const [cobrowseError, setCobrowseError] = useState<string | null>(null);
   // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
@@ -495,7 +496,7 @@ export default function WidgetPage() {
       } else if (e.data.type === 'luminae:cobrowse_viewport_sync') {
         // Envoi du viewport assaini (+ résumé DOM wireframe RGPD) exclusivement via le serveur
         // (garantit le masquage RGPD et évite d'autoriser INSERT libre du visiteur sur conv:{id}).
-        if (conversationId && isCobrowsing) {
+        if (conversationId && isCobrowsingRef.current) {
           const safeTitle = typeof e.data.title === 'string' ? maskSensitiveText(e.data.title) : '';
           const safeElements = Array.isArray(e.data.elementsSummary)
             ? sanitizeElementsSummary(e.data.elementsSummary)
@@ -528,6 +529,7 @@ export default function WidgetPage() {
         }
       } else if (e.data.type === 'luminae:cobrowse_stop_from_host') {
         // Le visiteur a cliqué sur "Arrêter l'assistance" depuis la bannière hôte
+        isCobrowsingRef.current = false;
         setIsCobrowsing(false);
         if (conversationId) {
           fetch('/api/widget/cobrowse', {
@@ -549,7 +551,7 @@ export default function WidgetPage() {
     };
     window.addEventListener('message', onHostMessage);
     return () => window.removeEventListener('message', onHostMessage);
-  }, [conversationId, conversationStarted, isCobrowsing]);
+  }, [conversationId, conversationStarted]);
 
   // Temps réel conversationnel avec écoute privée et token
   useEffect(() => {
@@ -640,6 +642,7 @@ export default function WidgetPage() {
           postToParent({ type: 'luminae:cobrowse_click', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
+          isCobrowsingRef.current = false;
           setIsCobrowsing(false);
           setCobrowseModalOpen(false);
           postToParent({ type: 'luminae:cobrowse_stop' });
@@ -824,6 +827,7 @@ export default function WidgetPage() {
 
   async function restartConversation() {
     if (isCobrowsing) {
+      isCobrowsingRef.current = false;
       setIsCobrowsing(false);
       setCobrowseModalOpen(false);
       postToParent({ type: 'luminae:cobrowse_stop' });
@@ -1615,6 +1619,7 @@ export default function WidgetPage() {
           <button
             type="button"
             onClick={async () => {
+              isCobrowsingRef.current = false;
               setIsCobrowsing(false);
               postToParent({ type: 'luminae:cobrowse_stop' });
               try {
@@ -2099,6 +2104,8 @@ export default function WidgetPage() {
                       // Sans confirmation du serveur, le conseiller n'est pas
                       // prévenu : ne pas démarrer une session qu'il ne verrait pas.
                       if (!res.ok) throw new Error(String(res.status));
+                      isCobrowsingRef.current = true;
+                      lastCobrowseSyncRef.current = 0;
                       setIsCobrowsing(true);
                       postToParent({ type: 'luminae:cobrowse_start' });
                       setCobrowseModalOpen(false);
