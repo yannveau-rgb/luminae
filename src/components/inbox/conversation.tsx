@@ -14,6 +14,7 @@ import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Icon, type IconName } from '@/components/icons';
 import { MessageRow, htmlEnTexte } from './messages';
 import { CobrowseStage, type CobrowseViewport } from './cobrowse';
+import { AgentCallPanel, useAgentCall } from './call-panel';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
 import { playAgentNotificationSound } from '@/lib/browser-notify';
 
@@ -84,6 +85,13 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [cobrowseFullscreen, setCobrowseFullscreen] = useState(false);
   const channelRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
   const lastCursorSentRef = useRef<number>(0);
+
+  // Appel audio WebRTC + partage d'écran complet à la demande
+  const call = useAgentCall(conversationId);
+  const callSignalRef = useRef(call.handleSignal);
+  useEffect(() => {
+    callSignalRef.current = call.handleSignal;
+  }, [call.handleSignal]);
 
   // Copilot IA
   const [copilotOpen, setCopilotOpen] = useState(false);
@@ -307,6 +315,33 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             elementsSummary: sanitizeElementsSummary(payload.elementsSummary)
           });
         })
+        .on('broadcast', { event: 'call:accept' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:accept', payload)
+        )
+        .on('broadcast', { event: 'call:reject' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:reject', payload)
+        )
+        .on('broadcast', { event: 'call:offer' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:offer', payload)
+        )
+        .on('broadcast', { event: 'call:answer' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:answer', payload)
+        )
+        .on('broadcast', { event: 'call:ice' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:ice', payload)
+        )
+        .on('broadcast', { event: 'call:screen_started' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:screen_started', payload)
+        )
+        .on('broadcast', { event: 'call:screen_stopped' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:screen_stopped', payload)
+        )
+        .on('broadcast', { event: 'call:screen_rejected' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:screen_rejected', payload)
+        )
+        .on('broadcast', { event: 'call:hangup' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:hangup', payload)
+        )
         .subscribe((status) => {
           // Abonnement refusé ou perdu : le rechargement de secours passe à 4 s.
           if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setRealtimeDown(true);
@@ -1000,6 +1035,33 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </button>
             )}
 
+            <button
+              type="button"
+              disabled={call.busy}
+              onClick={() => (call.status === 'idle' ? call.startCall() : call.hangup())}
+              aria-pressed={call.status !== 'idle'}
+              title={
+                call.status === 'connected'
+                  ? 'Raccrocher l’appel'
+                  : call.status === 'ringing' || call.status === 'connecting'
+                    ? 'Annuler l’appel en cours'
+                    : 'Appeler le visiteur (audio + partage d’écran à la demande)'
+              }
+              className={cn(
+                'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
+                call.status === 'connected'
+                  ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
+                  : call.status === 'ringing' || call.status === 'connecting'
+                    ? 'border-sun-300/70 bg-sun-50 text-sun-700'
+                    : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+              )}
+            >
+              <Icon name="phone" className="h-3.5 w-3.5" />
+              <span className="hidden xl:inline">
+                {call.status === 'connected' ? 'En appel' : call.status === 'ringing' ? 'Appel…' : 'Appeler'}
+              </span>
+            </button>
+
             {cobrowseButton}
 
             <button
@@ -1065,6 +1127,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </button>
           </div>
         )}
+
+        <AgentCallPanel call={call} visitorLabel={visitor?.display_name ?? 'Visiteur'} />
 
         {/* Résumé de prise en charge, rédigé par l'IA au moment de l'escalade */}
         {conv.summary && (

@@ -23,6 +23,7 @@ import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { playVisitorMessageSound } from '@/lib/browser-notify';
 import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
+import { useVisitorCall, VisitorCallOverlay } from '@/components/widget/call-overlay';
 
 interface UiAttachment {
   id: string;
@@ -361,6 +362,13 @@ export default function WidgetPage() {
     } catch {}
   }, []);
 
+  // Appel audio WebRTC + partage d'écran complet à la demande
+  const call = useVisitorCall({ tokenRef, conversationId, soundMutedRef, postToParent });
+  const callSignalRef = useRef(call.handleSignal);
+  useEffect(() => {
+    callSignalRef.current = call.handleSignal;
+  }, [call.handleSignal]);
+
   const scrollBottom = useCallback(() => {
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
   }, []);
@@ -647,6 +655,24 @@ export default function WidgetPage() {
           setCobrowseModalOpen(false);
           postToParent({ type: 'luminae:cobrowse_stop' });
         })
+        .on('broadcast', { event: 'call:invite' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:invite', payload)
+        )
+        .on('broadcast', { event: 'call:offer' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:offer', payload)
+        )
+        .on('broadcast', { event: 'call:answer' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:answer', payload)
+        )
+        .on('broadcast', { event: 'call:ice' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:ice', payload)
+        )
+        .on('broadcast', { event: 'call:screen_request' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:screen_request', payload)
+        )
+        .on('broadcast', { event: 'call:hangup' }, ({ payload }: { payload: any }) =>
+          callSignalRef.current('call:hangup', payload)
+        )
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
         });
@@ -831,6 +857,9 @@ export default function WidgetPage() {
       setIsCobrowsing(false);
       setCobrowseModalOpen(false);
       postToParent({ type: 'luminae:cobrowse_stop' });
+    }
+    if (call.status !== 'idle') {
+      call.hangup().catch(() => {});
     }
     // Conserver le même token visiteur pour préserver l'historique multi-conversations côté conseiller.
     setConversationId(null);
@@ -1608,6 +1637,9 @@ export default function WidgetPage() {
           <div ref={endRef} />
         </div>
       </div>
+
+      {/* ── Appel audio WebRTC + partage d'écran complet ──────────────────── */}
+      <VisitorCallOverlay call={call} />
 
       {/* ── Bandeau Co-browsing actif (intégré dans le flux au-dessus du composeur) ── */}
       {isCobrowsing && (

@@ -62,7 +62,11 @@ export const WIDGET_RULES = {
    */
   transcribe: { action: 'transcribe', limit: 20, ipLimit: 150, windowSeconds: 600 },
   /** Téléversement d'une pièce jointe par le visiteur (stockage objet). */
-  attachment: { action: 'widget_attachment', limit: 15, ipLimit: 150, windowSeconds: 600 }
+  attachment: { action: 'widget_attachment', limit: 15, ipLimit: 150, windowSeconds: 600 },
+  /** Appel audio / partage d'écran : acceptation, refus, raccrochage. */
+  call: { action: 'call', limit: 30, ipLimit: 200, windowSeconds: 600 },
+  /** Signalisation WebRTC (SDP offer/answer + lots de candidats ICE). */
+  callSignal: { action: 'call_signal', limit: 240, ipLimit: 1200, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
 /** Quotas appliqués aux routes agent / admin (back-office). */

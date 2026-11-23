@@ -1,0 +1,110 @@
+import { randomUUID } from 'node:crypto';
+import { NextResponse } from 'next/server';
+import { AuthError, requireAgent } from '@/lib/auth';
+import { broadcast } from '@/lib/broadcast';
+import { formatAgentPublicName } from '@/lib/cobrowse';
+import { isUuid } from '@/lib/utils';
+import { sanitizeIceCandidates, sanitizeSdp } from '@/lib/webrtc';
+
+/**
+ * POST /api/agent/call
+ * Signalisation WebRTC côté conseiller (appel audio + demande de partage d'écran complet).
+ * Accessible uniquement aux conseillers authentifiés.
+ */
+export async function POST(req: Request) {
+  try {
+    const agent = await requireAgent();
+    const body = await req.json().catch(() => ({}));
+    const { conversationId, action, callId, sdp, candidates } = body as {
+      conversationId?: string;
+      action?: 'invite' | 'offer' | 'answer' | 'ice' | 'request_screen' | 'hangup';
+      callId?: string;
+      sdp?: unknown;
+      candidates?: unknown;
+    };
+
+    if (!isUuid(conversationId)) {
+      return NextResponse.json({ error: 'ID de conversation invalide.' }, { status: 400 });
+    }
+
+    if (!action || !['invite', 'offer', 'answer', 'ice', 'request_screen', 'hangup'].includes(action)) {
+      return NextResponse.json({ error: 'Action d’appel non reconnue.' }, { status: 400 });
+    }
+
+    const publicAgentName = formatAgentPublicName(agent.full_name);
+    const resolvedCallId = typeof callId === 'string' && isUuid(callId) ? callId : randomUUID();
+
+    if (action === 'invite') {
+      await broadcast(`conv:${conversationId}`, 'call:invite', {
+        call_id: resolvedCallId,
+        agent_id: agent.id,
+        agent_name: publicAgentName
+      });
+      return NextResponse.json({ ok: true, callId: resolvedCallId });
+    }
+
+    if (action === 'offer') {
+      const cleanSdp = sanitizeSdp(sdp);
+      if (!cleanSdp || cleanSdp.type !== 'offer') {
+        return NextResponse.json({ error: 'Offre SDP invalide.' }, { status: 400 });
+      }
+      await broadcast(`conv:${conversationId}`, 'call:offer', {
+        call_id: resolvedCallId,
+        sdp: cleanSdp,
+        from: 'agent',
+        agent_name: publicAgentName
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'answer') {
+      const cleanSdp = sanitizeSdp(sdp);
+      if (!cleanSdp || cleanSdp.type !== 'answer') {
+        return NextResponse.json({ error: 'Réponse SDP invalide.' }, { status: 400 });
+      }
+      await broadcast(`conv:${conversationId}`, 'call:answer', {
+        call_id: resolvedCallId,
+        sdp: cleanSdp,
+        from: 'agent'
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'ice') {
+      const cleanCandidates = sanitizeIceCandidates(candidates);
+      if (cleanCandidates.length > 0) {
+        await broadcast(`conv:${conversationId}`, 'call:ice', {
+          call_id: resolvedCallId,
+          candidates: cleanCandidates,
+          from: 'agent'
+        });
+      }
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'request_screen') {
+      await broadcast(`conv:${conversationId}`, 'call:screen_request', {
+        call_id: resolvedCallId,
+        agent_name: publicAgentName
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'hangup') {
+      await broadcast(`conv:${conversationId}`, 'call:hangup', {
+        call_id: resolvedCallId,
+        by: 'agent',
+        agent_name: publicAgentName
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    return NextResponse.json({ error: 'Action invalide.' }, { status: 400 });
+  } catch (err) {
+    if (err instanceof AuthError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
+    console.error('[agent/call]', err);
+    return NextResponse.json({ error: 'Erreur de signalisation d’appel.' }, { status: 500 });
+  }
+}
