@@ -53,11 +53,13 @@
     '#luminae-bubble:focus-visible{outline:2px solid ' + accent + ';outline-offset:2px}' +
     '#luminae-bubble-close{background:none;border:none;color:#5A7794;cursor:pointer;font-size:14px;padding:0 2px;line-height:1}' +
     '#luminae-bubble-close:hover{color:#0F2233}' +
-    '#luminae-laser{position:fixed;width:24px;height:24px;pointer-events:none;z-index:2147483002;' +
-    'transform:translate(-50%,-50%);transition:top .08s ease-out,left .08s ease-out;display:none}' +
+    '#luminae-laser{position:fixed;left:0;top:0;width:24px;height:24px;pointer-events:none;z-index:2147483002;' +
+    'will-change:transform;transition:transform .08s ease-out;display:none}' +
     '#luminae-laser-dot{width:16px;height:16px;background:#E25C4A;border-radius:50%;box-shadow:0 0 0 4px rgba(226,92,74,.3),0 0 16px rgba(226,92,74,.8);margin:4px auto}' +
     '#luminae-laser-label{position:absolute;top:22px;left:50%;transform:translateX(-50%);background:#081624;color:#fff;font-size:10px;' +
     'padding:2px 6px;border-radius:6px;white-space:nowrap;font-family:system-ui,-apple-system,sans-serif;pointer-events:none;box-shadow:0 2px 6px rgba(8,22,36,.3)}' +
+    '#luminae-cobrowse-frame{position:fixed;inset:0;pointer-events:none;z-index:2147482998;display:none;' +
+    'box-shadow:inset 0 0 0 3px #0E8C7D}' +
     '#luminae-cobrowse-bar{position:fixed;top:0;left:0;right:0;background:#081624;color:#fff;z-index:2147483001;' +
     'display:none;align-items:center;justify-content:space-between;padding:8px 16px;font-family:system-ui,-apple-system,sans-serif;' +
     'font-size:12.5px;box-shadow:0 4px 20px rgba(8,22,36,.25);border-bottom:2px solid ' + accent + '}' +
@@ -447,6 +449,25 @@
     if (isCobrowsing) sendViewportSync();
   }, { passive: true });
 
+  var cobrowseFrame = document.createElement('div');
+  cobrowseFrame.id = 'luminae-cobrowse-frame';
+  cobrowseFrame.setAttribute('aria-hidden', 'true');
+  document.body.appendChild(cobrowseFrame);
+
+  // Arrêt d'urgence clavier (touche Échap) pendant une session de co-navigation.
+  window.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && isCobrowsing) {
+      isCobrowsing = false;
+      unwatchMutations();
+      laser.style.display = 'none';
+      cobrowseBar.style.display = 'none';
+      cobrowseFrame.style.display = 'none';
+      if (frame && frame.contentWindow) {
+        frame.contentWindow.postMessage({ type: 'luminae:cobrowse_stop_from_host' }, expectedOrigin);
+      }
+    }
+  });
+
   window.addEventListener('message', function (e) {
     if (!e.data || typeof e.data !== 'object') return;
     // SEC-H03 : vérification stricte de la fenêtre source ET de l'origine exacte
@@ -475,6 +496,7 @@
     } else if (e.data.type === 'luminae:cobrowse_start') {
       isCobrowsing = true;
       cobrowseBar.style.display = 'flex';
+      cobrowseFrame.style.display = 'block';
       sendViewportSync();
       watchMutations();
     } else if (e.data.type === 'luminae:cobrowse_stop') {
@@ -482,12 +504,12 @@
       unwatchMutations();
       laser.style.display = 'none';
       cobrowseBar.style.display = 'none';
+      cobrowseFrame.style.display = 'none';
     } else if (e.data.type === 'luminae:cobrowse_cursor') {
       if (!isCobrowsing) return;
       var cx = (Number(e.data.x) / 100) * window.innerWidth;
       var cy = (Number(e.data.y) / 100) * window.innerHeight;
-      laser.style.left = cx + 'px';
-      laser.style.top = cy + 'px';
+      laser.style.transform = 'translate3d(' + (cx - 12) + 'px,' + (cy - 12) + 'px,0)';
       laser.style.display = 'block';
       if (e.data.agent_name) {
         var label = laser.querySelector('#luminae-laser-label');
@@ -497,8 +519,7 @@
       if (!isCobrowsing) return;
       var clickX = (Number(e.data.x) / 100) * window.innerWidth;
       var clickY = (Number(e.data.y) / 100) * window.innerHeight;
-      laser.style.left = clickX + 'px';
-      laser.style.top = clickY + 'px';
+      laser.style.transform = 'translate3d(' + (clickX - 12) + 'px,' + (clickY - 12) + 'px,0)';
       laser.style.display = 'block';
 
       // Effet visuel d'onde de clic pour guider le regard du visiteur

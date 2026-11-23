@@ -35,8 +35,12 @@ interface ComposerProps {
   copilotBusy?: boolean;
   sending: boolean;
   onSubmit: (payload: { contentHtml: string; attachments: PendingAttachment[] }) => void;
+  onSubmitAndResolve?: (payload: { contentHtml: string; attachments: PendingAttachment[] }) => void;
+  team?: Array<{ id: string; full_name: string | null }>;
   onTyping: (on: boolean) => void;
 }
+
+const DRAFT_PREFIX = 'luminae:conv-draft:';
 
 /** Résout les variables {{contact}} / {{agent}} d'une réponse prédéfinie. */
 function resolveVariables(content: string | null | undefined, vars: { contact: string; agent: string }): string {
@@ -63,6 +67,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     copilotBusy,
     sending,
     onSubmit,
+    onSubmitAndResolve,
+    team,
     onTyping
   },
   ref
@@ -71,9 +77,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [attachments, setAttachments] = useState<PendingAttachment[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [draggingOver, setDraggingOver] = useState(false);
   const [empty, setEmpty] = useState(true);
   const [expanded, setExpanded] = useState(false);
   const [showFormatting, setShowFormatting] = useState(false);
+  const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState('');
 
   // Réponses prédéfinies
   const [canned, setCanned] = useState<CannedResponse[]>([]);
@@ -103,6 +112,35 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       .then((j) => j && setCanned(j.canned ?? []))
       .catch(() => {});
   }, []);
+
+  // Restauration / isolation du brouillon par conversation (empêche toute fuite entre deux tickets).
+  useEffect(() => {
+    const el = editorRef.current;
+    if (!el) return;
+    let restored = '';
+    try {
+      restored = sessionStorage.getItem(`${DRAFT_PREFIX}${conversationId}`) ?? '';
+    } catch {}
+    el.innerHTML = restored;
+    const len = (el.textContent ?? '').trim().length;
+    setEmpty(len === 0);
+    setCharCount(len);
+    setAttachments([]);
+    setUploadError(null);
+    setPickerOpen(false);
+    setMentionOpen(false);
+  }, [conversationId]);
+
+  const saveDraft = useCallback(
+    (html: string, textLen: number) => {
+      try {
+        const key = `${DRAFT_PREFIX}${conversationId}`;
+        if (textLen > 0) sessionStorage.setItem(key, html);
+        else sessionStorage.removeItem(key);
+      } catch {}
+    },
+    [conversationId]
+  );
 
   // Libère le micro et le MediaRecorder si le composant est démonté en cours d'enregistrement.
   useEffect(() => {
@@ -369,18 +407,58 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }
 
-  function submit() {
+  function submit(andResolve = false) {
     const el = editorRef.current;
     const html = el?.innerHTML ?? '';
     const hasText = (el?.textContent ?? '').trim().length > 0;
     if ((!hasText && attachments.length === 0) || sending) return;
-    onSubmit({ contentHtml: hasText ? html : '', attachments });
+    const payload = { contentHtml: hasText ? html : '', attachments };
+    if (andResolve && onSubmitAndResolve && !noteMode) {
+      onSubmitAndResolve(payload);
+    } else {
+      onSubmit(payload);
+    }
     if (el) el.innerHTML = '';
+    saveDraft('', 0);
     setAttachments([]);
     setEmpty(true);
     setCharCount(0);
     setUploadError(null);
+    setMentionOpen(false);
     onTyping(false);
+  }
+
+  function detectMention() {
+    if (!noteMode || !team || team.length === 0) {
+      setMentionOpen(false);
+      return;
+    }
+    const text = editorRef.current?.textContent ?? '';
+    const m = text.match(/(?:^|\s)@([^\s@]{0,24})$/);
+    if (m) {
+      setMentionQuery(m[1].toLowerCase());
+      setMentionOpen(true);
+    } else {
+      setMentionOpen(false);
+    }
+  }
+
+  function insertMention(name: string) {
+    const el = editorRef.current;
+    if (!el) return;
+    el.focus();
+    const html = el.innerHTML;
+    const replaced = html.replace(/@([^\s@<]{0,24})$/, `@${name}&nbsp;`);
+    el.innerHTML = replaced === html ? `${html} @${name}&nbsp;` : replaced;
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+    setMentionOpen(false);
+    syncEmpty();
+    saveDraft(el.innerHTML, (el.textContent ?? '').trim().length);
   }
 
   function onKeyDown(e: React.KeyboardEvent) {
@@ -405,9 +483,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         return;
       }
     }
+    if (e.key === 'Enter' && e.shiftKey && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault();
+      submit(true);
+      return;
+    }
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
-      submit();
+      submit(false);
     }
   }
 
@@ -490,13 +573,56 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       )}
 
+      {/* Picker mentions @collègue en mode Note interne */}
+      {mentionOpen && noteMode && team && team.length > 0 && (
+        <div className="absolute bottom-full left-0 z-30 mb-2 w-64 animate-pop-in overflow-hidden rounded-xl border border-sun-300/80 bg-white shadow-pop">
+          <div className="border-b border-mist-200 px-3 py-1.5 text-2xs font-semibold text-sun-700">
+            Mentionner un collègue
+          </div>
+          <ul className="max-h-44 divide-y divide-mist-100 overflow-y-auto">
+            {team
+              .filter((m) => (m.full_name ?? '').toLowerCase().includes(mentionQuery))
+              .slice(0, 6)
+              .map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      insertMention(m.full_name ?? 'Collègue');
+                    }}
+                    className="flex w-full items-center gap-2 px-3 py-2 text-left text-xs text-ink transition-colors hover:bg-sun-50"
+                  >
+                    <Icon name="user" className="h-3.5 w-3.5 text-sun-600" />
+                    <span className="truncate font-medium">{m.full_name ?? m.id}</span>
+                  </button>
+                </li>
+              ))}
+          </ul>
+        </div>
+      )}
+
       {/* Carte de rédaction moderne et aérée : en-tête mode/Copilot + zone texte + barre d'actions épurée */}
       <div
+        onDragOver={(e) => {
+          e.preventDefault();
+          if (!draggingOver) setDraggingOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDraggingOver(false);
+        }}
+        onDrop={(e) => {
+          e.preventDefault();
+          setDraggingOver(false);
+          if (e.dataTransfer.files?.length) uploadFiles(e.dataTransfer.files);
+        }}
         className={cn(
           'overflow-hidden rounded-2xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-[3px]',
-          noteMode
-            ? 'border-sun-300 bg-sun-50/40 focus-within:border-sun-500 focus-within:ring-sun-300/30'
-            : 'border-mist-300 bg-white focus-within:border-lagoon-500 focus-within:ring-lagoon-500/15'
+          draggingOver
+            ? 'border-lagoon-500 bg-lagoon-50/40 ring-[3px] ring-lagoon-500/25'
+            : noteMode
+              ? 'border-sun-300 bg-sun-50/40 focus-within:border-sun-500 focus-within:ring-sun-300/30'
+              : 'border-mist-300 bg-white focus-within:border-lagoon-500 focus-within:ring-lagoon-500/15'
         )}
       >
         {/* Barre supérieure : sélecteur Répondre / Note interne + Copilot IA + Agrandir */}
@@ -602,6 +728,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onInput={() => {
               syncEmpty();
               detectSlash();
+              detectMention();
+              saveDraft(editorRef.current?.innerHTML ?? '', (editorRef.current?.textContent ?? '').trim().length);
               onTyping(true);
             }}
             onKeyDown={onKeyDown}
@@ -707,9 +835,22 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <span className="hidden text-2xs text-ink-400 md:inline">Entrée ↵ pour envoyer</span>
             )}
 
+            {onSubmitAndResolve && !noteMode && (
+              <button
+                type="button"
+                onClick={() => submit(true)}
+                disabled={sending || (empty && attachments.length === 0)}
+                title="Envoyer et marquer la conversation comme résolue (Ctrl+Maj+Entrée)"
+                className="hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 transition-colors hover:bg-lagoon-100 disabled:opacity-40 lg:flex"
+              >
+                <Icon name="check" className="h-3.5 w-3.5" />
+                <span>Envoyer &amp; résoudre</span>
+              </button>
+            )}
+
             <button
               type="button"
-              onClick={submit}
+              onClick={() => submit(false)}
               disabled={sending || (empty && attachments.length === 0)}
               className={cn(
                 'flex h-8 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-white shadow-card transition-colors active:translate-y-px disabled:opacity-40',

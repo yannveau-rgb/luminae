@@ -49,7 +49,9 @@ export function MessageRow({
   onCancelEdit,
   onSaveEdit,
   onDelete,
-  busy = false
+  busy = false,
+  groupedWithPrev = false,
+  groupedWithNext = false
 }: {
   m: Message;
   feedback?: string;
@@ -63,6 +65,8 @@ export function MessageRow({
   onSaveEdit?: (id: string) => void;
   onDelete?: (m: Message) => void;
   busy?: boolean;
+  groupedWithPrev?: boolean;
+  groupedWithNext?: boolean;
 }) {
   const [translatedText, setTranslatedText] = useState<string | null>(null);
   const [detectedLang, setDetectedLang] = useState<string>('Auto');
@@ -200,16 +204,23 @@ export function MessageRow({
   const csatComment = isCsat && feedback && feedback.split(':').length > 2 ? feedback.split(':').slice(2).join(':') : null;
 
   return (
-    <div className={cn('group flex items-end gap-2 py-0.5', isAgent ? 'justify-end' : 'justify-start')}>
+    <div
+      className={cn(
+        'group flex items-end gap-2',
+        groupedWithPrev ? 'pt-0.5' : 'pt-2',
+        groupedWithNext ? 'pb-0.5' : 'pb-1',
+        isAgent ? 'justify-end' : 'justify-start'
+      )}
+    >
       {isBot && (
-        <div className="mb-5 shrink-0">
-          <BotOrb size={26} glow={false} />
+        <div className={cn('w-[26px] shrink-0', groupedWithNext ? 'mb-0' : 'mb-5')}>
+          {!groupedWithNext && <BotOrb size={26} glow={false} />}
         </div>
       )}
       {isVisitor && <span className="w-[26px] shrink-0" aria-hidden />}
 
       <div className={cn('flex min-w-0 max-w-[85%] flex-col sm:max-w-[72%]', isAgent ? 'items-end' : 'items-start')}>
-        {isBot && (
+        {isBot && !groupedWithPrev && (
           <span className="mb-1 inline-flex items-center gap-1 pl-1 text-2xs font-medium text-aurora-600">
             <Icon name="sparkles" className="h-3 w-3" />
             Lumi · assistant IA

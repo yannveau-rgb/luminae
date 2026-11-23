@@ -137,3 +137,46 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* ── Thème « Lumen Nocturne » (Dark Mode du poste conseiller & administration) ── */
+html.dark body {
+  background-color: #081624;
+  color: #e6eef5;
+}
+html.dark .bg-mist-100,
+html.dark .bg-mist,
+html.dark .bg-mist-50,
+html.dark .bg-mist-50\/50 {
+  background-color: #081624;
+}
+html.dark .bg-white,
+html.dark .bg-white\/90 {
+  background-color: #0c1b2a;
+}
+html.dark .caustic-canvas {
+  background: radial-gradient(circle at 20% 0%, rgba(14, 140, 125, 0.14), transparent 55%), #081624;
+}
+html.dark .border-mist-200,
+html.dark .border-mist-300,
+html.dark .border-mist-300\/70,
+html.dark .border-mist-300\/80 {
+  border-color: rgba(159, 180, 200, 0.16);
+}
+html.dark .text-ink {
+  color: #eef4fa;
+}
+html.dark .text-ink-700,
+html.dark .text-ink-600 {
+  color: #c2d4e6;
+}
+html.dark .text-ink-500,
+html.dark .text-ink-400 {
+  color: #8aa3bc;
+}
+html.dark input,
+html.dark textarea,
+html.dark select {
+  background-color: #13293d;
+  color: #eef4fa;
+  border-color: rgba(159, 180, 200, 0.22);
+}

@@ -828,19 +828,12 @@ export default function WidgetPage() {
       setCobrowseModalOpen(false);
       postToParent({ type: 'luminae:cobrowse_stop' });
     }
-    const newToken = uuid();
-    tokenRef.current = newToken;
-    try {
-      localStorage.setItem(TOKEN_KEY, newToken);
-    } catch {}
+    // Conserver le même token visiteur pour préserver l'historique multi-conversations côté conseiller.
     setConversationId(null);
     setMessages([]);
     setFeedbacks({});
     setStatus('bot');
     setConversationStarted(false);
-    setVisitorName(null);
-    setPrechatDismissed(false);
-    setNameDismissed(false);
     setActionError(null);
     setStreamingBotText('');
     setCsatRating(null);
@@ -856,7 +849,11 @@ export default function WidgetPage() {
       const res = await fetch('/api/widget/session', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ token: newToken, context: contextRef.current })
+        body: JSON.stringify({
+          token: tokenRef.current,
+          forceNewConversation: true,
+          context: contextRef.current
+        })
       });
       if (res.ok) {
         const data = await res.json();

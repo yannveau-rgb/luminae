@@ -356,6 +356,18 @@ export function ConversationRow({
 
             <span className="mt-2 flex min-w-0 items-center gap-1.5">
               <StatusBadge status={item.status} />
+              {typeof window !== 'undefined' &&
+                (() => {
+                  try {
+                    return Boolean(sessionStorage.getItem(`luminae:conv-draft:${item.id}`));
+                  } catch {
+                    return false;
+                  }
+                })() && (
+                  <span className="inline-flex h-5 items-center rounded-md border border-sun-300 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700">
+                    Brouillon
+                  </span>
+                )}
               {signal === 'urgent' && (
                 <span
                   className="inline-flex h-5 items-center gap-1 rounded-md border border-coral-300 bg-white px-1.5 text-2xs font-medium text-coral-600"

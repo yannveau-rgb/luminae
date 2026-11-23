@@ -21,7 +21,7 @@ export async function POST(req: Request) {
   try {
     const authUserId = await extractAnonymousAuthUserId(req);
     const body = await req.json().catch(() => ({}));
-    const { token } = body;
+    const { token, forceNewConversation } = body as { token?: string; forceNewConversation?: boolean };
     if (!isUuid(token)) {
       return NextResponse.json({ error: 'Token visiteur invalide.' }, { status: 400 });
     }
@@ -79,16 +79,18 @@ export async function POST(req: Request) {
       privacy_url: s?.privacy_url ?? null
     };
 
-    // Conversation active (non résolue) ?
-    const { data: conv } = await db
-      .from('conversations')
-      .select('id, status, resolved_at, source_url')
-      .eq('visitor_id', visitor.id)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-
-    const active = conv && conv.status !== 'resolved' ? conv : null;
+    // Conversation active (non résolue) ? Ignorée si le visiteur a demandé une nouvelle conversation.
+    let active: { id: string; status: string; resolved_at: string | null; source_url: string | null } | null = null;
+    if (!forceNewConversation) {
+      const { data: conv } = await db
+        .from('conversations')
+        .select('id, status, resolved_at, source_url')
+        .eq('visitor_id', visitor.id)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      active = conv && conv.status !== 'resolved' ? conv : null;
+    }
 
     let messages: any[] = [];
     const feedback: Record<string, string> = {};

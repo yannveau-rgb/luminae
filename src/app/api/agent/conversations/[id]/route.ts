@@ -122,12 +122,63 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       for (const f of fb ?? []) feedback[f.message_id] = f.value;
     }
 
+    // Historique des échanges précédents du même communicant (sans quitter la conversation active).
+    let visitorHistory: Array<{
+      id: string;
+      status: string;
+      created_at: string;
+      resolved_at: string | null;
+      summary: string | null;
+      source_url: string | null;
+      messages: Array<{ id: string; sender: string; content: string; internal_note: boolean; created_at: string }>;
+    }> = [];
+
+    if (conv.visitor_id) {
+      const { data: prevConvs } = await db
+        .from('conversations')
+        .select('id, status, created_at, resolved_at, summary, source_url')
+        .eq('visitor_id', conv.visitor_id)
+        .neq('id', conv.id)
+        .order('created_at', { ascending: false })
+        .limit(10);
+
+      if (prevConvs && prevConvs.length > 0) {
+        const prevIds = prevConvs.map((c) => c.id);
+        const { data: prevMsgs } = await db
+          .from('messages')
+          .select('id, conversation_id, sender, content, internal_note, created_at')
+          .in('conversation_id', prevIds)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: true })
+          .limit(150);
+
+        const msgsByConv = new Map<string, typeof visitorHistory[number]['messages']>();
+        for (const pm of prevMsgs ?? []) {
+          const list = msgsByConv.get(pm.conversation_id) ?? [];
+          list.push({
+            id: pm.id,
+            sender: pm.sender,
+            content: pm.content,
+            internal_note: Boolean(pm.internal_note),
+            created_at: pm.created_at
+          });
+          msgsByConv.set(pm.conversation_id, list);
+        }
+
+        visitorHistory = prevConvs.map((c) => ({
+          ...c,
+          messages: msgsByConv.get(c.id) ?? []
+        }));
+      }
+    }
+
     return NextResponse.json({
       conversation: conv,
       visitor,
       messages,
       feedback,
-      assigned_agent: assignee
+      assigned_agent: assignee,
+      visitor_history: visitorHistory
     });
   } catch (err) {
     if (err instanceof AuthError) {

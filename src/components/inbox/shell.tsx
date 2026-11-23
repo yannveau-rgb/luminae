@@ -21,6 +21,7 @@ import {
 import { CannedPanel } from './canned-panel';
 import { AdminWorkspace } from '@/components/admin/workspace';
 import { WorkspaceSidebar } from '@/components/workspace-sidebar';
+import { CommandBar } from '@/components/command-bar';
 import { Icon } from '@/components/icons';
 import { FlowTabBar, type FlowTab } from '@/components/liquid';
 import { resolveTab, type AdminTabKey, type NavKey } from '@/lib/navigation';
@@ -71,7 +72,68 @@ export function InboxShell({
     resolveTab(queryTab) ??
     (initialView === 'inbox' ? 'inbox' : (resolveTab(initialView) ?? 'overview'));
   const currentView: NavKey = isAdmin ? resolvedTab : 'inbox';
-  const [railCollapsed, setRailCollapsed] = useState<boolean>(false);
+  // Persistance du repli de la sidebar (repliée par défaut pour les conseillers non-admin).
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem('luminae:rail-collapsed');
+        if (saved === '1') return true;
+        if (saved === '0') return false;
+      } catch {}
+    }
+    return !isAdmin;
+  });
+  const [darkMode, setDarkMode] = useState<boolean>(false);
+  const [commandOpen, setCommandOpen] = useState<boolean>(false);
+
+  const toggleRail = useCallback(() => {
+    setRailCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('luminae:rail-collapsed', next ? '1' : '0');
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const toggleDarkMode = useCallback(() => {
+    setDarkMode((prev) => {
+      const next = !prev;
+      if (typeof document !== 'undefined') {
+        document.documentElement.classList.toggle('dark', next);
+      }
+      try {
+        localStorage.setItem('luminae:theme', next ? 'dark' : 'light');
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  // Restaure le thème Lumen Nocturne et écoute les raccourcis globaux Cmd/Ctrl+B et Cmd/Ctrl+K.
+  useEffect(() => {
+    try {
+      const savedTheme = localStorage.getItem('luminae:theme');
+      const isDark = savedTheme === 'dark';
+      if (isDark) {
+        document.documentElement.classList.add('dark');
+        setDarkMode(true);
+      }
+    } catch {}
+    const onGlobalKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setCommandOpen((o) => !o);
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        const tag = (e.target as HTMLElement | null)?.tagName;
+        const isEditable = (e.target as HTMLElement | null)?.isContentEditable;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || isEditable) return;
+        e.preventDefault();
+        toggleRail();
+      }
+    };
+    window.addEventListener('keydown', onGlobalKey);
+    return () => window.removeEventListener('keydown', onGlobalKey);
+  }, [toggleRail]);
   // Tablette (768-1023 px) : la navigation complète (256 px) plus la liste ne
   // laissaient que 232 px à la conversation. Elle passe en rail d'icônes.
   const [isTablet, setIsTablet] = useState(false);
@@ -442,9 +504,12 @@ export function InboxShell({
           collapsed={(isTablet ? !tabletExpanded : railCollapsed) && !mobileMenuOpen}
           waitingCount={counts.waiting}
           onNavigate={switchNav}
-          onToggleCollapse={() => (isTablet ? setTabletExpanded((v) => !v) : setRailCollapsed((c) => !c))}
+          onToggleCollapse={() => (isTablet ? setTabletExpanded((v) => !v) : toggleRail())}
           onClose={() => setMobileMenuOpen(false)}
           onLogout={logout}
+          darkMode={darkMode}
+          onToggleDarkMode={toggleDarkMode}
+          onOpenCommandBar={() => setCommandOpen(true)}
         />
       </aside>
 
@@ -700,6 +765,23 @@ export function InboxShell({
       )}
 
       {cannedOpen && <CannedPanel agent={agent} variant="modal" onClose={() => setCannedOpen(false)} />}
+
+      <CommandBar
+        open={commandOpen}
+        onClose={() => setCommandOpen(false)}
+        isAdmin={isAdmin}
+        conversations={items.map((it) => ({
+          id: it.id,
+          visitor_name: it.visitor_name,
+          status: it.status,
+          preview: it.last_message?.content ?? null
+        }))}
+        darkMode={darkMode}
+        onNavigate={switchNav}
+        onOpenConversation={(id) => router.push(`/inbox/${id}`)}
+        onToggleDarkMode={toggleDarkMode}
+        onToggleSidebar={() => (isTablet ? setTabletExpanded((v) => !v) : toggleRail())}
+      />
     </div>
   );
 }

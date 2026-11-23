@@ -13,7 +13,7 @@
  *    d'une rubrique à l'autre (`LiquidIndicator`) plutôt que par un aplat fixe.
  */
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LiquidIndicator } from '@/components/liquid';
 import { BotOrb } from '@/components/widget/parts';
 import { Avatar } from '@/components/inbox/parts';
@@ -55,7 +55,10 @@ export function WorkspaceSidebar({
   onNavigate,
   onToggleCollapse,
   onClose,
-  onLogout
+  onLogout,
+  darkMode = false,
+  onToggleDarkMode,
+  onOpenCommandBar
 }: {
   agent: Agent;
   current: NavKey;
@@ -65,11 +68,30 @@ export function WorkspaceSidebar({
   onToggleCollapse: () => void;
   onClose: () => void;
   onLogout: () => void;
+  darkMode?: boolean;
+  onToggleDarkMode?: () => void;
+  onOpenCommandBar?: () => void;
 }) {
   const [openGroups, setOpenGroups] = useState<string[]>(() => {
     const active = groupOf(current);
     return active ? [active.id] : [];
   });
+  // Flyout popover en mode rail replié (pas de dépliage forcé de toute la sidebar).
+  const [flyout, setFlyout] = useState<{ group: NavGroup; top: number } | null>(null);
+
+  useEffect(() => {
+    if (!flyout) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFlyout(null);
+    };
+    const onClickOutside = () => setFlyout(null);
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('click', onClickOutside);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('click', onClickOutside);
+    };
+  }, [flyout]);
 
   // Le groupe de la page courante s'ouvre quand on change de rubrique.
   // Ajustement pendant le rendu (et non dans un effet) : pas de rendu en cascade.
@@ -173,13 +195,20 @@ export function WorkspaceSidebar({
                 icon="overview"
                 label={OVERVIEW.label}
                 active={current === 'overview'}
-                onClick={() => go('overview')}
+                onClick={() => {
+                  setFlyout(null);
+                  go('overview');
+                }}
               />
               <RailButton
                 icon="inbox"
                 label={`${CONVERSATIONS.label}${waitingCount > 0 ? ` — ${waitingCount} en attente` : ''}`}
+                badge={waitingCount}
                 active={current === 'inbox'}
-                onClick={() => go('inbox')}
+                onClick={() => {
+                  setFlyout(null);
+                  go('inbox');
+                }}
               />
               <div className="my-2 h-px w-6 bg-white/10" />
               {GROUPS.map((group) => (
@@ -187,10 +216,15 @@ export function WorkspaceSidebar({
                   key={group.id}
                   icon={GROUP_ICONS[group.id] ?? 'overview'}
                   label={group.label}
-                  active={group.items.some((i) => i.key === current)}
-                  onClick={() => {
-                    onToggleCollapse();
-                    setOpenGroups((prev) => (prev.includes(group.id) ? prev : [...prev, group.id]));
+                  active={group.items.some((i) => i.key === current) || flyout?.group.id === group.id}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    setFlyout((prev) =>
+                      prev?.group.id === group.id
+                        ? null
+                        : { group, top: Math.min(rect.top, window.innerHeight - 260) }
+                    );
                   }}
                 />
               ))}
@@ -200,11 +234,50 @@ export function WorkspaceSidebar({
             <RailButton
               icon="inbox"
               label={`${CONVERSATIONS.label}${waitingCount > 0 ? ` — ${waitingCount} en attente` : ''}`}
+              badge={waitingCount}
               active
               onClick={() => go('inbox')}
             />
           )}
         </div>
+
+        {/* Flyout Popover en verre liquide pour les groupes en mode replié */}
+        {collapsed && flyout && (
+          <div
+            role="menu"
+            aria-label={flyout.group.label}
+            onClick={(e) => e.stopPropagation()}
+            style={{ top: Math.max(12, flyout.top) }}
+            className="liquid-glass-ink fixed left-[64px] z-50 w-56 animate-pop-in rounded-xl p-1.5 shadow-pop"
+          >
+            <p className="px-2.5 py-1 text-2xs font-semibold uppercase tracking-[0.08em] text-ink-300">
+              {flyout.group.label}
+            </p>
+            <ul className="mt-0.5 space-y-0.5">
+              {flyout.group.items.map((item) => (
+                <li key={item.key}>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setFlyout(null);
+                      go(item.key);
+                    }}
+                    className={cn(
+                      'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-ui transition-colors',
+                      current === item.key
+                        ? 'bg-white/10 font-medium text-white'
+                        : 'text-mist-300 hover:bg-white/5 hover:text-white'
+                    )}
+                  >
+                    <Icon name={item.icon} className="h-3.5 w-3.5 shrink-0 text-aurora-300" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
         {/* Groupes détaillés */}
         {agent.role === 'admin' && (
@@ -253,8 +326,42 @@ export function WorkspaceSidebar({
         )}
       </nav>
 
-      {/* Compte connecté */}
-      <div className="shrink-0 border-t border-white/10 p-2.5">
+      {/* Raccourcis rapides : Palette Cmd+K & Thème Lumen Nocturne + Compte connecté */}
+      <div className="shrink-0 space-y-2 border-t border-white/10 p-2.5">
+        <div className={cn('flex items-center gap-1.5', collapsed && 'md:flex-col')}>
+          {onOpenCommandBar && (
+            <button
+              type="button"
+              onClick={onOpenCommandBar}
+              title="Palette de commandes (Ctrl+K / Cmd+K)"
+              aria-label="Ouvrir la palette de commandes"
+              className={cn(
+                'flex h-7 items-center justify-center gap-1.5 rounded-lg bg-white/5 text-2xs font-medium text-mist-300 transition-colors hover:bg-white/10 hover:text-white',
+                collapsed ? 'w-7 px-0' : 'flex-1 justify-between px-2.5'
+              )}
+            >
+              <span className="flex items-center gap-1.5">
+                <Icon name="search" className="h-3.5 w-3.5 shrink-0" />
+                {!collapsed && <span>Aller à…</span>}
+              </span>
+              {!collapsed && (
+                <kbd className="rounded bg-white/10 px-1 py-0.5 font-mono text-2xs text-mist-300">Ctrl K</kbd>
+              )}
+            </button>
+          )}
+          {onToggleDarkMode && (
+            <button
+              type="button"
+              onClick={onToggleDarkMode}
+              title={darkMode ? 'Passer en thème clair' : 'Passer en thème sombre (Lumen Nocturne)'}
+              aria-label={darkMode ? 'Passer en thème clair' : 'Passer en thème sombre'}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white/5 text-mist-300 transition-colors hover:bg-white/10 hover:text-aurora-300"
+            >
+              <Icon name={darkMode ? 'sparkles' : 'clock'} className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+
         <div className={cn('flex items-center gap-2', collapsed && 'md:justify-center')}>
           <Avatar name={agent.full_name ?? agent.email} url={agent.avatar_url} size={28} online />
           <div className={cn('min-w-0 flex-1', collapsed && 'md:hidden')}>
@@ -326,13 +433,15 @@ function SidebarLink({
 function RailButton({
   icon,
   label,
+  badge,
   active,
   onClick
 }: {
   icon: IconName;
   label: string;
+  badge?: number;
   active: boolean;
-  onClick: () => void;
+  onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
   return (
     <button
@@ -343,11 +452,19 @@ function RailButton({
       aria-current={active ? 'page' : undefined}
       data-liquid-active={active ? 'true' : undefined}
       className={cn(
-        'relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150',
+        'group relative flex h-9 w-9 items-center justify-center rounded-lg transition-colors duration-150',
         active ? 'text-aurora-300' : 'text-mist-400 hover:bg-white/5 hover:text-white'
       )}
     >
       <Icon name={icon} className="h-[17px] w-[17px]" />
+      {typeof badge === 'number' && badge > 0 && (
+        <span
+          className="absolute -right-0.5 -top-0.5 flex min-w-[16px] items-center justify-center rounded-full bg-sun-500 px-1 text-2xs font-semibold leading-4 tabular-nums text-ink-950 shadow-card"
+          aria-hidden
+        >
+          {badge > 99 ? '99+' : badge}
+        </span>
+      )}
     </button>
   );
 }

@@ -51,6 +51,20 @@ export function CobrowseStage({
   const hasMirror = Boolean(viewport?.elementsSummary && viewport.elementsSummary.length > 0);
   const previewUrl = viewport?.url || fallbackUrl;
 
+  // Snap-to-Element : identifie l'élément DOM survolé pour afficher une infobulle lisible en 12px.
+  const hoveredEl =
+    hasMirror && laser && viewport?.elementsSummary
+      ? (() => {
+          const vw = Math.max(320, viewport.viewportWidth || 1280);
+          const vh = Math.max(320, viewport.viewportHeight || 800);
+          const px = (laser.x / 100) * vw;
+          const py = (laser.y / 100) * vh;
+          return viewport.elementsSummary.find(
+            (el) => px >= el.left && px <= el.left + el.width && py >= el.top && py <= el.top + el.height
+          );
+        })()
+      : null;
+
   function coords(e: React.PointerEvent<HTMLDivElement>) {
     const rect = e.currentTarget.getBoundingClientRect();
     return {
@@ -145,11 +159,17 @@ export function CobrowseStage({
           </div>
         )}
 
+        {hoveredEl && (
+          <div className="pointer-events-none absolute right-2 top-2 z-10 max-w-[70%] truncate rounded-lg bg-ink-950/90 px-2.5 py-1 text-xs font-medium text-white shadow-pop">
+            {hoveredEl.kind === 'masked' ? 'Champ sensible (masqué)' : hoveredEl.text || hoveredEl.tag}
+          </div>
+        )}
+
         {laser && (
           <span
             aria-hidden
             style={{ left: `${laser.x}%`, top: `${laser.y}%` }}
-            className="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-coral-500 ring-4 ring-coral-300/60 transition-[left,top] duration-75"
+            className="pointer-events-none absolute h-4 w-4 -translate-x-1/2 -translate-y-1/2 rounded-full bg-coral-500 ring-4 ring-coral-300/60 will-change-transform"
           />
         )}
       </div>

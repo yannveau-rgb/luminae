@@ -23,6 +23,16 @@ interface TeamMember {
   role: string;
 }
 
+interface PastConversation {
+  id: string;
+  status: 'bot' | 'waiting' | 'assigned' | 'resolved';
+  created_at: string;
+  resolved_at: string | null;
+  summary: string | null;
+  source_url: string | null;
+  messages: Array<{ id: string; sender: string; content: string; internal_note: boolean; created_at: string }>;
+}
+
 /** Convertit un texte brut en HTML sûr (échappement + sauts de ligne). */
 function texteVersHtml(text: string): string {
   return text
@@ -39,9 +49,13 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [visitor, setVisitor] = useState<Visitor | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [feedback, setFeedback] = useState<Record<string, string>>({});
+  const [visitorHistory, setVisitorHistory] = useState<PastConversation[]>([]);
+  const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
+  const [historyFilter, setHistoryFilter] = useState<'all' | 'visitor' | 'notes'>('all');
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [visitorTyping, setVisitorTyping] = useState(false);
   const [realtimeDown, setRealtimeDown] = useState(false);
+  const [peersViewing, setPeersViewing] = useState<string[]>([]);
   const [noteMode, setNoteMode] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -122,6 +136,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       });
     }
     setFeedback(j.feedback ?? {});
+    if (Array.isArray(j.visitor_history)) {
+      setVisitorHistory(j.visitor_history);
+    }
     if (j.conversation.unread_count > 0) {
       fetch(`/api/agent/conversations/${conversationId}`, {
         method: 'PATCH',
@@ -149,10 +166,28 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }, []);
 
   const lastMsgIdRef = useRef<string | null>(null);
+  const isAtBottomRef = useRef(true);
+  const [unreadWhileScrolled, setUnreadWhileScrolled] = useState(0);
+  const clientKeyByIdRef = useRef<Map<string, string>>(new Map());
+
+  const scrollToBottom = useCallback(() => {
+    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+    setUnreadWhileScrolled(0);
+    isAtBottomRef.current = true;
+  }, []);
+
   useEffect(() => {
     const lastId = messages.length > 0 ? messages[messages.length - 1].id : null;
-    if (lastId !== lastMsgIdRef.current || visitorTyping) {
+    const prevLastId = lastMsgIdRef.current;
+    if (lastId !== prevLastId) {
       lastMsgIdRef.current = lastId;
+      if (isAtBottomRef.current || !prevLastId) {
+        listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+        setUnreadWhileScrolled(0);
+      } else {
+        setUnreadWhileScrolled((n) => n + 1);
+      }
+    } else if (visitorTyping && isAtBottomRef.current) {
       listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
     }
   }, [messages, visitorTyping]);
@@ -248,7 +283,16 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           setCobrowseLaser(null);
         })
         .on('broadcast', { event: 'cobrowse:viewport' }, ({ payload }: { payload: any }) => {
-          if (!payload || cobrowseStatusRef.current !== 'active') return;
+          if (!payload) return;
+          // Reprise automatique si le conseiller a rechargé pendant un co-écran déjà actif côté visiteur.
+          if (cobrowseStatusRef.current === 'idle') {
+            cobrowseStatusRef.current = 'active';
+            setCobrowseStatus('active');
+            setShowDrawer(true);
+            setCobrowseScreenOpen(true);
+          } else if (cobrowseStatusRef.current !== 'active') {
+            return;
+          }
           // Le widget émet aussi directement sur le WebSocket, sans passer par
           // l'assainissement serveur : on applique le même filtre à la réception.
           setCobrowseViewport({
@@ -269,8 +313,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           else if (status === 'SUBSCRIBED') setRealtimeDown(false);
         });
 
-      internalCh = supabase.channel(`conv:internal:${conversationId}`, { config: { private: true } });
+      internalCh = supabase.channel(`conv:internal:${conversationId}`, {
+        config: { private: true, presence: { key: agent.id } }
+      });
       internalCh
+        .on('presence', { event: 'sync' }, () => {
+          const state = internalCh?.presenceState() ?? {};
+          const others: string[] = [];
+          for (const [key, presences] of Object.entries(state)) {
+            if (key === agent.id) continue;
+            const first = Array.isArray(presences) ? (presences[0] as { name?: string } | undefined) : undefined;
+            if (first?.name) others.push(first.name);
+          }
+          setPeersViewing(others);
+        })
         .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
         .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
           if (!payload?.id) return;
@@ -280,7 +336,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           if (!payload?.id) return;
           setMessages((ms) => ms.filter((m) => m.id !== payload.id));
         })
-        .subscribe();
+        .subscribe((st) => {
+          if (st === 'SUBSCRIBED') {
+            internalCh?.track({ name: agent.full_name ?? agent.email }).catch(() => {});
+          }
+        });
     })();
 
     return () => {
@@ -461,6 +521,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     } else {
       const j = await res.json();
       if (j.message?.id) {
+        // Clé React stable : évite de détruire/recréer le nœud DOM (double animation)
+        clientKeyByIdRef.current.set(j.message.id, tempId);
         setMessages((ms) => {
           const withoutTemp = ms.filter((m) => m.id !== tempId);
           if (withoutTemp.some((m) => m.id === j.message.id)) {
@@ -472,6 +534,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       if (j.conversation) setConv(j.conversation);
     }
     setSending(false);
+  }
+
+  async function sendAndResolve(payload: { contentHtml: string; attachments: PendingAttachment[] }) {
+    await send(payload);
+    await doAction('resolve');
   }
 
   // ── Édition / suppression d'un message déjà envoyé ────────────────────────
@@ -832,6 +899,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               <h2 className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</h2>
               <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 <StatusBadge status={conv.status} />
+                {peersViewing.length > 0 && (
+                  <span
+                    className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600"
+                    title={`Consulté en direct par : ${peersViewing.join(', ')}`}
+                  >
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aurora-500" aria-hidden />
+                    <span className="truncate max-w-[140px]">
+                      {peersViewing.length === 1 ? `${peersViewing[0]} consulte` : `${peersViewing.length} collègues ici`}
+                    </span>
+                  </span>
+                )}
                 {visitorSentiment && visitorSentiment.label !== 'Neutre' && (
                   <span
                     className={cn(
@@ -908,7 +986,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-lagoon-200 hover:bg-lagoon-50 hover:text-lagoon-700"
                 >
                   <Icon name="check" className="h-3.5 w-3.5" />
-                  <span className="hidden 2xl:inline">Résoudre</span>
+                  <span className="hidden xl:inline">Résoudre</span>
                 </button>
               </>
             ) : (
@@ -999,23 +1077,51 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           </div>
         )}
 
-        {/* Fil de discussion */}
+        {/* Fil de discussion (avec Smart Scroll Lock + pilule flottante) */}
+        <div className="relative flex min-h-0 flex-1 flex-col">
         <div
           ref={listRef}
           role="log"
           aria-label="Messages de la conversation"
           aria-live="polite"
-          className="caustic-canvas min-h-0 flex-1 space-y-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-6"
+          onScroll={() => {
+            const el = listRef.current;
+            if (!el) return;
+            const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+            isAtBottomRef.current = atBottom;
+            if (atBottom && unreadWhileScrolled > 0) setUnreadWhileScrolled(0);
+          }}
+          className="caustic-canvas min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-6"
         >
-          <div className="mx-auto w-full max-w-3xl space-y-1">
+          <div className="mx-auto w-full max-w-3xl">
           {messages.map((m, i) => {
             if (!m) return null;
             const prev = messages[i - 1];
+            const next = messages[i + 1];
             const prevDay = prev?.created_at ? formatDay(prev.created_at) : '';
             const curDay = m.created_at ? formatDay(m.created_at) : '';
+            const nextDay = next?.created_at ? formatDay(next.created_at) : '';
             const newDay = !prev || (Boolean(curDay) && prevDay !== curDay);
+
+            const groupedWithPrev =
+              !newDay &&
+              Boolean(prev) &&
+              prev.sender === m.sender &&
+              m.sender !== 'system' &&
+              Boolean(prev.internal_note) === Boolean(m.internal_note) &&
+              Math.abs(new Date(m.created_at).getTime() - new Date(prev.created_at).getTime()) < 120_000;
+
+            const groupedWithNext =
+              Boolean(next) &&
+              curDay === nextDay &&
+              next.sender === m.sender &&
+              m.sender !== 'system' &&
+              Boolean(next.internal_note) === Boolean(m.internal_note) &&
+              Math.abs(new Date(next.created_at).getTime() - new Date(m.created_at).getTime()) < 120_000;
+
+            const stableKey = clientKeyByIdRef.current.get(m.id) ?? m.id;
             return (
-              <div key={m.id} className="animate-msg-in">
+              <div key={stableKey} className="animate-msg-in">
                 {newDay && m.created_at && <DayDivider iso={m.created_at} />}
                 <MessageRow
                   m={m}
@@ -1030,6 +1136,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   onSaveEdit={saveEdit}
                   onDelete={deleteMessage}
                   busy={busyMessageId === m.id}
+                  groupedWithPrev={groupedWithPrev}
+                  groupedWithNext={groupedWithNext}
                 />
               </div>
             );
@@ -1049,6 +1157,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </div>
           )}
           </div>
+        </div>
+
+        {unreadWhileScrolled > 0 && (
+          <button
+            type="button"
+            onClick={scrollToBottom}
+            className="liquid-glass absolute bottom-3 left-1/2 z-20 -translate-x-1/2 animate-pop-in rounded-full px-3.5 py-1.5 text-xs font-semibold text-lagoon-700 shadow-pop transition hover:bg-white"
+          >
+            ↓ {unreadWhileScrolled} nouveau{unreadWhileScrolled > 1 ? 'x' : ''} message{unreadWhileScrolled > 1 ? 's' : ''}
+          </button>
+        )}
         </div>
 
         {/* Suggestion du Copilot (ouverte à la demande) */}
@@ -1155,9 +1274,24 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         >
           <div className="mx-auto max-w-3xl">
           {resolved ? (
-            <div className="flex items-center justify-center gap-3 py-2 text-xs text-ink-500">
-              <Icon name="check" className="h-4 w-4 text-lagoon-600" />
-              <span>Conversation résolue.</span>
+            <div className="flex flex-wrap items-center justify-center gap-3 py-2 text-xs text-ink-500">
+              <span className="inline-flex items-center gap-1.5">
+                <Icon name="check" className="h-4 w-4 text-lagoon-600" />
+                <span>Conversation résolue.</span>
+              </span>
+              {conv.escalated_at && messages.some((m) => m.sender === 'agent' && !m.internal_note) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const lastAgentMsg = [...messages].reverse().find((m) => m.sender === 'agent' && !m.internal_note);
+                    if (lastAgentMsg) openArticleDraft(lastAgentMsg);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-aurora-300/70 bg-aurora-100/50 px-2.5 py-1 font-medium text-aurora-600 transition-colors hover:bg-aurora-100"
+                >
+                  <Icon name="sparkles" className="h-3.5 w-3.5" />
+                  Publier cette résolution dans la base RAG
+                </button>
+              )}
               <button type="button" onClick={() => doAction('reopen')} className="font-medium text-lagoon-700 hover:underline">
                 Rouvrir pour répondre
               </button>
@@ -1171,6 +1305,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </p>
               )}
               <Composer
+                key={conversationId}
                 ref={composerRef}
                 conversationId={conversationId}
                 visitorName={visitor?.display_name ?? 'Visiteur'}
@@ -1181,6 +1316,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 copilotBusy={copilotBusy}
                 sending={sending}
                 onSubmit={send}
+                onSubmitAndResolve={sendAndResolve}
+                team={team}
                 onTyping={onTyping}
               />
             </>
@@ -1225,6 +1362,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     <p className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</p>
                     <div className="mt-1">
                       <StatusBadge status={conv.status} />
+                {peersViewing.length > 0 && (
+                  <span
+                    className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600"
+                    title={`Consulté en direct par : ${peersViewing.join(', ')}`}
+                  >
+                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aurora-500" aria-hidden />
+                    <span className="truncate max-w-[140px]">
+                      {peersViewing.length === 1 ? `${peersViewing[0]} consulte` : `${peersViewing.length} collègues ici`}
+                    </span>
+                  </span>
+                )}
                     </div>
                   </div>
                 </div>
@@ -1275,6 +1423,121 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   </dl>
                 )}
               </section>
+
+              {/* Historique des échanges précédents du même communicant (aperçu inline + citation) */}
+              {visitorHistory.length > 0 && (
+                <section className="space-y-2.5 rounded-xl border border-mist-200 bg-white p-3.5 shadow-card">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                      <Icon name="clock" className="h-3.5 w-3.5 text-ink-500" />
+                      Échanges précédents ({visitorHistory.length})
+                    </h3>
+                    {expandedHistoryId && (
+                      <div className="flex items-center gap-0.5 rounded-md bg-mist-100 p-0.5 text-2xs">
+                        {(['all', 'visitor', 'notes'] as const).map((f) => (
+                          <button
+                            key={f}
+                            type="button"
+                            onClick={() => setHistoryFilter(f)}
+                            className={cn(
+                              'rounded px-1.5 py-0.5 font-medium transition-colors',
+                              historyFilter === f ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
+                            )}
+                          >
+                            {f === 'all' ? 'Tous' : f === 'visitor' ? 'Client' : 'Notes'}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {visitorHistory.map((hc) => {
+                      const isOpen = expandedHistoryId === hc.id;
+                      const filteredMsgs = hc.messages.filter((hm) => {
+                        if (historyFilter === 'visitor') return hm.sender === 'visitor' && !hm.internal_note;
+                        if (historyFilter === 'notes') return hm.internal_note;
+                        return hm.sender !== 'system';
+                      });
+                      const preview =
+                        hc.summary ||
+                        hc.messages.find((hm) => hm.sender === 'visitor' && !hm.internal_note)?.content ||
+                        'Aucun message';
+                      return (
+                        <div key={hc.id} className="overflow-hidden rounded-lg border border-mist-200 bg-mist-50/50">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedHistoryId(isOpen ? null : hc.id)}
+                            className="flex w-full items-start justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-mist-100/70"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="flex items-center gap-1.5">
+                                <StatusBadge status={hc.status} />
+                                <span className="text-2xs tabular-nums text-ink-500">{timeAgo(hc.created_at)}</span>
+                              </div>
+                              <p className="mt-1 line-clamp-2 text-xs text-ink-700">{preview}</p>
+                            </div>
+                            <Icon
+                              name="chevron-down"
+                              className={cn('mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-400 transition-transform', isOpen && 'rotate-180')}
+                            />
+                          </button>
+
+                          {isOpen && (
+                            <div className="max-h-56 space-y-1.5 overflow-y-auto border-t border-mist-200 bg-white p-2.5">
+                              {filteredMsgs.length === 0 ? (
+                                <p className="text-2xs italic text-ink-500">Aucun message pour ce filtre.</p>
+                              ) : (
+                                filteredMsgs.map((hm) => (
+                                  <div
+                                    key={hm.id}
+                                    className={cn(
+                                      'group rounded-lg px-2.5 py-1.5 text-xs',
+                                      hm.internal_note
+                                        ? 'border border-sun-300/60 bg-sun-50 text-ink'
+                                        : hm.sender === 'visitor'
+                                          ? 'bg-mist-100 text-ink'
+                                          : 'bg-lagoon-50 text-ink'
+                                    )}
+                                  >
+                                    <div className="flex items-center justify-between gap-2 text-2xs text-ink-500">
+                                      <span className="font-medium">
+                                        {hm.internal_note ? 'Note interne' : hm.sender === 'visitor' ? 'Visiteur' : hm.sender === 'bot' ? 'Lumi' : 'Conseiller'}
+                                      </span>
+                                      <span className="flex items-center gap-1.5">
+                                        <span>{formatTime(hm.created_at)}</span>
+                                        {!resolved && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              composerRef.current?.insertText(`« ${hm.content.slice(0, 180)} » `);
+                                              composerRef.current?.focus();
+                                            }}
+                                            className="font-medium text-lagoon-700 opacity-0 transition-opacity hover:underline group-hover:opacity-100"
+                                            title="Citer ce message dans la réponse en cours"
+                                          >
+                                            Citer
+                                          </button>
+                                        )}
+                                      </span>
+                                    </div>
+                                    <p className="mt-0.5 whitespace-pre-wrap leading-relaxed text-ink-700">{hm.content}</p>
+                                  </div>
+                                ))
+                              )}
+                              <div className="pt-1 text-right">
+                                <Link href={`/inbox/${hc.id}`} className="text-2xs font-medium text-lagoon-700 hover:underline">
+                                  Ouvrir la conversation complète →
+                                </Link>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
 
             {/* Co-écran en direct */}
             {cobrowseStatus === 'active' && (
