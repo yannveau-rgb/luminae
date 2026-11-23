@@ -143,6 +143,28 @@ export async function GET(req: Request) {
       daily.push({ date: key, count: counts.get(key) ?? 0 });
     }
 
+    // Top causes / tags support (migration 0019, dégradation gracieuse si absente)
+    const tagCounts = new Map<string, number>();
+    try {
+      const { data: taggedConvs } = await db
+        .from('conversations')
+        .select('tags')
+        .gte('created_at', from.toISOString())
+        .limit(1000);
+      for (const tc of taggedConvs ?? []) {
+        const list = Array.isArray(tc.tags) ? tc.tags : [];
+        for (const t of list) {
+          if (typeof t === 'string' && t.trim()) {
+            tagCounts.set(t, (tagCounts.get(t) ?? 0) + 1);
+          }
+        }
+      }
+    } catch {}
+    const topTags = Array.from(tagCounts.entries())
+      .map(([tag, count]) => ({ tag, count, percentage: Math.round((count / totalConvs) * 100) }))
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 8);
+
     return NextResponse.json({
       range: { days, from: from.toISOString(), to: now.toISOString() },
       totals: {
@@ -155,7 +177,8 @@ export async function GET(req: Request) {
       },
       previous: { conversations: prevRows.length, escalated: prevEscalated },
       daily,
-      intents: intentsList
+      intents: intentsList,
+      topTags
     });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });

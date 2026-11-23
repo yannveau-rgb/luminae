@@ -7,7 +7,8 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb } from '@/components/widget/parts';
 import { cn, timeAgo } from '@/lib/utils';
-import type { Agent, ConversationStatus, Notification as AppNotification } from '@/lib/types';
+import type { Agent, ConversationPriority, ConversationStatus, Notification as AppNotification } from '@/lib/types';
+import { formatTicketRef } from '@/lib/support-helpers';
 import {
   ConversationRow,
   ListEmpty,
@@ -35,7 +36,11 @@ import {
 
 export interface InboxItem {
   id: string;
+  ticket_number?: number | null;
   status: ConversationStatus;
+  priority?: ConversationPriority;
+  snoozed_until?: string | null;
+  created_at?: string;
   visitor_id: string;
   visitor_name: string | null;
   assigned_agent_id: string | null;
@@ -352,15 +357,29 @@ export function InboxShell({
       }
     }
 
-    // Filtre de recherche textuelle
+    // Filtre de recherche textuelle (nom, message, conseiller ou numéro de ticket #LUM-XXXX)
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       list = list.filter((i) => {
         const name = (i.visitor_name ?? '').toLowerCase();
         const msg = (i.last_message?.content ?? '').toLowerCase();
         const assigned = (i.assigned_name ?? '').toLowerCase();
-        return name.includes(q) || msg.includes(q) || assigned.includes(q);
+        const ticket = formatTicketRef(i.ticket_number, i.id).toLowerCase();
+        return name.includes(q) || msg.includes(q) || assigned.includes(q) || ticket.includes(q);
       });
+    }
+
+    // Tri prioritaire sur les dossiers ouverts : P1 Urgent en tête, dossiers en attente (Snooze) en bas
+    if (tab === 'open') {
+      const nowMs = Date.now();
+      const score = (i: InboxItem) => {
+        const snoozed = i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs;
+        if (snoozed) return -1;
+        if (i.priority === 'urgent') return 2;
+        if (i.priority === 'low') return 0;
+        return 1;
+      };
+      list = [...list].sort((a, b) => score(b) - score(a) || b.updated_at.localeCompare(a.updated_at));
     }
 
     return list;

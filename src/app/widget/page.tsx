@@ -195,6 +195,9 @@ export default function WidgetPage() {
   const isCobrowsingRef = useRef(false);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
   const [cobrowseError, setCobrowseError] = useState<string | null>(null);
+  const [diagModalOpen, setDiagModalOpen] = useState(false);
+  const [diagAgentName, setDiagAgentName] = useState('Votre conseiller');
+  const [diagBusy, setDiagBusy] = useState(false);
   // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
   const lastCobrowseSyncRef = useRef(0);
 
@@ -550,6 +553,23 @@ export default function WidgetPage() {
             })
           }).catch(() => {});
         }
+      } else if (e.data.type === 'luminae:diagnostic_data' && e.data.diagnostic) {
+        if (conversationId) {
+          fetch('/api/widget/diagnostic', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              token: tokenRef.current,
+              conversationId,
+              diagnostic: e.data.diagnostic
+            })
+          })
+            .catch(() => {})
+            .finally(() => {
+              setDiagBusy(false);
+              setDiagModalOpen(false);
+            });
+        }
       } else if (e.data.type === 'luminae:proactive_open') {
         const promptHint = typeof e.data.suggestedPrompt === 'string' ? e.data.suggestedPrompt.trim() : '';
         if (promptHint) {
@@ -673,6 +693,11 @@ export default function WidgetPage() {
         .on('broadcast', { event: 'call:hangup' }, ({ payload }: { payload: any }) =>
           callSignalRef.current('call:hangup', payload)
         )
+        .on('broadcast', { event: 'diagnostic:request' }, ({ payload }: { payload: any }) => {
+          setDiagAgentName(payload?.agent_name || 'Votre conseiller');
+          setDiagModalOpen(true);
+          postToParent({ type: 'luminae:open' });
+        })
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
         });
@@ -1448,6 +1473,10 @@ export default function WidgetPage() {
                                 className="max-h-36 max-w-[180px] rounded-lg border border-white/30 object-cover"
                               />
                             </a>
+                          ) : (a.mime_type ?? '').startsWith('video/') && a.url ? (
+                            <div key={a.id} className="w-full max-w-[240px] overflow-hidden rounded-lg border border-white/30 bg-ink-950">
+                              <video src={a.url} controls playsInline preload="metadata" className="max-h-40 w-full" />
+                            </div>
                           ) : (
                             <a
                               key={a.id}
@@ -1561,6 +1590,10 @@ export default function WidgetPage() {
                             className="max-h-40 max-w-[200px] rounded-xl border border-mist-300 object-cover"
                           />
                         </a>
+                      ) : (a.mime_type ?? '').startsWith('video/') && a.url ? (
+                        <div key={a.id} className="w-full max-w-[240px] overflow-hidden rounded-xl border border-mist-300 bg-ink-950">
+                          <video src={a.url} controls playsInline preload="metadata" className="max-h-48 w-full" />
+                        </div>
                       ) : (
                         <a
                           key={a.id}
@@ -2048,6 +2081,71 @@ export default function WidgetPage() {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {/* ── Modale de Consentement Diagnostic Technique 1-clic (RGPD) ─────── */}
+      {diagModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="diag-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
+            <h3 id="diag-title" className="font-display text-sm font-bold text-ink">
+              Partager un diagnostic technique
+            </h3>
+            <p className="mt-2 text-xs leading-relaxed text-ink-600">
+              <span className="font-semibold text-ink">{diagAgentName}</span> vous propose de remonter automatiquement
+              les dernières erreurs techniques de la page (erreurs console, requêtes en échec, taille d’écran) pour
+              résoudre votre problème plus vite. Aucun mot de passe ni donnée bancaire n’est transmis.
+            </p>
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={diagBusy}
+                onClick={() => setDiagModalOpen(false)}
+                className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-600 hover:bg-mist disabled:opacity-50"
+              >
+                Refuser
+              </button>
+              <button
+                type="button"
+                disabled={diagBusy}
+                onClick={async () => {
+                  setDiagBusy(true);
+                  if (typeof window !== 'undefined' && window.parent !== window) {
+                    postToParent({ type: 'luminae:diagnostic_capture' });
+                    setTimeout(() => setDiagBusy(false), 3000);
+                  } else if (conversationId) {
+                    await fetch('/api/widget/diagnostic', {
+                      method: 'POST',
+                      headers: { 'Content-Type': 'application/json' },
+                      body: JSON.stringify({
+                        token: tokenRef.current,
+                        conversationId,
+                        diagnostic: {
+                          url: window.location.href,
+                          user_agent: navigator.userAgent,
+                          language: navigator.language || '',
+                          screen: `${window.screen.width}x${window.screen.height}`,
+                          viewport: `${window.innerWidth}x${window.innerHeight}`,
+                          console_errors: [],
+                          network_errors: []
+                        }
+                      })
+                    }).catch(() => {});
+                    setDiagBusy(false);
+                    setDiagModalOpen(false);
+                  }
+                }}
+                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm hover:bg-lagoon-500 disabled:opacity-50"
+              >
+                {diagBusy ? 'Envoi…' : 'Envoyer le diagnostic'}
+              </button>
+            </div>
           </div>
         </div>
       )}

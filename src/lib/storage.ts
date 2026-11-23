@@ -7,6 +7,7 @@ const SIGNED_TTL = 60 * 60; // 1 h
 /** Types de fichiers acceptés en pièce jointe (images + documents courants). */
 export const ALLOWED_MIME = new Set([
   'image/png', 'image/jpeg', 'image/gif', 'image/webp',
+  'video/webm', 'video/mp4',
   'application/pdf', 'text/plain', 'text/csv',
   'application/msword',
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document',

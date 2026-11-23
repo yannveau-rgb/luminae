@@ -3,6 +3,8 @@ import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { broadcast } from '@/lib/broadcast';
 import { formatAgentPublicName } from '@/lib/cobrowse';
+import { origineEtrangere } from '@/lib/csrf';
+import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isUuid } from '@/lib/utils';
 import { sanitizeIceCandidates, sanitizeSdp } from '@/lib/webrtc';
 
@@ -13,6 +15,9 @@ import { sanitizeIceCandidates, sanitizeSdp } from '@/lib/webrtc';
  */
 export async function POST(req: Request) {
   try {
+    if (origineEtrangere(req)) {
+      return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+    }
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
     const { conversationId, action, callId, sdp, candidates } = body as {
@@ -96,6 +101,17 @@ export async function POST(req: Request) {
         by: 'agent',
         agent_name: publicAgentName
       });
+      const { data: sysMsg } = await supabaseAdmin()
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Appel audio terminé par ${agent.full_name || publicAgentName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
       return NextResponse.json({ ok: true });
     }
 

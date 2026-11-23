@@ -30,6 +30,56 @@
   var isOpen = false;
   var lastUrl = window.location.href;
 
+  // ── Tampon circulaire léger pour le diagnostic technique 1-clic (RGPD) ───
+  // Stocke localement les 15 dernières erreurs JS et requêtes HTTP >= 400.
+  // Rien n'est envoyé tant que le visiteur n'accepte pas explicitement.
+  var diagConsoleErrors = [];
+  var diagNetworkErrors = [];
+  window.addEventListener('error', function (ev) {
+    try {
+      diagConsoleErrors.push({
+        message: String(ev.message || 'Erreur JS').slice(0, 260),
+        source: String(ev.filename || '').slice(0, 180),
+        at: new Date().toISOString()
+      });
+      if (diagConsoleErrors.length > 15) diagConsoleErrors.shift();
+    } catch (e) {}
+  });
+  window.addEventListener('unhandledrejection', function (ev) {
+    try {
+      var reason = ev.reason ? (ev.reason.message || String(ev.reason)) : 'Promesse rejetée';
+      diagConsoleErrors.push({
+        message: String(reason).slice(0, 260),
+        source: 'unhandledrejection',
+        at: new Date().toISOString()
+      });
+      if (diagConsoleErrors.length > 15) diagConsoleErrors.shift();
+    } catch (e) {}
+  });
+  if (typeof window.fetch === 'function') {
+    var origFetch = window.fetch;
+    window.fetch = function () {
+      var args = arguments;
+      var reqUrl = typeof args[0] === 'string' ? args[0] : (args[0] && args[0].url) || '';
+      var reqMethod = (args[1] && args[1].method) || (args[0] && args[0].method) || 'GET';
+      return origFetch.apply(this, args).then(function (res) {
+        if (res && res.status >= 400) {
+          try {
+            var u = new URL(reqUrl, window.location.href);
+            diagNetworkErrors.push({
+              method: String(reqMethod).toUpperCase().slice(0, 10),
+              url: (u.origin + u.pathname).slice(0, 220),
+              status: res.status,
+              at: new Date().toISOString()
+            });
+            if (diagNetworkErrors.length > 15) diagNetworkErrors.shift();
+          } catch (e) {}
+        }
+        return res;
+      });
+    };
+  }
+
   // ── Styles (Design System « Lumen ») ──────────────────────────────────────
   var style = document.createElement('style');
   style.textContent =
@@ -484,8 +534,26 @@
         }, delayMs);
       });
     } else if (e.data.type === 'luminae:open') {
-      // Demande de co-navigation alors que le widget est replié.
+      // Demande de co-navigation, d'appel ou de diagnostic alors que le widget est replié.
       if (!isOpen) toggle();
+    } else if (e.data.type === 'luminae:diagnostic_capture') {
+      try {
+        frame.contentWindow.postMessage(
+          {
+            type: 'luminae:diagnostic_data',
+            diagnostic: {
+              url: window.location.href,
+              user_agent: navigator.userAgent,
+              language: navigator.language || '',
+              screen: (window.screen ? window.screen.width + 'x' + window.screen.height : ''),
+              viewport: window.innerWidth + 'x' + window.innerHeight,
+              console_errors: diagConsoleErrors.slice(-15),
+              network_errors: diagNetworkErrors.slice(-15)
+            }
+          },
+          expectedOrigin
+        );
+      } catch (err) {}
     } else if (e.data.type === 'luminae:cobrowse_start') {
       isCobrowsing = true;
       cobrowseBar.style.display = 'flex';

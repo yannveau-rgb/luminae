@@ -15,6 +15,8 @@ import { Icon, type IconName } from '@/components/icons';
 import { MessageRow, htmlEnTexte } from './messages';
 import { CobrowseStage, type CobrowseViewport } from './cobrowse';
 import { AgentCallPanel, useAgentCall } from './call-panel';
+import { SupportDrawerTools } from './support-drawer-tools';
+import { formatTicketRef } from '@/lib/support-helpers';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
 import { playAgentNotificationSound } from '@/lib/browser-notify';
 
@@ -931,7 +933,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
             <div className="min-w-0 flex-1">
               {/* Le nom seul sur la première ligne : les badges ne l'écrasent plus. */}
-              <h2 className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</h2>
+              <div className="flex min-w-0 items-center gap-1.5">
+                <h2 className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</h2>
+                <span className="hidden shrink-0 rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500 sm:inline">
+                  {formatTicketRef(conv.ticket_number, conv.id)}
+                </span>
+              </div>
               <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 <StatusBadge status={conv.status} />
                 {peersViewing.length > 0 && (
@@ -1602,6 +1609,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   </div>
                 </section>
               )}
+
+            {/* Outils Support : ticket, priorité, SLA, snooze, tags, diagnostic, mémo client, fusion */}
+            <SupportDrawerTools
+              key={`${conv.id}-${visitor?.id ?? ''}`}
+              conv={conv}
+              visitor={visitor}
+              visitorHistory={visitorHistory}
+              onConversationUpdated={(fresh) => setConv(fresh)}
+              onVisitorNotesSaved={(notes) => setVisitor((v) => (v ? { ...v, notes } : v))}
+              onMerged={(targetId) => {
+                window.location.href = `/inbox/${targetId}`;
+              }}
+            />
 
             {/* Co-écran en direct */}
             {cobrowseStatus === 'active' && (

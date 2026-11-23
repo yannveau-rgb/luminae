@@ -7,6 +7,9 @@ import { notifyAgents } from '@/lib/notify';
 import { chatCompletion } from '@/lib/mistral';
 import { buildSummaryMessages } from '@/lib/ai-prompts';
 import { signAttachments } from '@/lib/storage';
+import { sendTranscriptEmail } from '@/lib/email-continuity';
+import { formatTicketRef, inferTagsHeuristic, sanitizeTags, SUPPORT_TAG_PRESETS } from '@/lib/support-helpers';
+import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment, Conversation, Message, VisitorContext } from '@/lib/types';
 
@@ -72,6 +75,12 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     // affichée (nom, dates) au lieu de disparaître.
     const visitorId = conv.visitor_id;
     async function loadVisitor() {
+      const withNotes = await db
+        .from('visitors')
+        .select('id, display_name, first_seen_at, last_seen_at, email, phone, company, subject, notes')
+        .eq('id', visitorId)
+        .maybeSingle();
+      if (!withNotes.error) return withNotes;
       const withContact = await db
         .from('visitors')
         .select('id, display_name, first_seen_at, last_seen_at, email, phone, company, subject')
@@ -201,7 +210,25 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
-    const { action, agent_id } = body as { action?: string; agent_id?: string };
+    const {
+      action,
+      agent_id,
+      priority,
+      snoozed_until,
+      tags,
+      notes,
+      target_conversation_id,
+      send_transcript
+    } = body as {
+      action?: string;
+      agent_id?: string;
+      priority?: string;
+      snoozed_until?: string | null;
+      tags?: unknown;
+      notes?: string;
+      target_conversation_id?: string;
+      send_transcript?: boolean;
+    };
 
     const db = supabaseAdmin();
     const { data: conv } = await db.from('conversations').select('*').eq('id', (await params).id).maybeSingle();
@@ -210,27 +237,173 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
 
     const now = new Date().toISOString();
+    const actorName = agent.full_name || agent.email;
+
+    async function insertTimelineEvent(conversationId: string, text: string) {
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: text,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) {
+        await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
+      }
+    }
+
+    // ── Actions dédiées hors update standard de conversation ──────────────────
+    if (action === 'save_visitor_notes') {
+      const cleanNotes = typeof notes === 'string' ? notes.trim().slice(0, 4000) : '';
+      const { error: nErr } = await db
+        .from('visitors')
+        .update({ notes: cleanNotes || null })
+        .eq('id', conv.visitor_id);
+      if (nErr) {
+        return NextResponse.json(
+          { error: 'Colonne notes indisponible : appliquez la migration 0019_support_suite.sql.' },
+          { status: 400 }
+        );
+      }
+      return NextResponse.json({ ok: true, notes: cleanNotes || null });
+    }
+
+    if (action === 'send_transcript') {
+      const { data: vis } = await db
+        .from('visitors')
+        .select('display_name, email')
+        .eq('id', conv.visitor_id)
+        .maybeSingle();
+      if (!vis?.email) {
+        return NextResponse.json({ error: 'Aucun e-mail renseigné pour ce visiteur.' }, { status: 400 });
+      }
+      const { data: pubMsgs } = await db
+        .from('messages')
+        .select('sender, content, created_at')
+        .eq('conversation_id', conv.id)
+        .eq('internal_note', false)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: true });
+      const result = await sendTranscriptEmail({
+        to: vis.email,
+        visitorName: vis.display_name,
+        ticketNumber: conv.ticket_number,
+        conversationId: conv.id,
+        messages: pubMsgs ?? []
+      });
+      if (!result.sent) {
+        return NextResponse.json(
+          {
+            error:
+              result.reason === 'not_configured'
+                ? 'Envoi e-mail non configuré (ajoutez RESEND_API_KEY dans Vercel).'
+                : 'Impossible d’envoyer la transcription par e-mail.'
+          },
+          { status: 503 }
+        );
+      }
+      await insertTimelineEvent(conv.id, `Transcription envoyée par e-mail à ${vis.email} par ${actorName}.`);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'merge') {
+      if (!isUuid(target_conversation_id) || target_conversation_id === conv.id) {
+        return NextResponse.json({ error: 'Conversation cible invalide.' }, { status: 400 });
+      }
+      const targetRes = await db
+        .from('conversations')
+        .select('id, visitor_id, ticket_number, merged_into_id')
+        .eq('id', target_conversation_id)
+        .maybeSingle();
+      const target = targetRes.error
+        ? (await db.from('conversations').select('id, visitor_id').eq('id', target_conversation_id).maybeSingle()).data
+        : targetRes.data;
+      if (!target) {
+        return NextResponse.json({ error: 'Conversation cible introuvable.' }, { status: 404 });
+      }
+      if (target.visitor_id !== conv.visitor_id || ('merged_into_id' in target && target.merged_into_id)) {
+        return NextResponse.json(
+          { error: 'Fusion impossible : la conversation cible doit appartenir au même visiteur et ne pas être déjà fusionnée.' },
+          { status: 400 }
+        );
+      }
+      await db
+        .from('messages')
+        .update({ conversation_id: target.id })
+        .eq('conversation_id', conv.id);
+
+      const sourceRef = formatTicketRef(conv.ticket_number, conv.id);
+      const targetTicketNum =
+        'ticket_number' in target && typeof target.ticket_number === 'number' ? target.ticket_number : null;
+      const targetRef = formatTicketRef(targetTicketNum, target.id);
+      await insertTimelineEvent(target.id, `Dossier ${sourceRef} fusionné dans cette conversation par ${actorName}.`);
+
+      const mergePatch: ConvUpdate = { status: 'resolved', resolved_at: now, updated_at: now, merged_into_id: target.id };
+      const { error: mErr } = await db.from('conversations').update(mergePatch).eq('id', conv.id);
+      if (mErr) {
+        await db.from('conversations').update({ status: 'resolved', resolved_at: now, updated_at: now }).eq('id', conv.id);
+      }
+      await insertTimelineEvent(conv.id, `Conversation fusionnée vers ${targetRef} par ${actorName}.`);
+      await broadcast('inbox:all', 'inbox:update', { conversation_id: target.id });
+      return NextResponse.json({ ok: true, merged_into_id: target.id });
+    }
+
     let patch: ConvUpdate;
+    let timelineText: string | null = null;
     switch (action) {
       case 'take':
-        patch = { status: 'assigned', assigned_agent_id: agent.id, updated_at: now };
+        patch = { status: 'assigned', assigned_agent_id: agent.id, snoozed_until: null, updated_at: now };
+        timelineText = `Prise en charge par ${actorName}.`;
         break;
       case 'assign': {
         if (!agent_id) {
           return NextResponse.json({ error: 'Agent cible manquant.' }, { status: 400 });
         }
-        const { data: target } = await db.from('agents').select('id').eq('id', agent_id).maybeSingle();
+        const { data: target } = await db.from('agents').select('id, full_name').eq('id', agent_id).maybeSingle();
         if (!target) {
           return NextResponse.json({ error: 'Agent introuvable.' }, { status: 404 });
         }
         patch = { status: 'assigned', assigned_agent_id: agent_id, updated_at: now };
+        timelineText = `Dossier transféré à ${target.full_name || 'un conseiller'} par ${actorName}.`;
+        break;
+      }
+      case 'set_priority': {
+        if (priority !== 'low' && priority !== 'normal' && priority !== 'urgent') {
+          return NextResponse.json({ error: 'Priorité invalide.' }, { status: 400 });
+        }
+        patch = { priority, updated_at: now };
+        const label = priority === 'urgent' ? 'Urgente' : priority === 'low' ? 'Basse' : 'Normale';
+        timelineText = `Priorité passée en ${label} par ${actorName}.`;
+        break;
+      }
+      case 'snooze': {
+        if (snoozed_until === null) {
+          patch = { snoozed_until: null, updated_at: now };
+          timelineText = `Mise en attente levée par ${actorName}.`;
+        } else if (typeof snoozed_until === 'string' && !Number.isNaN(Date.parse(snoozed_until))) {
+          patch = { snoozed_until, updated_at: now };
+          const dLabel = new Date(snoozed_until).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
+          timelineText = `Dossier mis en attente (Snooze) jusqu’au ${dLabel} par ${actorName}.`;
+        } else {
+          return NextResponse.json({ error: 'Date de rappel invalide.' }, { status: 400 });
+        }
+        break;
+      }
+      case 'set_tags': {
+        const cleanTags = sanitizeTags(tags);
+        patch = { tags: cleanTags, updated_at: now };
         break;
       }
       case 'resolve':
-        patch = { status: 'resolved', resolved_at: now, updated_at: now };
+        patch = { status: 'resolved', resolved_at: now, snoozed_until: null, updated_at: now };
+        timelineText = `Dossier résolu par ${actorName}.`;
         break;
       case 'reopen':
-        patch = { status: 'assigned', assigned_agent_id: agent.id, resolved_at: null, updated_at: now };
+        patch = { status: 'assigned', assigned_agent_id: agent.id, resolved_at: null, snoozed_until: null, updated_at: now };
+        timelineText = `Dossier réouvert par ${actorName}.`;
         break;
       case 'read':
         patch = { unread_count: 0, updated_at: now };
@@ -245,13 +418,81 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       if (summary) patch.summary = summary;
     }
 
-    const { data: fresh, error } = await db
+    // Auto-tagging IA à la résolution si aucun tag n'a encore été posé
+    if (action === 'resolve' && (!Array.isArray(conv.tags) || conv.tags.length === 0)) {
+      const { data: convMsgs } = await db
+        .from('messages')
+        .select('sender, content')
+        .eq('conversation_id', conv.id)
+        .eq('internal_note', false)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: true })
+        .limit(20);
+      const joined = (convMsgs ?? []).map((m) => `${m.sender}: ${m.content}`).join('\n').slice(0, 2000);
+      if (joined.trim()) {
+        let autoTags = inferTagsHeuristic(joined);
+        try {
+          const aiRaw = await chatCompletion(
+            [
+              {
+                role: 'system',
+                content: `Classe ce ticket support en 1 à 2 tags courts en français parmi : ${SUPPORT_TAG_PRESETS.join(', ')}. Réponds UNIQUEMENT par les tags séparés par des virgules, sans ponctuation ni explication.`
+              },
+              { role: 'user', content: joined }
+            ],
+            { temperature: 0, maxTokens: 30 }
+          );
+          const parsed = sanitizeTags(aiRaw.split(/[,;\n]+/));
+          if (parsed.length > 0) autoTags = parsed.slice(0, 3);
+        } catch {}
+        patch.tags = autoTags;
+      }
+    }
+
+    let { data: fresh, error } = await db
       .from('conversations')
       .update(patch)
       .eq('id', conv.id)
       .select('*')
       .single();
-    if (error) throw new Error(error.message);
+
+    // Dégradation gracieuse si la migration 0019 n'a pas encore été exécutée en base
+    if (error && (patch.snoozed_until !== undefined || patch.tags !== undefined || patch.priority !== undefined)) {
+      const fallbackPatch: ConvUpdate = { updated_at: now };
+      if (patch.status !== undefined) fallbackPatch.status = patch.status;
+      if (patch.assigned_agent_id !== undefined) fallbackPatch.assigned_agent_id = patch.assigned_agent_id;
+      if (patch.resolved_at !== undefined) fallbackPatch.resolved_at = patch.resolved_at;
+      if (patch.summary !== undefined) fallbackPatch.summary = patch.summary;
+      if (patch.unread_count !== undefined) fallbackPatch.unread_count = patch.unread_count;
+      const retry = await db.from('conversations').update(fallbackPatch).eq('id', conv.id).select('*').single();
+      fresh = retry.data;
+      error = retry.error;
+    }
+    if (error || !fresh) throw new Error(error?.message ?? 'Mise à jour impossible');
+
+    if (timelineText) {
+      await insertTimelineEvent(conv.id, timelineText);
+    }
+
+    if (action === 'resolve' && send_transcript) {
+      const { data: vis } = await db.from('visitors').select('display_name, email').eq('id', conv.visitor_id).maybeSingle();
+      if (vis?.email) {
+        const { data: pubMsgs } = await db
+          .from('messages')
+          .select('sender, content, created_at')
+          .eq('conversation_id', conv.id)
+          .eq('internal_note', false)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: true });
+        sendTranscriptEmail({
+          to: vis.email,
+          visitorName: vis.display_name,
+          ticketNumber: fresh.ticket_number,
+          conversationId: fresh.id,
+          messages: pubMsgs ?? []
+        }).catch(() => {});
+      }
+    }
 
     // Ne jamais diffuser le résumé IA interne ni assigned_agent_id sur le canal visiteur.
     await broadcast(`conv:${conv.id}`, 'conversation:update', {

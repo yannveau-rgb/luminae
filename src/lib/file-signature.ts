@@ -19,6 +19,7 @@ const SIGNATURES: Record<string, number[][]> = {
     [0x47, 0x49, 0x46, 0x38, 0x39, 0x61] // GIF89a
   ],
   'application/pdf': [[0x25, 0x50, 0x44, 0x46]], // %PDF
+  'video/webm': [[0x1a, 0x45, 0xdf, 0xa3]], // EBML / WebM
   // Formats Office modernes : archives ZIP.
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document': [
     [0x50, 0x4b, 0x03, 0x04],
@@ -81,6 +82,12 @@ export function verifierSignature(typeDeclare: string, bytes: Uint8Array): strin
 
   if (typeDeclare === 'image/webp') {
     return estWebp(bytes) ? null : 'Le contenu ne correspond pas à une image WEBP.';
+  }
+
+  if (typeDeclare === 'video/mp4') {
+    const ftyp = [0x66, 0x74, 0x79, 0x70];
+    const ok = bytes.length >= 8 && ftyp.every((o, i) => bytes[4 + i] === o);
+    return ok ? null : 'Le contenu ne correspond pas à une vidéo MP4.';
   }
 
   const attendues = SIGNATURES[typeDeclare];

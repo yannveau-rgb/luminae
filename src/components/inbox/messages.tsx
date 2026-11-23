@@ -498,6 +498,7 @@ function AttachmentList({ attachments, light }: { attachments: Attachment[]; lig
     <div className="mt-2 flex flex-wrap gap-1.5 first:mt-0">
       {attachments.map((a) => {
         const isImage = (a.mime_type ?? '').startsWith('image/');
+        const isVideo = (a.mime_type ?? '').startsWith('video/');
         if (isImage && a.url) {
           return (
             <a key={a.id} href={safeHref(a.url)} target="_blank" rel="noopener noreferrer" className="block">
@@ -508,6 +509,13 @@ function AttachmentList({ attachments, light }: { attachments: Attachment[]; lig
                 className="max-h-40 max-w-[220px] rounded-lg border border-black/10 object-cover"
               />
             </a>
+          );
+        }
+        if (isVideo && a.url) {
+          return (
+            <div key={a.id} className="w-full max-w-[300px] overflow-hidden rounded-lg border border-black/10 bg-ink-950">
+              <video src={a.url} controls playsInline preload="metadata" className="max-h-48 w-full" />
+            </div>
           );
         }
         return (

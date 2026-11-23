@@ -76,6 +76,17 @@ export async function POST(req: Request) {
         call_id: safeCallId,
         visitor_name: visitorName
       });
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Appel audio démarré avec ${visitorName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
       return NextResponse.json({ ok: true });
     }
 
@@ -130,6 +141,17 @@ export async function POST(req: Request) {
         call_id: safeCallId,
         visitor_name: visitorName
       });
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Partage d’écran complet démarré par ${visitorName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
       return NextResponse.json({ ok: true });
     }
 
@@ -138,6 +160,17 @@ export async function POST(req: Request) {
         call_id: safeCallId,
         visitor_name: visitorName
       });
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Partage d’écran arrêté par ${visitorName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
       return NextResponse.json({ ok: true });
     }
 
@@ -155,6 +188,17 @@ export async function POST(req: Request) {
         by: 'visitor',
         visitor_name: visitorName
       });
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Appel audio terminé par ${visitorName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
       return NextResponse.json({ ok: true });
     }
 

@@ -35,6 +35,7 @@ interface StatsPayload {
   previous: { conversations: number; escalated: number };
   daily: { date: string; count: number }[];
   intents?: IntentStat[];
+  topTags?: Array<{ tag: string; count: number; percentage: number }>;
 }
 
 const RANGES = [
@@ -538,6 +539,30 @@ export function StatsPanel() {
           ]}
         />
       </div>
+
+      {/* Top causes support (Tags manuels + auto-tagging IA) */}
+      {stats.topTags && stats.topTags.length > 0 && (
+        <Card className="space-y-3">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Top causes support (Tags)</h3>
+            <p className="text-xs text-ink-500">Classement des motifs sur la période sélectionnée</p>
+          </div>
+          <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+            {stats.topTags.map((t) => (
+              <div key={t.tag} className="rounded-xl border border-mist-200 bg-mist-50/70 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="truncate text-xs font-semibold text-ink">#{t.tag}</span>
+                  <span className="text-2xs font-semibold tabular-nums text-lagoon-700">{t.percentage} %</span>
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-mist-200">
+                  <div className="h-full rounded-full bg-lagoon-600" style={{ width: `${Math.max(4, t.percentage)}%` }} />
+                </div>
+                <p className="mt-1 text-2xs text-ink-500">{t.count} ticket{t.count > 1 ? 's' : ''}</p>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
 
       {/* Volume quotidien */}
       <DailyBarChart daily={daily} />

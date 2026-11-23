@@ -20,7 +20,8 @@ import { forwardRef } from 'react';
 import { Icon } from '@/components/icons';
 import { Skeleton } from '@/components/ui';
 import { cn, timeAgo } from '@/lib/utils';
-import type { ConversationStatus } from '@/lib/types';
+import { computeSlaStatus, formatTicketRef } from '@/lib/support-helpers';
+import type { ConversationPriority, ConversationStatus } from '@/lib/types';
 import { Avatar, StatusBadge, UnreadBadge } from './parts';
 
 export type ListTab = 'open' | 'resolved';
@@ -28,7 +29,12 @@ export type FilterSegment = 'all' | 'mine' | 'waiting' | 'bot' | 'resolved';
 
 export interface ListItem {
   id: string;
+  ticket_number?: number | null;
   status: ConversationStatus;
+  priority?: ConversationPriority;
+  snoozed_until?: string | null;
+  escalated_at?: string | null;
+  created_at?: string;
   visitor_name: string | null;
   assigned_name: string | null;
   unread_count: number;
@@ -288,6 +294,17 @@ export function ConversationRow({
   const unread = item.unread_count > 0;
   const name = item.visitor_name ?? 'Visiteur';
   const signal = sentimentSignal(item.last_message?.content);
+  const ticketRef = formatTicketRef(item.ticket_number, item.id);
+  const sla = item.created_at
+    ? computeSlaStatus({
+        status: item.status,
+        priority: item.priority,
+        escalated_at: item.escalated_at,
+        created_at: item.created_at,
+        snoozed_until: item.snoozed_until
+      })
+    : null;
+  const isSnoozed = Boolean(item.snoozed_until && new Date(item.snoozed_until).getTime() > Date.now());
   const prefix =
     item.last_message?.sender === 'agent' ? 'Vous : ' : item.last_message?.sender === 'bot' ? 'Bot : ' : '';
 
@@ -354,8 +371,30 @@ export function ConversationRow({
               <UnreadBadge count={item.unread_count} />
             </span>
 
-            <span className="mt-2 flex min-w-0 items-center gap-1.5">
+            <span className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
               <StatusBadge status={item.status} />
+              <span className="font-mono text-[10px] text-ink-400">{ticketRef}</span>
+              {item.priority === 'urgent' && (
+                <span className="inline-flex h-5 items-center rounded-md bg-coral-50 px-1.5 text-2xs font-semibold text-coral-600">
+                  P1 Urgent
+                </span>
+              )}
+              {isSnoozed && (
+                <span className="inline-flex h-5 items-center rounded-md bg-mist-100 px-1.5 text-2xs font-medium text-ink-500">
+                  En attente
+                </span>
+              )}
+              {sla && sla.level !== 'ok' && (
+                <span
+                  className={cn(
+                    'inline-flex h-5 items-center rounded-md px-1.5 text-2xs font-semibold tabular-nums',
+                    sla.level === 'breach' ? 'bg-coral-50 text-coral-600' : 'bg-sun-50 text-sun-700'
+                  )}
+                  title="Temps d'attente SLA"
+                >
+                  SLA {sla.label}
+                </span>
+              )}
               {typeof window !== 'undefined' &&
                 (() => {
                   try {

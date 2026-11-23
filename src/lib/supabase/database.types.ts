@@ -56,6 +56,7 @@ export type Database = {
           phone: string | null;
           company: string | null;
           subject: string | null;
+          notes: string | null;
           first_seen_at: string;
           last_seen_at: string;
         };
@@ -68,6 +69,7 @@ export type Database = {
           phone?: string | null;
           company?: string | null;
           subject?: string | null;
+          notes?: string | null;
           first_seen_at?: string;
           last_seen_at?: string;
         };
@@ -80,6 +82,7 @@ export type Database = {
           phone?: string | null;
           company?: string | null;
           subject?: string | null;
+          notes?: string | null;
           first_seen_at?: string;
           last_seen_at?: string;
         };
@@ -88,8 +91,14 @@ export type Database = {
       conversations: {
         Row: {
           id: string;
+          ticket_number: number | null;
           visitor_id: string;
           status: string;
+          priority: string;
+          snoozed_until: string | null;
+          tags: string[];
+          diagnostic: Json | null;
+          merged_into_id: string | null;
           assigned_agent_id: string | null;
           source_url: string | null;
           os: string | null;
@@ -104,8 +113,14 @@ export type Database = {
         };
         Insert: {
           id?: string;
+          ticket_number?: number | null;
           visitor_id: string;
           status?: string;
+          priority?: string;
+          snoozed_until?: string | null;
+          tags?: string[];
+          diagnostic?: Json | null;
+          merged_into_id?: string | null;
           assigned_agent_id?: string | null;
           source_url?: string | null;
           os?: string | null;
@@ -120,8 +135,14 @@ export type Database = {
         };
         Update: {
           id?: string;
+          ticket_number?: number | null;
           visitor_id?: string;
           status?: string;
+          priority?: string;
+          snoozed_until?: string | null;
+          tags?: string[];
+          diagnostic?: Json | null;
+          merged_into_id?: string | null;
           assigned_agent_id?: string | null;
           source_url?: string | null;
           os?: string | null;

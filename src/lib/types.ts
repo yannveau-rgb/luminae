@@ -1,6 +1,7 @@
 // Types partagés de Luminae (miroir du schéma Postgres).
 
 export type ConversationStatus = 'bot' | 'waiting' | 'assigned' | 'resolved';
+export type ConversationPriority = 'low' | 'normal' | 'urgent';
 export type MessageSender = 'visitor' | 'bot' | 'agent' | 'system';
 export type AgentRole = 'admin' | 'agent';
 export type CannedVisibility = 'personal' | 'shared';
@@ -33,14 +34,34 @@ export interface Visitor {
   phone?: string | null;
   company?: string | null;
   subject?: string | null;
+  /** Notes internes permanentes sur la fiche client (migration 0019). */
+  notes?: string | null;
   first_seen_at: string;
   last_seen_at: string;
 }
 
+export interface DiagnosticSnapshot {
+  captured_at: string;
+  url?: string;
+  user_agent?: string;
+  language?: string;
+  screen?: string;
+  viewport?: string;
+  console_errors?: Array<{ message: string; source?: string; at?: string }>;
+  network_errors?: Array<{ method?: string; url: string; status: number; at?: string }>;
+}
+
 export interface Conversation {
   id: string;
+  /** Numéro de dossier lisible (#LUM-1042, migration 0019). */
+  ticket_number?: number | null;
   visitor_id: string;
   status: ConversationStatus;
+  priority?: ConversationPriority;
+  snoozed_until?: string | null;
+  tags?: string[];
+  diagnostic?: DiagnosticSnapshot | null;
+  merged_into_id?: string | null;
   assigned_agent_id: string | null;
   source_url: string | null;
   os: string | null;

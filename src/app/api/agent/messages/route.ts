@@ -5,6 +5,7 @@ import { broadcast } from '@/lib/broadcast';
 import { origineEtrangere } from '@/lib/csrf';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { formatAgentPublicName } from '@/lib/cobrowse';
+import { sendReplyNotificationEmail } from '@/lib/email-continuity';
 import { signAttachments } from '@/lib/storage';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment } from '@/lib/types';
@@ -139,6 +140,30 @@ export async function POST(req: Request) {
       unread_count: fresh.unread_count
     });
     await broadcast('inbox:all', 'inbox:update', { conversation_id: fresh.id });
+
+    // Continuité par e-mail : si le visiteur a renseigné son e-mail et n'a pas été vu depuis > 2 min,
+    // on lui envoie la réponse avec un lien direct pour reprendre sa conversation (best-effort).
+    if (!internalNote && text) {
+      const { data: vis } = await db
+        .from('visitors')
+        .select('display_name, email, last_seen_at')
+        .eq('id', conv.visitor_id)
+        .maybeSingle();
+      if (vis?.email) {
+        const lastSeenMs = vis.last_seen_at ? new Date(vis.last_seen_at).getTime() : 0;
+        if (Date.now() - lastSeenMs > 2 * 60 * 1000) {
+          sendReplyNotificationEmail({
+            to: vis.email,
+            visitorName: vis.display_name,
+            agentName: publicAgentName,
+            ticketNumber: fresh.ticket_number,
+            conversationId: fresh.id,
+            replyText: text,
+            resumeUrl: fresh.source_url
+          }).catch(() => {});
+        }
+      }
+    }
 
     return NextResponse.json({ message: enriched, conversation: fresh });
   } catch (err) {

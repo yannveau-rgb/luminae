@@ -9,6 +9,7 @@
 
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
+import { VideoClipButton } from './video-clip-button';
 import { cn } from '@/lib/utils';
 import type { CannedResponse } from '@/lib/types';
 
@@ -89,6 +90,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
+
+  // Insertion rapide d'article du Centre d'aide (/kb)
+  const [kbOpen, setKbOpen] = useState(false);
+  const [kbQuery, setKbQuery] = useState('');
+  const [kbArticles, setKbArticles] = useState<Array<{ id: string; title: string; category: string | null }>>([]);
+  const [kbLoaded, setKbLoaded] = useState(false);
 
   // Liens et uploads
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -602,6 +609,77 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       )}
 
+      {/* Sélecteur d'article Centre d'aide (/kb) */}
+      {kbOpen && (
+        <div
+          role="dialog"
+          aria-label="Insérer un article du centre d’aide"
+          className="absolute inset-x-3 bottom-full z-20 mb-2 overflow-hidden rounded-xl border border-mist-300/80 bg-white shadow-panel animate-scale-in md:inset-x-4"
+        >
+          <div className="flex items-center gap-2 border-b border-mist-200 px-3 py-2">
+            <Icon name="knowledge" className="h-3.5 w-3.5 text-lagoon-600" />
+            <input
+              type="text"
+              autoFocus
+              value={kbQuery}
+              onChange={(e) => setKbQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') setKbOpen(false);
+              }}
+              placeholder="Rechercher un article du centre d’aide…"
+              className="w-full bg-transparent text-xs text-ink outline-none placeholder:text-ink-400"
+            />
+            <button
+              type="button"
+              onClick={() => setKbOpen(false)}
+              aria-label="Fermer"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-ink-400 hover:bg-mist-100"
+            >
+              <Icon name="close" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+          <ul className="max-h-52 divide-y divide-mist-100 overflow-y-auto">
+            {kbArticles
+              .filter((a) => !kbQuery.trim() || a.title.toLowerCase().includes(kbQuery.trim().toLowerCase()))
+              .slice(0, 10)
+              .map((art) => (
+                <li key={art.id}>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                      const url = `${origin}/aide#article-${art.id}`;
+                      const el = editorRef.current;
+                      if (el) {
+                        el.focus();
+                        const linkHtml = `<a href="${url}" target="_blank" rel="noopener noreferrer">${art.title}</a>&nbsp;`;
+                        document.execCommand('insertHTML', false, linkHtml);
+                        syncEmpty();
+                        saveDraft(el.innerHTML, (el.textContent ?? '').trim().length);
+                      }
+                      setKbOpen(false);
+                      setKbQuery('');
+                    }}
+                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-ink transition-colors hover:bg-lagoon-50"
+                  >
+                    <span className="truncate font-medium">{art.title}</span>
+                    {art.category && (
+                      <span className="shrink-0 rounded bg-mist-100 px-1.5 py-0.5 text-[10px] text-ink-500">
+                        {art.category}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              ))}
+            {kbArticles.length === 0 && (
+              <li className="px-3 py-4 text-center text-xs text-ink-400">
+                Aucun article publié dans la base de connaissances.
+              </li>
+            )}
+          </ul>
+        </div>
+      )}
+
       {/* Carte de rédaction moderne et aérée : en-tête mode/Copilot + zone texte + barre d'actions épurée */}
       <div
         onDragOver={(e) => {
@@ -777,6 +855,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <Icon name="paperclip" className="h-4 w-4" />
             </ToolButton>
 
+            <VideoClipButton
+              compact
+              disabled={uploading || sending}
+              onClipReady={(file) => {
+                const dt = new DataTransfer();
+                dt.items.add(file);
+                uploadFiles(dt.files);
+              }}
+              onError={(msg) => setUploadError(msg)}
+            />
+
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -799,6 +888,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               onClick={() => {
                 setQuery('');
                 setPickerOpen((o) => !o);
+                setKbOpen(false);
               }}
               aria-expanded={pickerOpen}
               className={cn(
@@ -809,6 +899,31 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             >
               <Icon name="canned" className="h-3.5 w-3.5" />
               <span className="hidden sm:inline">Modèles</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const next = !kbOpen;
+                setKbOpen(next);
+                setPickerOpen(false);
+                if (next && !kbLoaded) {
+                  setKbLoaded(true);
+                  fetch('/api/public/help-center', { cache: 'no-store' })
+                    .then((r) => (r.ok ? r.json() : null))
+                    .then((j) => j && setKbArticles(j.articles ?? []))
+                    .catch(() => {});
+                }
+              }}
+              aria-expanded={kbOpen}
+              className={cn(
+                'flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors',
+                kbOpen ? 'bg-lagoon-50 text-lagoon-700' : 'text-ink-600 hover:bg-mist-100 hover:text-ink'
+              )}
+              title="Insérer un lien vers un article du centre d’aide (/aide)"
+            >
+              <Icon name="knowledge" className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Article</span>
             </button>
 
             <button
