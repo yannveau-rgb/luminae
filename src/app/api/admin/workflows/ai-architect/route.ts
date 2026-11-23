@@ -1,6 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
-import { chatCompletion } from '@/lib/mistral';
+import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
+import { chatCompletion, describeAiError } from '@/lib/mistral';
 import type { VisualWorkflow, FlowNode, FlowEdge } from '@/lib/visual-workflow';
 
 export const dynamic = 'force-dynamic';
@@ -18,12 +20,20 @@ interface ChatMsg {
  * Si la demande est claire, génère le VisualWorkflow complet avec coordonnées (x, y).
  */
 export async function POST(request: Request) {
+  if (origineEtrangere(request)) {
+    return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
+  }
+  let adminId: string;
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
+    adminId = admin.id;
   } catch (err: unknown) {
     const error = err as { status?: number; message?: string };
     return NextResponse.json({ error: error.message ?? 'Accès refusé' }, { status: error.status ?? 403 });
   }
+
+  const limited = await enforce(AGENT_RULES.adminAi, request, adminId);
+  if (limited) return limited;
 
   const body = await request.json().catch(() => null);
   const messages: ChatMsg[] = Array.isArray(body?.messages) ? body.messages : [];
@@ -104,11 +114,11 @@ Si le workflow est prêt à être généré :
   }
 }
 
-TYPES DE NŒUDS AUTORISÉS :
-- 'trigger' : data.triggerType ('intent_detected' | 'message_received' | 'page_visited' | 'after_hours'), data.triggerValue, data.keywords
+TYPES DE NŒUDS AUTORISÉS (UNIQUEMENT ceux exécutés par le moteur) :
+- 'trigger' : data.triggerType ('intent_detected' | 'message_received' | 'page_visited' | 'after_hours'), data.triggerValue, data.keywords (ne jamais utiliser triggerValue='general_inquiry' sans keywords explicites)
 - 'message' : data.message
 - 'buttons' : data.question, data.options [{ id, label, targetNodeId }]
-- 'condition' : data.conditionType ('business_hours' | 'device' | 'cart_amount')
+- 'condition' : data.conditionType ('business_hours' | 'page_url'), data.conditionValue (si page_url). Les arêtes sortantes d'une condition DOIVENT utiliser sourceHandle: 'true' et sourceHandle: 'false'.
 - 'action' : data.actionType ('add_tag' | 'assign_agent' | 'add_internal_note' | 'suggest_call' | 'send_webhook' | 'resolve_conversation'), data.actionPayload
 
 Veille à ce que chaque option de bouton et chaque nœud soit correctement relié dans edges. Réponds toujours en français.`;
@@ -205,12 +215,7 @@ Veille à ce que chaque option de bouton et chaque nœud soit correctement reli�
     });
   } catch (err: unknown) {
     console.error('[ai-architect] Erreur:', err);
-    return NextResponse.json(
-      {
-        status: 'needs_clarification',
-        message: 'Pouvez-vous décrire plus précisément les étapes et les choix souhaités pour ce scénario ?'
-      },
-      { status: 200 }
-    );
+    const { status, message } = describeAiError(err);
+    return NextResponse.json({ error: message }, { status });
   }
 }

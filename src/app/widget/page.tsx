@@ -1463,12 +1463,43 @@ export default function WidgetPage() {
                 ? m.content.replace(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[+\d\s.-]{6,25})\)/g, '$1')
                 : m.content;
 
+            // Détecte les choix de nœuds `buttons` de workflow (« • Libellé ») pour les rendre cliquables.
+            const rawLines = !m.content_html && m.sender === 'bot' && displayText ? displayText.split('\n') : [];
+            const workflowChoices: string[] = [];
+            const nonChoiceLines: string[] = [];
+            for (const line of rawLines) {
+              const trimmedLine = line.trim();
+              if (trimmedLine.startsWith('• ') && trimmedLine.length > 2 && trimmedLine.length <= 90) {
+                workflowChoices.push(trimmedLine.slice(2).trim());
+              } else {
+                nonChoiceLines.push(line);
+              }
+            }
+            const hasClickableChoices = workflowChoices.length >= 2;
+            const visibleBodyText = hasClickableChoices ? nonChoiceLines.join('\n').trim() : displayText;
+
             return (
               <MessageRow key={m.id} bot={m.sender === 'bot'} accent={accent} name={formatAgentPublicName(m.agent_name)}>
                 {m.content_html ? (
                   <div className="rich-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(m.content_html) }} />
                 ) : (
-                  displayText
+                  visibleBodyText
+                )}
+
+                {hasClickableChoices && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {workflowChoices.map((choice) => (
+                      <button
+                        key={choice}
+                        type="button"
+                        disabled={sending || Boolean(incident?.enabled && incident?.pause_new_messages)}
+                        onClick={() => send(choice)}
+                        className="inline-flex items-center rounded-xl border border-lagoon-300 bg-white px-3 py-1.5 text-left text-[11px] font-semibold text-lagoon-700 shadow-sm transition hover:border-lagoon-500 hover:bg-lagoon-50 active:scale-[0.99] disabled:opacity-40"
+                      >
+                        {choice}
+                      </button>
+                    ))}
+                  </div>
                 )}
 
                 {markdownLinks.length > 0 && (

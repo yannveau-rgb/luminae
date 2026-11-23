@@ -358,7 +358,6 @@ export function WorkflowsPanel() {
               <option value="intent_detected">Intention spécifique détectée par l’IA</option>
               <option value="page_visited">Visite d’une page (/panier, /tarifs)</option>
               <option value="after_hours">Hors horaires d’ouverture</option>
-              <option value="conversation_escalated">Escalade vers un conseiller</option>
             </select>
 
             {editingWf.trigger === 'intent_detected' && (
