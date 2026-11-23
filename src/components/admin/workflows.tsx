@@ -448,7 +448,7 @@ export function WorkflowsPanel() {
                       {act.type === 'send_message' && 'Message automatique'}
                       {act.type === 'add_tag' && 'Taguer la conversation'}
                       {act.type === 'add_internal_note' && 'Note interne privée'}
-                      {act.type === 'suggest_call' && 'Appel Quicktalk'}
+                      {act.type === 'suggest_call' && 'Appel téléphonique'}
                       {act.type === 'send_webhook' && 'Webhook'}
                     </span>
 

@@ -259,7 +259,7 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
         title: '✨ Offre Pro (149€/mois)',
         position: { x: 420, y: 480 },
         data: {
-          message: 'La formule Pro (149€/mois) offre des agents illimités, la téléphonie VoIP Quicktalk, les intégrations e-commerce et le Copilot IA.'
+          message: 'La formule Pro (149€/mois) offre des agents illimités, le bouton d’appel direct, les webhooks avancés et le Copilot IA.'
         }
       },
       {

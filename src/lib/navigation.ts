@@ -160,7 +160,7 @@ export const NAV_GROUPS: NavGroup[] = [
       {
         key: 'integrations',
         label: 'Intégrations',
-        description: 'Connexions aux outils externes : téléphonie (Quicktalk), Slack/Discord et webhooks.',
+        description: 'Connexions aux outils externes : téléphonie, Slack/Discord et webhooks.',
         icon: 'integrations'
       },
       {

@@ -8,7 +8,7 @@
 
 import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, SkeletonCard, inputCls } from './parts';
-import { Notice, Switch } from '@/components/ui';
+import { Switch } from '@/components/ui';
 import { Icon } from '@/components/icons';
 
 export interface TelephonySettings {
@@ -29,8 +29,8 @@ export interface SlackIntegrationSettings {
 }
 
 const DEFAULT_TELEPHONY: TelephonySettings = {
-  enabled: true,
-  phone_number: '+33 1 89 00 00 00',
+  enabled: false,
+  phone_number: '',
   quicktalk_url: '',
   button_label: 'Appeler un conseiller',
   widget_display: 'both',
@@ -75,7 +75,7 @@ export function IntegrationsPanel() {
       body: JSON.stringify({ section: 'telephony', data: telephony })
     });
     if (res.ok) {
-      setNotice({ kind: 'ok', text: 'Paramètres Quicktalk & Téléphonie enregistrés avec succès.' });
+      setNotice({ kind: 'ok', text: 'Paramètres de téléphonie enregistrés avec succès.' });
     } else {
       setNotice({ kind: 'error', text: 'Impossible d’enregistrer la configuration.' });
     }
@@ -104,7 +104,7 @@ export function IntegrationsPanel() {
       <div className="animate-fade-in space-y-5">
         <SectionHeader
           title="Intégrations & Connecteurs"
-          description="Connectez Luminae à votre téléphonie (Quicktalk), vos alertes d’équipe (Slack / Discord) et vos automatisations (Zapier, Make, Webhooks)."
+          description="Connectez Luminae à votre téléphonie (appel direct), vos alertes d’équipe (Slack / Discord) et vos automatisations (Zapier, Make, Webhooks)."
         />
         <SkeletonCard rows={3} />
         <SkeletonCard rows={3} />
@@ -116,7 +116,7 @@ export function IntegrationsPanel() {
     <div className="animate-fade-in space-y-5">
       <SectionHeader
         title="Intégrations & Connecteurs"
-        description="Connectez Luminae à votre téléphonie (Quicktalk), vos alertes d’équipe (Slack / Discord) et vos automatisations (Zapier, Make, Webhooks)."
+        description="Connectez Luminae à votre téléphonie (appel direct), vos alertes d’équipe (Slack / Discord) et vos automatisations (Zapier, Make, Webhooks)."
       />
 
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
@@ -135,7 +135,7 @@ export function IntegrationsPanel() {
           }`}
         >
           <Icon name="phone" className="h-3.5 w-3.5" />
-          <span>Téléphonie (Quicktalk)</span>
+          <span>Téléphonie &amp; Appel</span>
           {telephony.enabled && (
             <span className="rounded-full bg-white/20 px-1.5 text-2xs">Actif</span>
           )}
@@ -219,14 +219,14 @@ export function IntegrationsPanel() {
                 </div>
 
                 <Field
-                  label="Lien ou URL Web Quicktalk (Optionnel)"
-                  hint="Si vous utilisez la Webapp / Dialer Quicktalk (ex: https://app.quicktalk.com/call/...)"
+                  label="Lien d’appel web ou page de rappel (Optionnel)"
+                  hint="URL de votre standard web ou page de prise de rendez-vous téléphonique (ex: https://...)"
                 >
                   <input
                     className={inputCls}
                     value={telephony.quicktalk_url}
                     onChange={(e) => setTelephony({ ...telephony, quicktalk_url: e.target.value })}
-                    placeholder="https://app.quicktalk.com/..."
+                    placeholder="https://..."
                   />
                 </Field>
 
@@ -266,13 +266,6 @@ export function IntegrationsPanel() {
               </div>
             </div>
           </Card>
-
-          {/* Encadré d'information Quicktalk */}
-          <Notice kind="info" title="À propos de Quicktalk (Groupe Ringover)">
-            <p className="mt-0.5">
-              Quicktalk est la solution de téléphonie d&apos;entreprise française souveraine pour centraliser vos appels. En renseignant votre numéro ou lien Quicktalk, les appels de vos visiteurs sont directement dirigés vers vos conseillers connectés.
-            </p>
-          </Notice>
 
           <div className="flex justify-end pt-2">
             <SaveButton busy={busy} />
