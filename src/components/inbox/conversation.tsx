@@ -168,7 +168,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const lastMsgIdRef = useRef<string | null>(null);
   const isAtBottomRef = useRef(true);
   const [unreadWhileScrolled, setUnreadWhileScrolled] = useState(0);
-  const clientKeyByIdRef = useRef<Map<string, string>>(new Map());
+  const [clientKeys, setClientKeys] = useState<Record<string, string>>({});
 
   const scrollToBottom = useCallback(() => {
     listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
@@ -522,7 +522,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       const j = await res.json();
       if (j.message?.id) {
         // Clé React stable : évite de détruire/recréer le nœud DOM (double animation)
-        clientKeyByIdRef.current.set(j.message.id, tempId);
+        setClientKeys((prev) => ({ ...prev, [j.message.id]: tempId }));
         setMessages((ms) => {
           const withoutTemp = ms.filter((m) => m.id !== tempId);
           if (withoutTemp.some((m) => m.id === j.message.id)) {
@@ -1119,7 +1119,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               Boolean(next.internal_note) === Boolean(m.internal_note) &&
               Math.abs(new Date(next.created_at).getTime() - new Date(m.created_at).getTime()) < 120_000;
 
-            const stableKey = clientKeyByIdRef.current.get(m.id) ?? m.id;
+            const stableKey = clientKeys[m.id] ?? m.id;
             return (
               <div key={stableKey} className="animate-msg-in">
                 {newDay && m.created_at && <DayDivider iso={m.created_at} />}
