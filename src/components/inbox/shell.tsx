@@ -23,7 +23,6 @@ import { AdminWorkspace } from '@/components/admin/workspace';
 import { WorkspaceSidebar } from '@/components/workspace-sidebar';
 import { CommandBar } from '@/components/command-bar';
 import { Icon } from '@/components/icons';
-import { FlowTabBar, type FlowTab } from '@/components/liquid';
 import { resolveTab, type AdminTabKey, type NavKey } from '@/lib/navigation';
 import {
   getNotificationPermission,
@@ -464,21 +463,6 @@ export function InboxShell({
     }
   }
 
-  // Barre d'onglets mobile : les quatre destinations les plus fréquentes, le
-  // reste passe par « Plus » (tiroir complet). Masquée pendant une conversation
-  // ouverte, où elle gênerait le composeur et le clavier, et pour un conseiller,
-  // qui n'a qu'une destination.
-  const FLOW_KEYS = ['overview', 'inbox', 'stats', 'bot'] as const;
-  const flowTabs: FlowTab[] = [
-    { key: 'overview', label: 'Vue d’ensemble', icon: 'overview' },
-    { key: 'inbox', label: 'Conversations', icon: 'inbox', badge: counts.waiting },
-    { key: 'stats', label: 'Analyses', icon: 'stats' },
-    { key: 'bot', label: 'Agent IA', icon: 'agent' },
-    { key: 'more', label: 'Toutes les rubriques', icon: 'menu', action: true }
-  ];
-  const flowActive = (FLOW_KEYS as readonly string[]).includes(currentView) ? currentView : 'more';
-  const showFlowBar = isAdmin && !(currentView === 'inbox' && selectedId) && !mobileMenuOpen;
-
   return (
     <div className="flex h-[100dvh] w-screen overflow-hidden bg-mist-100">
       {/* Backdrop Mobile Drawer */}
@@ -523,9 +507,7 @@ export function InboxShell({
             <aside
               className={cn(
                 'flex w-full shrink-0 flex-col border-r border-mist-200 bg-white md:w-[280px] lg:w-[300px] xl:w-[320px]',
-                selectedId ? 'hidden md:flex' : 'flex',
-                // Place réservée sous la liste pour la barre d'onglets flottante.
-                showFlowBar && 'pb-[calc(84px+env(safe-area-inset-bottom))] md:pb-0'
+                selectedId ? 'hidden md:flex' : 'flex'
               )}
             >
               {/* En-tête : titre, réponses rapides, notifications */}
@@ -721,24 +703,33 @@ export function InboxShell({
           </>
         ) : (
           /* ── Espace d'administration : un seul rendu pour tous les écrans ────── */
-          <main
-            className={cn(
-              'caustic-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto',
-              showFlowBar &&
-                'pb-[calc(84px+env(safe-area-inset-bottom))] max-md:[--flow-offset:calc(84px+env(safe-area-inset-bottom))] md:pb-0'
-            )}
-          >
-            {/* En-tête mobile collant : le contenu défile dessous, d'où le verre. */}
-            <div className="liquid-glass sticky top-0 z-10 flex items-center gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 py-2 md:hidden">
+          <main className="caustic-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
+            {/* En-tête mobile collant : menu + retour direct aux conversations en 1 clic. */}
+            <div className="liquid-glass sticky top-0 z-10 flex items-center justify-between gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 py-2 md:hidden">
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setMobileMenuOpen(true)}
+                  className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-mist"
+                  aria-label="Ouvrir le menu de navigation"
+                >
+                  <Icon name="menu" className="h-4 w-4" />
+                </button>
+                <span className="font-display text-ui font-semibold text-ink">Luminae</span>
+              </div>
               <button
                 type="button"
-                onClick={() => setMobileMenuOpen(true)}
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-mist"
-                aria-label="Ouvrir le menu de navigation"
+                onClick={() => switchNav('inbox')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-white/90 px-2.5 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:bg-mist-100 hover:text-ink"
               >
-                <Icon name="menu" className="h-4 w-4" />
+                <Icon name="arrow-left" className="h-3.5 w-3.5" />
+                <span>Conversations</span>
+                {counts.waiting > 0 && (
+                  <span className="rounded-full bg-coral px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                    {counts.waiting}
+                  </span>
+                )}
               </button>
-              <span className="font-display text-ui font-semibold text-ink">Luminae</span>
             </div>
 
             <AdminWorkspace
@@ -749,20 +740,6 @@ export function InboxShell({
           </main>
         )}
       </div>
-
-      {showFlowBar && (
-        <div
-          className="pointer-events-none fixed inset-x-0 bottom-0 z-40 animate-slide-up px-4 md:hidden"
-          style={{ paddingBottom: 'calc(env(safe-area-inset-bottom) + 10px)' }}
-        >
-          <FlowTabBar
-            className="pointer-events-auto mx-auto w-full max-w-[420px]"
-            tabs={flowTabs}
-            active={flowActive}
-            onSelect={(key) => (key === 'more' ? setMobileMenuOpen(true) : switchNav(key as NavKey))}
-          />
-        </div>
-      )}
 
       {cannedOpen && <CannedPanel agent={agent} variant="modal" onClose={() => setCannedOpen(false)} />}
 

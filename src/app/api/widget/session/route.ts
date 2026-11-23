@@ -1,15 +1,17 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { broadcast } from '@/lib/broadcast';
 import { teamAvailability } from '@/lib/business-hours';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
+import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
 import {
   extractAnonymousAuthUserId,
   loadVisitorMessages,
   projectVisitorConversation
 } from '@/lib/widget-messages';
-import type { WidgetSettings } from '@/lib/types';
+import type { VisitorContext, WidgetSettings } from '@/lib/types';
 
 /**
  * POST /api/widget/session
@@ -21,7 +23,11 @@ export async function POST(req: Request) {
   try {
     const authUserId = await extractAnonymousAuthUserId(req);
     const body = await req.json().catch(() => ({}));
-    const { token, forceNewConversation } = body as { token?: string; forceNewConversation?: boolean };
+    const { token, forceNewConversation, context } = body as {
+      token?: string;
+      forceNewConversation?: boolean;
+      context?: Partial<VisitorContext>;
+    };
     if (!isUuid(token)) {
       return NextResponse.json({ error: 'Token visiteur invalide.' }, { status: 400 });
     }
@@ -95,6 +101,43 @@ export async function POST(req: Request) {
     let messages: any[] = [];
     const feedback: Record<string, string> = {};
     if (active) {
+      // Suivi d'URL temps réel façon HubSpot sur navigation multi-pages (rechargement complet) :
+      // si le visiteur rouvre le widget sur une nouvelle page, on journalise immédiatement
+      // le changement d'URL dans le fil sans attendre son prochain message.
+      const parsedUrl = typeof context?.url === 'string' ? parseHttpUrl(context.url) : null;
+      if (parsedUrl && parsedUrl.pathname !== '/widget') {
+        const cleanUrl = parsedUrl.toString();
+        if (cleanUrl !== active.source_url) {
+          const eventText = formatNavigationEvent(cleanUrl, context?.title);
+          await db
+            .from('conversations')
+            .update({ source_url: cleanUrl, updated_at: new Date().toISOString() })
+            .eq('id', active.id);
+          active.source_url = cleanUrl;
+
+          const { data: navMsg } = await db
+            .from('messages')
+            .insert({
+              conversation_id: active.id,
+              sender: 'system',
+              content: eventText
+            })
+            .select('*')
+            .single();
+
+          if (navMsg) {
+            await broadcast(`conv:${active.id}`, 'message:new', navMsg);
+          }
+          await broadcast(`conv:${active.id}`, 'conversation:update', {
+            id: active.id,
+            source_url: cleanUrl
+          });
+          await broadcast('inbox:all', 'inbox:update', {
+            conversation_id: active.id
+          });
+        }
+      }
+
       messages = await loadVisitorMessages(active.id);
 
       const botIds = messages.filter((m) => m.sender === 'bot').map((m) => m.id);
