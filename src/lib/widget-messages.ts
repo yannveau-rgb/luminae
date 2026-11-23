@@ -54,21 +54,25 @@ export async function extractAnonymousAuthUserId(req: Request): Promise<string |
  */
 export async function loadVisitorMessages(conversationId: string): Promise<any[]> {
   const db = supabaseAdmin();
-  const { data: msgsDesc } = await db
+  const { data: msgsDesc, error: msgsErr } = await db
     .from('messages')
-    .select('id, conversation_id, sender, sender_agent_id, content, content_html, edited_at, created_at')
+    .select('id, conversation_id, sender, agent_id, content, content_html, edited_at, created_at')
     .eq('conversation_id', conversationId)
     .is('deleted_at', null)
     .neq('internal_note', true)
     .order('created_at', { ascending: false })
     .limit(200);
 
+  if (msgsErr) {
+    console.error('[widget-messages] loadVisitorMessages', msgsErr.message);
+  }
+
   let messages: any[] = msgsDesc ? [...msgsDesc].reverse() : [];
   if (messages.length === 0) return messages;
 
   const ids = messages.map((m) => m.id);
   const agentIds = Array.from(
-    new Set(messages.map((m) => m.sender_agent_id).filter((id): id is string => Boolean(id)))
+    new Set(messages.map((m) => m.agent_id).filter((id): id is string => Boolean(id)))
   );
 
   const [{ data: atts }, { data: agents }] = await Promise.all([
@@ -96,7 +100,7 @@ export async function loadVisitorMessages(conversationId: string): Promise<any[]
 
   messages = messages.map((m) => ({
     ...m,
-    agent_name: m.sender_agent_id ? (agentNameById.get(m.sender_agent_id) ?? null) : null,
+    agent_name: m.agent_id ? (agentNameById.get(m.agent_id) ?? null) : null,
     attachments: byMsg.get(m.id) ?? []
   }));
 

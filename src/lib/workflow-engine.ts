@@ -191,7 +191,10 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
       const kws = triggerNode.data.keywords ?? [];
 
       let trigMatch = false;
-      if (tType === 'intent_detected' && tVal && detectedIntent.id === tVal) {
+      // `general_inquiry` est le repli par défaut de `classifyConversationIntent` :
+      // ne jamais le déclencher sans correspondance explicite sur les mots-clés
+      // (sinon un ancien workflow CSAT déjà enregistré en base capture toutes les questions).
+      if (tType === 'intent_detected' && tVal && tVal !== 'general_inquiry' && detectedIntent.id === tVal) {
         trigMatch = true;
       } else if (tType === 'after_hours' && isOffline) {
         trigMatch = true;
@@ -204,7 +207,7 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
       if (kws.length > 0) {
         const hasKw = kws.some((kw) => normMsg.includes(kw.toLowerCase().trim()));
         if (hasKw) trigMatch = true;
-        else if (tType === 'message_received') trigMatch = false;
+        else if (tType === 'message_received' || tVal === 'general_inquiry') trigMatch = false;
       }
 
       if (trigMatch) {
