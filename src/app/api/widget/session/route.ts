@@ -1,22 +1,15 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { signAttachments } from '@/lib/storage';
+import { teamAvailability } from '@/lib/business-hours';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { isUuid } from '@/lib/utils';
-import type { Attachment, WidgetSettings } from '@/lib/types';
-
-/** Extrait et valide l'identifiant de session anonyme Supabase éventuel. */
-async function extractAuthUserId(req: Request): Promise<string | null> {
-  const authHeader = req.headers.get('authorization');
-  if (!authHeader?.startsWith('Bearer ')) return null;
-  const jwt = authHeader.slice(7).trim();
-  if (!jwt) return null;
-  const db = supabaseAdmin();
-  const { data: { user }, error } = await db.auth.getUser(jwt);
-  if (error || !user) return null;
-  return user.id;
-}
+import {
+  extractAnonymousAuthUserId,
+  loadVisitorMessages,
+  projectVisitorConversation
+} from '@/lib/widget-messages';
+import type { WidgetSettings } from '@/lib/types';
 
 /**
  * POST /api/widget/session
@@ -26,7 +19,7 @@ async function extractAuthUserId(req: Request): Promise<string | null> {
  */
 export async function POST(req: Request) {
   try {
-    const authUserId = await extractAuthUserId(req);
+    const authUserId = await extractAnonymousAuthUserId(req);
     const body = await req.json().catch(() => ({}));
     const { token } = body;
     if (!isUuid(token)) {
@@ -89,7 +82,7 @@ export async function POST(req: Request) {
     // Conversation active (non résolue) ?
     const { data: conv } = await db
       .from('conversations')
-      .select('*')
+      .select('id, status, resolved_at, source_url')
       .eq('visitor_id', visitor.id)
       .order('created_at', { ascending: false })
       .limit(1)
@@ -98,31 +91,9 @@ export async function POST(req: Request) {
     const active = conv && conv.status !== 'resolved' ? conv : null;
 
     let messages: any[] = [];
-    let feedback: Record<string, string> = {};
+    const feedback: Record<string, string> = {};
     if (active) {
-      const { data: msgs } = await db
-        .from('messages')
-        .select('*')
-        .eq('conversation_id', active.id)
-        .is('deleted_at', null)
-        .neq('internal_note', true)
-        .order('created_at', { ascending: true });
-      messages = msgs ?? [];
-
-      // Pièces jointes signées (ex. capture envoyée par un agent).
-      const ids = messages.map((m) => m.id);
-      if (ids.length > 0) {
-        const { data: atts } = await db.from('attachments').select('*').in('message_id', ids);
-        if (atts && atts.length > 0) {
-          const signed = await signAttachments(atts as Attachment[]);
-          const byMsg = new Map<string, (Attachment & { url: string | null })[]>();
-          for (const a of signed) {
-            if (!a.message_id) continue;
-            (byMsg.get(a.message_id) ?? byMsg.set(a.message_id, []).get(a.message_id)!).push(a);
-          }
-          messages = messages.map((m) => ({ ...m, attachments: byMsg.get(m.id) ?? [] }));
-        }
-      }
+      messages = await loadVisitorMessages(active.id);
 
       const botIds = messages.filter((m) => m.sender === 'bot').map((m) => m.id);
       if (botIds.length > 0) {
@@ -140,6 +111,16 @@ export async function POST(req: Request) {
 
     // Identifiant du canal Realtime
     const conversationId = active?.id ?? randomUUID();
+
+    // Disponibilité réelle de l'équipe (horaires + jours fériés + absences)
+    let availability: { open: boolean; waitPhrase: string } = { open: true, waitPhrase: '' };
+    try {
+      const avail = await teamAvailability();
+      availability = {
+        open: avail.open && avail.availableAgents.length > 0,
+        waitPhrase: avail.waitPhrase
+      };
+    } catch {}
 
     // Configuration téléphonie & Quicktalk assainie
     const rawTel = store.telephony && typeof store.telephony === 'object' ? (store.telephony as Record<string, unknown>) : null;
@@ -164,6 +145,19 @@ export async function POST(req: Request) {
 
     const prechat = store.prechat && typeof store.prechat === 'object' ? store.prechat : null;
     const triggers = Array.isArray(store.triggers) ? store.triggers : null;
+    const rawIncident = store.incident && typeof store.incident === 'object' ? (store.incident as Record<string, unknown>) : null;
+    const incident = rawIncident?.enabled
+      ? {
+          enabled: true,
+          title: typeof rawIncident.title === 'string' && rawIncident.title.trim() ? rawIncident.title.trim().slice(0, 120) : 'Incident en cours',
+          message:
+            typeof rawIncident.message === 'string' && rawIncident.message.trim()
+              ? rawIncident.message.trim().slice(0, 400)
+              : 'Nous rencontrons actuellement un incident technique. Nos équipes travaillent au rétablissement du service.',
+          severity: rawIncident.severity === 'critical' ? 'critical' : 'warning',
+          pause_new_messages: Boolean(rawIncident.pause_new_messages)
+        }
+      : null;
 
     return NextResponse.json({
       visitorId: visitor.id,
@@ -172,7 +166,9 @@ export async function POST(req: Request) {
       telephony,
       prechat,
       triggers,
-      conversation: active,
+      availability,
+      incident,
+      conversation: projectVisitorConversation(active),
       messages,
       feedback,
       conversationId

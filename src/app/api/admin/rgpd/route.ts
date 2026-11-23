@@ -56,15 +56,29 @@ export async function POST(req: Request) {
         // Suppression complète : fichiers Storage, compte Auth anonyme et cascade SQL
         await eraseVisitorById(visitorId);
       } else {
-        // Anonymisation stricte (nom, coordonnées et révocation du compte Auth anonyme)
+        // Anonymisation stricte (nom, toutes les coordonnées personnelles et révocation du compte Auth anonyme)
         const { data: v } = await db.from('visitors').select('auth_user_id').eq('id', visitorId).maybeSingle();
-        await db
+        const { error: anonErr } = await db
           .from('visitors')
           .update({
             display_name: 'Visiteur anonymisé (Droit à l’oubli RGPD)',
+            email: null,
+            phone: null,
+            company: null,
+            subject: null,
             auth_user_id: null
           })
           .eq('id', visitorId);
+        if (anonErr) {
+          // Repli minimal si une ancienne base n'a pas encore la migration 0017.
+          await db
+            .from('visitors')
+            .update({
+              display_name: 'Visiteur anonymisé (Droit à l’oubli RGPD)',
+              auth_user_id: null
+            })
+            .eq('id', visitorId);
+        }
         if (v?.auth_user_id) {
           await db.auth.admin.deleteUser(v.auth_user_id).catch(() => {});
         }

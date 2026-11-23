@@ -4,6 +4,7 @@ import { escalateConversation } from '@/lib/bot-engine';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
+import { loadVisitorMessages } from '@/lib/widget-messages';
 import type { BotSettings, VisitorContext } from '@/lib/types';
 
 /**
@@ -70,21 +71,15 @@ export async function POST(req: Request) {
       await escalateConversation(conv as any, settings as BotSettings, 'explicit');
     }
 
-    const [{ data: fresh }, { data: messages }] = await Promise.all([
+    const [{ data: fresh }, messages] = await Promise.all([
       db.from('conversations').select('id, status').eq('id', conv.id).single(),
-      db
-        .from('messages')
-        .select('*')
-        .eq('conversation_id', conv.id)
-        .is('deleted_at', null)
-        .neq('internal_note', true)
-        .order('created_at', { ascending: true })
+      loadVisitorMessages(conv.id)
     ]);
     if (!fresh) return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     return NextResponse.json({
       conversationId: fresh.id,
       status: fresh.status,
-      messages: messages ?? []
+      messages
     });
   } catch (err: any) {
     console.error('[widget/escalate]', err);

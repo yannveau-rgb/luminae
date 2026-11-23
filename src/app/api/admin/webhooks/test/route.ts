@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { safeFetch } from '@/lib/ssrf';
 import crypto from 'crypto';
 
@@ -7,12 +9,20 @@ export const dynamic = 'force-dynamic';
 
 /** POST /api/admin/webhooks/test — Envoie un ping de test vers l'URL spécifiée avec signature HMAC. */
 export async function POST(request: Request) {
+  if (origineEtrangere(request)) {
+    return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
+  }
+  let adminId: string;
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
+    adminId = admin.id;
   } catch (err: unknown) {
     const error = err as { status?: number; message?: string };
     return NextResponse.json({ error: error.message ?? 'Accès refusé' }, { status: error.status ?? 403 });
   }
+
+  const limited = await enforce(AGENT_RULES.adminOutbound, request, adminId);
+  if (limited) return limited;
 
   const body = await request.json().catch(() => null);
   const { url, secret } = body ?? {};
@@ -44,7 +54,7 @@ export async function POST(request: Request) {
       headers: {
         'Content-Type': 'application/json',
         'User-Agent': 'Luminae-Webhook-Bot/2.0',
-        'X-Luminae-Signature': signature,
+        ...(signature ? { 'X-Luminae-Signature': `sha256=${signature}` } : {}),
         'X-Luminae-Event': 'test.ping'
       },
       body: payloadString

@@ -187,27 +187,49 @@ export function InboxShell({
       await supabase.realtime.setAuth(accessToken);
       if (disposed) return;
 
+      // Debounce 1,5 s sur inbox:update : évite une tempête de 300+ requêtes simultanées
+      // lors d'un pic de charge (panne / afflux massif de visiteurs).
+      let inboxDebounce: ReturnType<typeof setTimeout> | null = null;
+      const scheduleInboxReload = () => {
+        if (inboxDebounce) clearTimeout(inboxDebounce);
+        inboxDebounce = setTimeout(() => {
+          inboxDebounce = null;
+          if (!disposed) load(tab === 'resolved');
+        }, 1500);
+      };
+
+      // Anti-spam notifications : au plus 1 alerte sonore/navigateur toutes les 5 s.
+      let lastNotifAlertAt = 0;
+
       // Canaux privés : voir `src/lib/broadcast.ts`.
       inbox = supabase.channel('inbox:all', { config: { private: true } });
-      inbox.on('broadcast', { event: 'inbox:update' }, () => load(tab === 'resolved')).subscribe();
+      inbox.on('broadcast', { event: 'inbox:update' }, scheduleInboxReload).subscribe();
 
       perso = supabase.channel(`agent:${agent.id}`, { config: { private: true } });
       perso
         .on('broadcast', { event: 'notification:new' }, ({ payload }: { payload: AppNotification }) => {
           setNotifs((n) => [payload, ...n.filter((x) => x.id !== payload.id)]);
-          playNotificationSound();
-          showBrowserNotification({
-            title: payload.title,
-            body: payload.body,
-            url: payload.conversation_id ? `/inbox/${payload.conversation_id}` : '/inbox',
-            onClick: () => {
-              if (payload.conversation_id) {
-                router.push(`/inbox/${payload.conversation_id}`);
+          const now = Date.now();
+          if (now - lastNotifAlertAt >= 5000) {
+            lastNotifAlertAt = now;
+            playNotificationSound();
+            showBrowserNotification({
+              title: payload.title,
+              body: payload.body,
+              url: payload.conversation_id ? `/inbox/${payload.conversation_id}` : '/inbox',
+              onClick: () => {
+                if (payload.conversation_id) {
+                  router.push(`/inbox/${payload.conversation_id}`);
+                }
               }
-            }
-          });
+            });
+          }
         })
         .subscribe();
+
+      return () => {
+        if (inboxDebounce) clearTimeout(inboxDebounce);
+      };
     })();
 
     return () => {
@@ -215,7 +237,7 @@ export function InboxShell({
       if (inbox) supabase.removeChannel(inbox);
       if (perso) supabase.removeChannel(perso);
     };
-  }, [supabase, agent.id, tab, load, selectedId, router]);
+  }, [supabase, agent.id, tab, load, router]);
 
   // Synchronisation continue réactive (filet de sécurité en complément du Realtime)
   useEffect(() => {

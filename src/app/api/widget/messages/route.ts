@@ -1,30 +1,20 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
-import { runBotPipeline } from '@/lib/bot-engine';
+import { escalateConversation, runBotPipeline } from '@/lib/bot-engine';
 import { evaluateWorkflows } from '@/lib/workflow-engine';
 import { notifyAgents } from '@/lib/notify';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
+import { extractAnonymousAuthUserId, loadVisitorMessages } from '@/lib/widget-messages';
+import { signAttachments } from '@/lib/storage';
 import type { Database } from '@/lib/supabase/database.types';
-import type { VisitorContext } from '@/lib/types';
+import type { Attachment, BotSettings, Conversation, VisitorContext } from '@/lib/types';
 
 type ConvRow = Database['public']['Tables']['conversations']['Row'];
 
 export const maxDuration = 60;
-
-/** Extrait et valide l'identifiant de session anonyme Supabase éventuel. */
-async function extractAuthUserId(req: Request): Promise<string | null> {
-  const authHeader = req.headers.get('authorization');
-  if (!authHeader?.startsWith('Bearer ')) return null;
-  const jwt = authHeader.slice(7).trim();
-  if (!jwt) return null;
-  const db = supabaseAdmin();
-  const { data: { user }, error } = await db.auth.getUser(jwt);
-  if (error || !user) return null;
-  return user.id;
-}
 
 /**
  * POST /api/widget/messages
@@ -33,16 +23,36 @@ async function extractAuthUserId(req: Request): Promise<string | null> {
  */
 export async function POST(req: Request) {
   try {
-    const authUserId = await extractAuthUserId(req);
+    const authUserId = await extractAnonymousAuthUserId(req);
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, content, context } = body as {
+    const { token, conversationId, content, context, attachments } = body as {
       token?: string;
       conversationId?: string;
       content?: string;
       context?: VisitorContext;
+      attachments?: Array<{
+        storage_path: string;
+        file_name: string;
+        mime_type: string;
+        size_bytes: number;
+      }>;
     };
 
-    const text = (content ?? '').toString().trim().slice(0, 2000);
+    const pendingAttachments = Array.isArray(attachments)
+      ? attachments
+          .filter(
+            (a) =>
+              a &&
+              typeof a.storage_path === 'string' &&
+              typeof a.file_name === 'string' &&
+              typeof a.mime_type === 'string' &&
+              typeof a.size_bytes === 'number'
+          )
+          .slice(0, 3)
+      : [];
+
+    const rawText = (content ?? '').toString().trim().slice(0, 2000);
+    const text = rawText || (pendingAttachments.length > 0 ? '📎 Pièce jointe' : '');
     if (!isUuid(token) || !text) {
       return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
     }
@@ -53,6 +63,22 @@ export async function POST(req: Request) {
     if (limited) return limited;
 
     const db = supabaseAdmin();
+
+    // Mode Incident avec pause des nouveaux messages : bloque proprement avant
+    // toute création de conversation ou appel IA Mistral lors d'une panne massive.
+    const { data: settingsInc } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
+    const incStore =
+      settingsInc?.suggestions && typeof settingsInc.suggestions === 'object' && !Array.isArray(settingsInc.suggestions)
+        ? (settingsInc.suggestions as Record<string, unknown>)
+        : null;
+    const inc = incStore?.incident && typeof incStore.incident === 'object' ? (incStore.incident as Record<string, unknown>) : null;
+    if (inc?.enabled && inc?.pause_new_messages) {
+      const incMsg =
+        typeof inc.message === 'string' && inc.message.trim()
+          ? inc.message.trim()
+          : 'Incident en cours : la messagerie est momentanément suspendue pendant le rétablissement du service.';
+      return NextResponse.json({ error: incMsg, incident: true }, { status: 503 });
+    }
     // Pas d'auth_user_id dans l'upsert : il écraserait un rattachement existant.
     // On ne le pose que s'il est vide (voir plus bas).
     const visitorPayload: Record<string, any> = { token, last_seen_at: new Date().toISOString() };
@@ -141,7 +167,29 @@ export async function POST(req: Request) {
       .single();
     if (msgErr) throw new Error(msgErr.message);
 
-    await broadcast(`conv:${conv.id}`, 'message:new', msg);
+    // Rattacher les pièces jointes préalablement téléversées pour cette conversation.
+    let signedMsgAttachments: (Attachment & { url: string | null })[] = [];
+    const safePrefix = `conversations/${conv.id}/`;
+    const validAtts = pendingAttachments.filter((a) => a.storage_path.startsWith(safePrefix));
+    if (validAtts.length > 0) {
+      const { data: insertedAtts } = await db
+        .from('attachments')
+        .insert(
+          validAtts.map((a) => ({
+            message_id: msg.id,
+            storage_path: a.storage_path,
+            file_name: a.file_name.slice(0, 120),
+            mime_type: a.mime_type.slice(0, 100),
+            size_bytes: a.size_bytes
+          }))
+        )
+        .select('*');
+      if (insertedAtts && insertedAtts.length > 0) {
+        signedMsgAttachments = await signAttachments(insertedAtts as Attachment[]);
+      }
+    }
+
+    await broadcast(`conv:${conv.id}`, 'message:new', { ...msg, attachments: signedMsgAttachments });
     await broadcast(`conv:${conv.id}`, 'conversation:update', { id: conv.id, status: conv.status });
 
     // Tout message du visiteur rafraîchit la boîte de réception. L'ancienne
@@ -210,23 +258,29 @@ export async function POST(req: Request) {
           }).eq('id', conv.id);
           await broadcast(`conv:${conv.id}`, 'conversation:update', {
             id: conv.id,
+            status: 'assigned'
+          });
+          await broadcast(`conv:internal:${conv.id}`, 'conversation:update', {
+            id: conv.id,
             assigned_agent_id: wfResult.assignedAgentId,
             status: 'assigned'
           });
           conv.status = 'assigned';
           conv.assigned_agent_id = wfResult.assignedAgentId;
-        } else {
-          const escalatedAt = new Date().toISOString();
-          await db.from('conversations').update({
-            status: 'waiting',
-            escalated_at: escalatedAt
-          }).eq('id', conv.id);
-          await broadcast(`conv:${conv.id}`, 'conversation:update', {
-            id: conv.id,
-            status: 'waiting',
-            escalated_at: escalatedAt
-          });
-          conv.status = 'waiting';
+        } else if (conv.status === 'bot') {
+          // Délègue à escalateConversation() pour bénéficier des horaires, du routage,
+          // des alertes Slack/Webhooks et du résumé IA proactif.
+          const { data: botSettingsRow } = await db.from('bot_settings').select('*').eq('id', 1).maybeSingle();
+          await escalateConversation(conv as unknown as Conversation, botSettingsRow as BotSettings, 'explicit');
+          const { data: postEsc } = await db
+            .from('conversations')
+            .select('status, assigned_agent_id')
+            .eq('id', conv.id)
+            .maybeSingle();
+          if (postEsc) {
+            conv.status = postEsc.status;
+            conv.assigned_agent_id = postEsc.assigned_agent_id;
+          }
         }
       } else if (wfResult.resolved) {
         await db.from('conversations').update({
@@ -265,22 +319,15 @@ export async function POST(req: Request) {
     }
 
     // Statut à jour (l'escalade a pu passer la conversation en « waiting »).
-    const { data: fresh } = await db.from('conversations').select('id, status').eq('id', conv.id).single();
-
-    const { data: latestDesc } = await db
-      .from('messages')
-      .select('*')
-      .eq('conversation_id', conv.id)
-      .is('deleted_at', null)
-      .neq('internal_note', true)
-      .order('created_at', { ascending: false })
-      .limit(200);
-    const latestMsgs = latestDesc ? [...latestDesc].reverse() : null;
+    const [{ data: fresh }, latestMsgs] = await Promise.all([
+      db.from('conversations').select('id, status').eq('id', conv.id).single(),
+      loadVisitorMessages(conv.id)
+    ]);
 
     return NextResponse.json({
       conversationId: conv.id,
       status: fresh?.status ?? conv.status,
-      messages: latestMsgs ?? [msg],
+      messages: latestMsgs.length > 0 ? latestMsgs : [msg],
       suggestCall: wfSuggestCall
     });
   } catch (err: any) {

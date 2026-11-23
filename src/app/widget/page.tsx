@@ -20,8 +20,9 @@ import {
   TypingDots
 } from '@/components/widget/parts';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { sanitizeHtml } from '@/lib/sanitize';
 import { playVisitorMessageSound } from '@/lib/browser-notify';
-import { formatAgentPublicName } from '@/lib/cobrowse';
+import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 
 interface UiAttachment {
   id: string;
@@ -170,6 +171,21 @@ export default function WidgetPage() {
     button_label?: string;
     widget_display?: string;
   } | null>(null);
+  const [availability, setAvailability] = useState<{ open: boolean; waitPhrase: string } | null>(null);
+  const [incident, setIncident] = useState<{
+    enabled: boolean;
+    title: string;
+    message: string;
+    severity: 'warning' | 'critical';
+    pause_new_messages: boolean;
+  } | null>(null);
+  const [pendingAttachments, setPendingAttachments] = useState<
+    Array<{ storage_path: string; file_name: string; mime_type: string; size_bytes: number; url: string | null }>
+  >([]);
+  const [uploadingFile, setUploadingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const statusRef = useRef<Status>('bot');
+  const sendingRef = useRef(false);
 
   // Assistance en direct / Co-navigation (DOM Co-browsing RGPD)
   const [cobrowseModalOpen, setCobrowseModalOpen] = useState(false);
@@ -203,6 +219,23 @@ export default function WidgetPage() {
   useEffect(() => {
     soundMutedRef.current = soundMuted;
   }, [soundMuted]);
+
+  useEffect(() => {
+    statusRef.current = status;
+  }, [status]);
+
+  // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing).
+  useEffect(() => {
+    if (!rgpdModalOpen && !cobrowseModalOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (rgpdModalOpen && !rgpdBusy) setRgpdModalOpen(false);
+        if (cobrowseModalOpen && !cobrowseBusy) setCobrowseModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rgpdModalOpen, rgpdBusy, cobrowseModalOpen, cobrowseBusy]);
 
   // Libère le micro et le MediaRecorder si le widget est démonté en cours d'enregistrement.
   useEffect(() => {
@@ -333,6 +366,9 @@ export default function WidgetPage() {
 
   const refreshMessages = useCallback(async () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    // Une conversation résolue reste affichée pour permettre le CSAT et la lecture :
+    // ne jamais l'écraser par le tableau vide renvoyé par /api/widget/session.
+    if (statusRef.current === 'resolved') return;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     if (accessTokenRef.current) {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
@@ -347,15 +383,20 @@ export default function WidgetPage() {
         const data = await res.json();
         if (data.telephony) setTelephony(data.telephony);
         if (data.prechat) setPrechat(data.prechat);
-        if (data.messages) {
+        if (data.availability) setAvailability(data.availability);
+        setIncident(data.incident ?? null);
+        if (data.conversation && Array.isArray(data.messages)) {
           setMessages((prev) => {
-            if (data.messages.length > prev.length) {
-              const last = data.messages[data.messages.length - 1];
+            const serverMsgs = data.messages as UiMessage[];
+            if (serverMsgs.length > prev.filter((m) => !m.failed && !m.id.startsWith('sys_rgpd_')).length) {
+              const last = serverMsgs[serverMsgs.length - 1];
               if ((last?.sender === 'bot' || last?.sender === 'agent') && !soundMutedRef.current) {
                 playVisitorMessageSound();
               }
             }
-            return data.messages;
+            // Conserver les messages locaux en échec et les confirmations synthétiques RGPD.
+            const preserved = prev.filter((m) => m.failed || m.id.startsWith('sys_rgpd_'));
+            return preserved.length > 0 ? [...serverMsgs, ...preserved] : serverMsgs;
           });
         }
         if (data.feedback) setFeedbacks(data.feedback);
@@ -399,6 +440,8 @@ export default function WidgetPage() {
         setSettings(data.settings);
         if (data.telephony) setTelephony(data.telephony);
         if (data.prechat) setPrechat(data.prechat);
+        if (data.availability) setAvailability(data.availability);
+        setIncident(data.incident ?? null);
         if (data.triggers) {
           postToParent({ type: 'luminae:triggers', triggers: data.triggers });
         }
@@ -450,35 +493,27 @@ export default function WidgetPage() {
           }
         }
       } else if (e.data.type === 'luminae:cobrowse_viewport_sync') {
-        // Envoi du viewport assaini (+ résumé DOM wireframe RGPD) vers l'agent en temps réel
+        // Envoi du viewport assaini (+ résumé DOM wireframe RGPD) exclusivement via le serveur
+        // (garantit le masquage RGPD et évite d'autoriser INSERT libre du visiteur sur conv:{id}).
         if (conversationId && isCobrowsing) {
+          const safeTitle = typeof e.data.title === 'string' ? maskSensitiveText(e.data.title) : '';
+          const safeElements = Array.isArray(e.data.elementsSummary)
+            ? sanitizeElementsSummary(e.data.elementsSummary)
+            : undefined;
           const vp = {
             url: e.data.url,
-            title: e.data.title,
+            title: safeTitle,
             scrollX: e.data.scrollX,
             scrollY: e.data.scrollY,
             viewportWidth: e.data.viewportWidth,
             viewportHeight: e.data.viewportHeight,
             docWidth: e.data.docWidth,
             docHeight: e.data.docHeight,
-            ...(Array.isArray(e.data.elementsSummary) ? { elementsSummary: e.data.elementsSummary.slice(0, 60) } : {})
+            ...(safeElements ? { elementsSummary: safeElements } : {})
           };
 
-          // 1. Envoi direct ultra-fluide via le WebSocket Supabase Realtime actif
-          if (channelRef.current) {
-            try {
-              channelRef.current.send({
-                type: 'broadcast',
-                event: 'cobrowse:viewport',
-                payload: vp
-              });
-            } catch {}
-          }
-
-          // 2. Copie assainie côté serveur, au plus toutes les 3 s : elle sert de
-          //    secours si le WebSocket est coupé, sans épuiser le quota.
           const nowMs = Date.now();
-          if (nowMs - lastCobrowseSyncRef.current < 3000) return;
+          if (nowMs - lastCobrowseSyncRef.current < 1200) return;
           lastCobrowseSyncRef.current = nowMs;
           fetch('/api/widget/cobrowse', {
             method: 'POST',
@@ -640,17 +675,60 @@ export default function WidgetPage() {
     if (phase === 'ready') scrollBottom();
   }, [phase, messages.length, scrollBottom]);
 
+  async function onPickFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !conversationId) return;
+    if (pendingAttachments.length >= 3) {
+      setActionError('Maximum 3 pièces jointes par message.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setActionError('Fichier trop volumineux (max 5 Mo).');
+      return;
+    }
+    setUploadingFile(true);
+    setActionError(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      form.append('token', tokenRef.current);
+      form.append('conversationId', conversationId);
+      const res = await fetch('/api/widget/attachments', { method: 'POST', body: form });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.attachment) {
+        setActionError(data.error || 'Le fichier n’a pas pu être envoyé.');
+        return;
+      }
+      setPendingAttachments((prev) => [...prev, data.attachment]);
+    } catch {
+      setActionError('Erreur réseau lors de l’envoi du fichier.');
+    } finally {
+      setUploadingFile(false);
+    }
+  }
+
   async function send(content: string) {
     const text = content.trim();
-    if (!text || sending) return;
+    const attsToSend = pendingAttachments;
+    if ((!text && attsToSend.length === 0) || sending || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
+    setActionError(null);
     setInput('');
+    setPendingAttachments([]);
     const tempId = `tmp-${Date.now()}`;
     const optimistic: UiMessage = {
       id: tempId,
       sender: 'visitor',
-      content: text,
+      content: text || '📎 Pièce jointe',
       created_at: new Date().toISOString(),
+      attachments: attsToSend.map((a, idx) => ({
+        id: `tmp-att-${idx}`,
+        url: a.url,
+        file_name: a.file_name,
+        mime_type: a.mime_type
+      })),
       temp: true
     };
     setMessages((prev) => [...prev, optimistic]);
@@ -669,11 +747,17 @@ export default function WidgetPage() {
           conversationId,
           content: text,
           token: tokenRef.current,
-          context: contextRef.current
+          context: contextRef.current,
+          ...(attsToSend.length > 0 ? { attachments: attsToSend } : {})
         })
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 429 && typeof data.error === 'string') {
+          setActionError(data.error);
+        }
+        throw new Error(data.error || 'Échec de l’envoi');
+      }
       if (data.conversationId && data.conversationId !== conversationId) {
         setConversationId(data.conversationId);
       }
@@ -687,6 +771,7 @@ export default function WidgetPage() {
     } catch {
       setMessages((prev) => prev.map((m) => (m.id === tempId ? { ...m, failed: true } : m)));
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -738,6 +823,11 @@ export default function WidgetPage() {
   }
 
   async function restartConversation() {
+    if (isCobrowsing) {
+      setIsCobrowsing(false);
+      setCobrowseModalOpen(false);
+      postToParent({ type: 'luminae:cobrowse_stop' });
+    }
     const newToken = uuid();
     tokenRef.current = newToken;
     try {
@@ -748,6 +838,11 @@ export default function WidgetPage() {
     setFeedbacks({});
     setStatus('bot');
     setConversationStarted(false);
+    setVisitorName(null);
+    setPrechatDismissed(false);
+    setNameDismissed(false);
+    setActionError(null);
+    setStreamingBotText('');
     setCsatRating(null);
     setCsatComment('');
     setCsatSent(false);
@@ -961,18 +1056,19 @@ export default function WidgetPage() {
     );
   }
 
-  const quicktalkSafe = telephony?.quicktalk_url ? safeHref(telephony.quicktalk_url) : '#';
+  const quicktalkSafe = telephony?.quicktalk_url ? safeHref(telephony.quicktalk_url) : undefined;
   const callHref =
-    quicktalkSafe !== '#'
+    quicktalkSafe
       ? quicktalkSafe
       : telephony?.phone_number
         ? `tel:${telephony.phone_number.replace(/[\s.-]/g, '')}`
-        : '#';
+        : undefined;
+  const isTeamOffline = availability ? !availability.open : false;
   const showPrechat =
     Boolean(prechat?.enabled) &&
     !visitorName &&
     !prechatDismissed &&
-    (prechat?.mode === 'always' || status === 'waiting');
+    (prechat?.mode === 'always' || isTeamOffline || status === 'waiting');
 
   return (
     <div className={cn('flex min-h-[100dvh] w-full items-center justify-center bg-mist-100', isEmbedded ? 'p-0' : 'p-0 sm:p-4 md:p-6')}>
@@ -1006,10 +1102,10 @@ export default function WidgetPage() {
         </div>
 
         <div className="flex items-center gap-1.5">
-          {telephony?.enabled && callHref !== '#' && telephony.widget_display !== 'action_card' && (
+          {telephony?.enabled && callHref && telephony.widget_display !== 'action_card' && (
             <a
               href={callHref}
-              target={quicktalkSafe !== '#' ? '_blank' : undefined}
+              target={quicktalkSafe ? '_blank' : undefined}
               rel="noopener noreferrer"
               aria-label="Appeler notre équipe"
               title={`Appeler notre équipe : ${telephony.phone_number || ''}`}
@@ -1077,6 +1173,22 @@ export default function WidgetPage() {
         </div>
       </header>
 
+      {/* ── Bandeau Mode Incident (activable en 1 clic depuis l'Admin) ───────── */}
+      {incident?.enabled && (
+        <div
+          role="alert"
+          className={cn(
+            'shrink-0 border-b px-4 py-2.5 text-xs leading-relaxed',
+            incident.severity === 'critical'
+              ? 'border-coral-300 bg-coral-50 text-coral-600'
+              : 'border-sun-300 bg-sun-50 text-ink'
+          )}
+        >
+          <p className="font-bold">{incident.title}</p>
+          <p className="mt-0.5 text-[11px] opacity-90">{incident.message}</p>
+        </div>
+      )}
+
       {/* ── Fil de messages & Accueil ────────────────────────────────────────── */}
       <div className="flex-1 overflow-y-auto px-4 py-4" aria-live="polite">
         <div className="space-y-3.5">
@@ -1091,12 +1203,16 @@ export default function WidgetPage() {
                 {settings.welcome_message}
               </p>
               <div className="mt-2.5 inline-flex items-center gap-1 rounded-full bg-lagoon-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-lagoon-700">
-                <span className="h-1.5 w-1.5 rounded-full bg-lagoon-500 animate-pulse" />
-                <span>Temps de réponse moyen : 10 secondes</span>
+                <span className={`h-1.5 w-1.5 rounded-full ${isTeamOffline ? 'bg-sun-500' : 'bg-lagoon-500 animate-pulse'}`} />
+                <span>
+                  {isTeamOffline
+                    ? 'Assistant IA disponible 24/7 · Équipe hors horaires'
+                    : 'Assistant IA instantané · Conseillers disponibles'}
+                </span>
               </div>
 
               {/* Bouton d'appel téléphonique rapide si activé */}
-              {telephony?.enabled && callHref !== '#' && telephony.widget_display !== 'header' && (
+              {telephony?.enabled && callHref && telephony.widget_display !== 'header' && (
                 <div className="mt-3.5 flex items-center justify-between rounded-xl border border-lagoon-200 bg-lagoon-50/60 p-2.5 text-left">
                   <div className="flex items-center gap-2.5 min-w-0">
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lagoon-100 text-sm text-lagoon-700">
@@ -1109,7 +1225,7 @@ export default function WidgetPage() {
                   </div>
                   <a
                     href={callHref}
-                    target={quicktalkSafe !== '#' ? '_blank' : undefined}
+                    target={quicktalkSafe ? '_blank' : undefined}
                     rel="noopener noreferrer"
                     className="shrink-0 rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-lagoon-700"
                   >
@@ -1290,6 +1406,33 @@ export default function WidgetPage() {
                     style={{ background: m.failed ? '#E25C4A' : accent }}
                   >
                     {m.content}
+                    {m.attachments && m.attachments.length > 0 && (
+                      <div className="mt-2 flex flex-wrap gap-1.5">
+                        {m.attachments.map((a) =>
+                          (a.mime_type ?? '').startsWith('image/') && a.url ? (
+                            <a key={a.id} href={a.url} target="_blank" rel="noopener noreferrer">
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={a.url}
+                                alt={a.file_name ?? 'image'}
+                                className="max-h-36 max-w-[180px] rounded-lg border border-white/30 object-cover"
+                              />
+                            </a>
+                          ) : (
+                            <a
+                              key={a.id}
+                              href={a.url ?? '#'}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-1 text-[10.5px] font-medium text-white hover:bg-white/25"
+                            >
+                              <span>📎</span>
+                              <span className="max-w-[140px] truncate">{a.file_name ?? 'Fichier'}</span>
+                            </a>
+                          )
+                        )}
+                      </div>
+                    )}
                     {m.failed && <p className="mt-1 text-[10.5px] text-white/85">Échec de l’envoi — votre message est conservé.</p>}
                   </div>
                   {m.failed && (
@@ -1308,17 +1451,24 @@ export default function WidgetPage() {
 
             const markdownLinks =
               !m.content_html && m.content
-                ? Array.from(m.content.matchAll(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[^\s)]+)\)/g))
-                    .map((match) => ({ label: match[1], url: safeHref(match[2]) ?? '' }))
+                ? Array.from(m.content.matchAll(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[+\d\s.-]{6,25})\)/g))
+                    .map((match) => ({
+                      label: match[1],
+                      url: match[2].startsWith('tel:') ? match[2].replace(/\s+/g, '') : (safeHref(match[2]) ?? '')
+                    }))
                     .filter((lnk) => Boolean(lnk.url))
                 : [];
+            const displayText =
+              markdownLinks.length > 0 && m.content
+                ? m.content.replace(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[+\d\s.-]{6,25})\)/g, '$1')
+                : m.content;
 
             return (
               <MessageRow key={m.id} bot={m.sender === 'bot'} accent={accent} name={formatAgentPublicName(m.agent_name)}>
                 {m.content_html ? (
-                  <div className="rich-content" dangerouslySetInnerHTML={{ __html: m.content_html }} />
+                  <div className="rich-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(m.content_html) }} />
                 ) : (
-                  m.content
+                  displayText
                 )}
 
                 {markdownLinks.length > 0 && (
@@ -1607,11 +1757,53 @@ export default function WidgetPage() {
           </div>
         )}
 
+        {pendingAttachments.length > 0 && (
+          <div className="mb-1.5 flex flex-wrap gap-1.5">
+            {pendingAttachments.map((a, idx) => (
+              <span
+                key={a.storage_path}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-2 py-1 text-[10.5px] font-medium text-ink-700"
+              >
+                <span className="max-w-[130px] truncate">📎 {a.file_name}</span>
+                <button
+                  type="button"
+                  aria-label={`Retirer ${a.file_name}`}
+                  onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
+                  className="text-ink-400 hover:text-coral-600"
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+          </div>
+        )}
+
         <div className="flex items-end gap-2">
+          <input
+            ref={fileInputRef}
+            type="file"
+            className="hidden"
+            accept="image/png,image/jpeg,image/webp,image/gif,application/pdf,.txt,.csv,.doc,.docx"
+            onChange={onPickFile}
+          />
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={uploadingFile || sending || pendingAttachments.length >= 3}
+            aria-label="Joindre un fichier"
+            title="Joindre une image ou un document (max 5 Mo)"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-mist-300 bg-white text-ink-500 transition hover:bg-mist hover:text-ink disabled:opacity-40"
+          >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+            </svg>
+          </button>
+
           <div className="relative min-w-0 flex-1">
             <textarea
               value={input}
               maxLength={2000}
+              disabled={Boolean(incident?.enabled && incident?.pause_new_messages)}
               onChange={(e) => onInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -1621,9 +1813,11 @@ export default function WidgetPage() {
               }}
               rows={Math.min(4, Math.max(1, input.split('\n').length))}
               placeholder={
-                status === 'resolved'
-                  ? 'Conversation terminée — écrivez pour rouvrir'
-                  : 'Écrivez votre message…'
+                incident?.enabled && incident?.pause_new_messages
+                  ? 'Messagerie momentanément en pause pendant l’incident…'
+                  : status === 'resolved'
+                    ? 'Conversation terminée — écrivez pour rouvrir'
+                    : 'Écrivez votre message…'
               }
               aria-label="Votre message"
               className="max-h-32 w-full resize-none rounded-xl border border-mist-300 bg-mist-50/50 px-3.5 py-2.5 text-xs leading-relaxed text-ink outline-none transition focus:border-lagoon-400 focus:bg-white focus:ring-2 focus:ring-lagoon-400/20"
@@ -1668,7 +1862,12 @@ export default function WidgetPage() {
 
           <button
             onClick={() => send(input)}
-            disabled={!input.trim() || sending}
+            disabled={
+              Boolean(incident?.enabled && incident?.pause_new_messages) ||
+              (!input.trim() && pendingAttachments.length === 0) ||
+              sending ||
+              uploadingFile
+            }
             aria-label="Envoyer le message"
             className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-bubble transition hover:opacity-90 disabled:opacity-40"
             style={{ background: accent }}
@@ -1688,7 +1887,7 @@ export default function WidgetPage() {
           Propulsé par <span className="font-display font-bold text-ink-700">Luminae</span> · IA souveraine Mistral (UE)
         </p>
         <p className="mt-0.5">
-          {settings?.privacy_url && safeHref(settings.privacy_url) !== '#' && (
+          {settings?.privacy_url && safeHref(settings.privacy_url) && (
             <>
               <a
                 href={safeHref(settings.privacy_url)}

@@ -115,10 +115,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       }
     }
 
-    const botIds = messages.filter((m) => m.sender === 'bot').map((m) => m.id);
-    let feedback: Record<string, string> = {};
-    if (botIds.length > 0) {
-      const { data: fb } = await db.from('message_feedback').select('message_id, value').in('message_id', botIds);
+    // Charger les feedbacks pour tous les messages (bot 👍/👎 ET CSAT rattaché au dernier message agent/visiteur).
+    const feedback: Record<string, string> = {};
+    if (msgIds.length > 0) {
+      const { data: fb } = await db.from('message_feedback').select('message_id, value').in('message_id', msgIds);
       for (const f of fb ?? []) feedback[f.message_id] = f.value;
     }
 
@@ -202,7 +202,13 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       .single();
     if (error) throw new Error(error.message);
 
+    // Ne jamais diffuser le résumé IA interne ni assigned_agent_id sur le canal visiteur.
     await broadcast(`conv:${conv.id}`, 'conversation:update', {
+      id: fresh.id,
+      status: fresh.status,
+      resolved_at: fresh.resolved_at
+    });
+    await broadcast(`conv:internal:${conv.id}`, 'conversation:update', {
       id: fresh.id,
       status: fresh.status,
       assigned_agent_id: fresh.assigned_agent_id,

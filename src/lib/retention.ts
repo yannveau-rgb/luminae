@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './supabase/admin';
+import { fetchAll } from './supabase/fetch-all';
 import { listerFichiers, removeAttachments } from './storage';
 
 /**
@@ -40,10 +41,33 @@ export interface PurgeReport {
   orphelins: number;
 }
 
+function joursAvant(jours: number): string {
+  return new Date(Date.now() - jours * 86_400_000).toISOString();
+}
+
 function moisAvant(mois: number): string {
   const d = new Date();
   d.setMonth(d.getMonth() - mois);
   return d.toISOString();
+}
+
+/** Lit `retention_days` configuré dans l'onglet Sécurité (borné 30..3650 j, défaut 365 j). */
+async function lireRetentionJours(): Promise<number> {
+  try {
+    const db = supabaseAdmin();
+    const { data } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
+    const store = data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
+      ? (data.suggestions as Record<string, unknown>)
+      : null;
+    const sec = store?.security && typeof store.security === 'object' ? (store.security as Record<string, unknown>) : null;
+    const days = Number(sec?.retention_days);
+    if (Number.isFinite(days) && days >= 30 && days <= 3650) {
+      return Math.round(days);
+    }
+  } catch {
+    // Repli sûr sur la valeur légale par défaut (12 mois).
+  }
+  return RETENTION_MONTHS * 30;
 }
 
 /**
@@ -80,18 +104,25 @@ async function cheminsDesPieces(conversationIds: string[]): Promise<string[]> {
  */
 export async function purgeExpired(): Promise<PurgeReport> {
   const db = supabaseAdmin();
-  const limite = moisAvant(RETENTION_MONTHS);
+  const retentionJours = await lireRetentionJours();
+  const limite = joursAvant(retentionJours);
 
-  // Conversations résolues depuis plus longtemps que la durée de conservation.
-  // `resolved_at` peut être nul sur d'anciennes lignes : on retombe sur
-  // `updated_at`, qui est renseigné par trigger.
-  const { data: resolues } = await db
-    .from('conversations')
-    .select('id')
-    .eq('status', 'resolved')
-    .or(`resolved_at.lt.${limite},and(resolved_at.is.null,updated_at.lt.${limite})`);
+  // Conversations résolues dépassant la durée de conservation, ainsi que les
+  // conversations abandonnées (bot/waiting/assigned) sans activité depuis ce même délai.
+  const resolues = await fetchAll<{ id: string }>((from, to) =>
+    db
+      .from('conversations')
+      .select('id')
+      .or(
+        `and(status.eq.resolved,resolved_at.lt.${limite}),` +
+          `and(status.eq.resolved,resolved_at.is.null,updated_at.lt.${limite}),` +
+          `and(status.neq.resolved,updated_at.lt.${limite})`
+      )
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
 
-  const ids = (resolues ?? []).map((c) => c.id);
+  const ids = resolues.map((c) => c.id);
 
   const chemins = await cheminsDesPieces(ids);
   await removeAttachments(chemins);
@@ -103,14 +134,19 @@ export async function purgeExpired(): Promise<PurgeReport> {
     }
   }
 
-  // Visiteurs sans aucune conversation et inactifs depuis longtemps.
-  const { data: visiteursOrphelins } = await db
-    .from('visitors')
-    .select('id, auth_user_id')
-    .lt('last_seen_at', moisAvant(ORPHAN_VISITOR_MONTHS));
+  // Visiteurs sans aucune conversation et inactifs depuis longtemps (paginé).
+  const limiteOrphelin = moisAvant(ORPHAN_VISITOR_MONTHS);
+  const visiteursOrphelins = await fetchAll<{ id: string; auth_user_id: string | null }>((from, to) =>
+    db
+      .from('visitors')
+      .select('id, auth_user_id')
+      .lt('last_seen_at', limiteOrphelin)
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
 
   let visiteursSupprimes = 0;
-  for (const v of visiteursOrphelins ?? []) {
+  for (const v of visiteursOrphelins) {
     const { count } = await db
       .from('conversations')
       .select('id', { count: 'exact', head: true })
@@ -125,6 +161,13 @@ export async function purgeExpired(): Promise<PurgeReport> {
   }
 
   const orphelins = await purgeOrphanFiles();
+
+  // Nettoyage des fenêtres expirées de rate_limits (évite une croissance infinie).
+  try {
+    await db.rpc('rate_limit_gc');
+  } catch (err) {
+    console.warn('[retention] rate_limit_gc ignoré', err);
+  }
 
   return {
     conversations: ids.length,
@@ -149,10 +192,16 @@ export async function purgeOrphanFiles(): Promise<number> {
   const fichiers = await listerFichiers();
   if (fichiers.length === 0) return 0;
 
-  // Ensemble des chemins connus de la base.
+  // Ensemble des chemins connus de la base (paginé pour éviter la troncature à 1 000 lignes de PostgREST).
   const connus = new Set<string>();
-  const { data: lignes } = await db.from('attachments').select('storage_path');
-  for (const l of lignes ?? []) if (l.storage_path) connus.add(l.storage_path);
+  const lignes = await fetchAll<{ id: string; storage_path: string | null }>((from, to) =>
+    db
+      .from('attachments')
+      .select('id, storage_path')
+      .order('id', { ascending: true })
+      .range(from, to)
+  );
+  for (const l of lignes) if (l.storage_path) connus.add(l.storage_path);
 
   const limite = Date.now() - ORPHAN_FILE_HOURS * 3600 * 1000;
   const aSupprimer = fichiers

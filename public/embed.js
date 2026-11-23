@@ -41,14 +41,14 @@
     '#luminae-launcher svg{width:26px;height:26px}' +
     '#luminae-frame{position:fixed;bottom:88px;right:20px;width:390px;height:640px;max-width:calc(100vw - 40px);' +
     'max-height:calc(100vh - 120px);border:0;border-radius:24px;overflow:hidden;box-shadow:0 12px 40px rgba(8,22,36,.22);' +
-    'z-index:2147483000;background:#fff;opacity:0;transform:translateY(12px) scale(.98);pointer-events:none;' +
-    'transition:opacity .18s ease,transform .18s ease}' +
-    '#luminae-frame.luminae-open{opacity:1;transform:none;pointer-events:auto}' +
+    'z-index:2147483000;background:#fff;opacity:0;visibility:hidden;transform:translateY(12px) scale(.98);pointer-events:none;' +
+    'transition:opacity .18s ease,transform .18s ease,visibility .18s ease}' +
+    '#luminae-frame.luminae-open{opacity:1;visibility:visible;transform:none;pointer-events:auto}' +
     '#luminae-bubble{position:fixed;bottom:86px;right:24px;background:#fff;color:#0F2233;padding:12px 14px;' +
     'border-radius:18px;box-shadow:0 10px 30px rgba(8,22,36,.16);border:1px solid #DCE5EB;font-family:system-ui,-apple-system,sans-serif;' +
-    'font-size:12.5px;line-height:1.4;max-width:260px;z-index:2147482999;cursor:pointer;opacity:0;transform:translateY(8px) scale(.95);' +
-    'pointer-events:none;transition:opacity .25s ease,transform .25s ease;display:flex;align-items:start;gap:8px}' +
-    '#luminae-bubble.luminae-bubble-show{opacity:1;transform:none;pointer-events:auto}' +
+    'font-size:12.5px;line-height:1.4;max-width:260px;z-index:2147482999;cursor:pointer;opacity:0;visibility:hidden;transform:translateY(8px) scale(.95);' +
+    'pointer-events:none;transition:opacity .25s ease,transform .25s ease,visibility .25s ease;display:flex;align-items:start;gap:8px}' +
+    '#luminae-bubble.luminae-bubble-show{opacity:1;visibility:visible;transform:none;pointer-events:auto}' +
     '#luminae-bubble:hover{transform:translateY(-2px);box-shadow:0 14px 34px rgba(8,22,36,.2)}' +
     '#luminae-bubble:focus-visible{outline:2px solid ' + accent + ';outline-offset:2px}' +
     '#luminae-bubble-close{background:none;border:none;color:#5A7794;cursor:pointer;font-size:14px;padding:0 2px;line-height:1}' +

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { asData } from '@/lib/ai-prompts';
 import { chatCompletion } from '@/lib/mistral';
 import { safeFetch } from '@/lib/ssrf';
@@ -13,12 +15,20 @@ export const maxDuration = 60;
  * Récupère le contenu d'un site web / FAQ, nettoie le bruit et génère des articles structurés.
  */
 export async function POST(request: Request) {
+  if (origineEtrangere(request)) {
+    return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
+  }
+  let adminId: string;
   try {
-    await requireAdmin();
+    const admin = await requireAdmin();
+    adminId = admin.id;
   } catch (err: unknown) {
     const error = err as { status?: number; message?: string };
     return NextResponse.json({ error: error.message ?? 'Accès refusé' }, { status: error.status ?? 403 });
   }
+
+  const limited = await enforce(AGENT_RULES.adminAi, request, adminId);
+  if (limited) return limited;
 
   const body = await request.json().catch(() => null);
   const targetUrl = typeof body?.url === 'string' ? body.url.trim() : '';

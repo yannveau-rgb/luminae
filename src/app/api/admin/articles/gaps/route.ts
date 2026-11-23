@@ -80,14 +80,17 @@ export async function GET() {
   }
 
   // Récupération des questions précédant un vote négatif (👎)
+  const downConvSet = new Set<string>();
   const downMsgIds = (downVotes ?? []).map((d: any) => d.message_id).filter(Boolean);
   if (downMsgIds.length > 0) {
     const { data: botMsgs } = await db
       .from('messages')
       .select('conversation_id, created_at')
       .in('id', downMsgIds)
+      .is('deleted_at', null)
       .limit(40);
     const fbConvIds = Array.from(new Set((botMsgs ?? []).map((m: any) => m.conversation_id)));
+    for (const cid of fbConvIds) downConvSet.add(cid);
     if (fbConvIds.length > 0) {
       const { data: fbVisitorMsgs } = await db
         .from('messages')
@@ -104,7 +107,6 @@ export async function GET() {
     }
   }
 
-  const downConvSet = new Set<string>();
   const gapMap = new Map<string, KnowledgeGapItem>();
 
   for (const msg of visitorMessages) {

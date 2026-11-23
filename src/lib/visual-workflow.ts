@@ -69,9 +69,9 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
     id: 'vwf_tech_support',
     name: '🔧 Diagnostic & Résolution Technique (Notifications / Connexion)',
     description: 'Guide pas-à-pas le visiteur pour réparer ses notifications selon son navigateur, évalue la satisfaction puis assigne si non résolu.',
-    enabled: true,
-    execution_count: 142,
-    last_executed_at: new Date(Date.now() - 1800000).toISOString(),
+    enabled: false,
+    execution_count: 0,
+    last_executed_at: null,
     nodes: [
       {
         id: 'node_trigger',
@@ -172,8 +172,8 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
         title: '🧑‍💻 Escalade Conseiller Humain',
         position: { x: 500, y: 860 },
         data: {
-          actionType: 'add_tag',
-          actionPayload: 'Support Technique Urgent'
+          actionType: 'assign_agent',
+          actionPayload: '__auto__'
         }
       },
       {
@@ -198,17 +198,17 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
       { id: 'e9', source: 'node_help_safari', target: 'node_satisfaction' },
       { id: 'e10', source: 'node_satisfaction', sourceHandle: 'opt_yes', target: 'node_resolved_msg' },
       { id: 'e11', source: 'node_satisfaction', sourceHandle: 'opt_no', target: 'node_check_hours' },
-      { id: 'e12', source: 'node_check_hours', sourceHandle: 'open', target: 'node_assign_agent' },
-      { id: 'e13', source: 'node_check_hours', sourceHandle: 'closed', target: 'node_offline_msg' }
+      { id: 'e12', source: 'node_check_hours', sourceHandle: 'true', target: 'node_assign_agent' },
+      { id: 'e13', source: 'node_check_hours', sourceHandle: 'false', target: 'node_offline_msg' }
     ]
   },
   {
     id: 'vwf_leads_qualification',
     name: '🚀 Qualification Commerciale & Devis Sur-Mesure',
     description: 'Détecte les demandes de tarifs, qualifie la taille de l’entreprise et transmet immédiatement la fiche au pôle commercial.',
-    enabled: true,
-    execution_count: 89,
-    last_executed_at: new Date(Date.now() - 3600000).toISOString(),
+    enabled: false,
+    execution_count: 0,
+    last_executed_at: null,
     nodes: [
       {
         id: 'node_trig_lead',
@@ -297,9 +297,9 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
     id: 'vwf_ecommerce_order',
     name: '📦 E-commerce : Suivi Colis & Retours 14 Jours',
     description: 'Permet au client de choisir entre suivre sa commande ou déclarer un retour produit en toute autonomie.',
-    enabled: true,
-    execution_count: 215,
-    last_executed_at: new Date(Date.now() - 7200000).toISOString(),
+    enabled: false,
+    execution_count: 0,
+    last_executed_at: null,
     nodes: [
       {
         id: 'node_trig_ecom',
@@ -350,8 +350,8 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
         title: '🧑‍💻 Transfert Conseiller',
         position: { x: 680, y: 340 },
         data: {
-          actionType: 'add_tag',
-          actionPayload: 'SAV E-commerce'
+          actionType: 'assign_agent',
+          actionPayload: '__auto__'
         }
       }
     ],
@@ -366,9 +366,9 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
     id: 'vwf_csat_feedback',
     name: '⭐ Enquête de Satisfaction Client (CSAT & Avis)',
     description: 'Sollicite l’avis du client en fin d’échange, remercie les satisfaits et escalade immédiatement les clients mécontents.',
-    enabled: true,
-    execution_count: 310,
-    last_executed_at: new Date(Date.now() - 5400000).toISOString(),
+    enabled: false,
+    execution_count: 0,
+    last_executed_at: null,
     nodes: [
       {
         id: 'node_trig_csat',
@@ -376,8 +376,7 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
         title: '⚡ Déclencheur Fin d’échange',
         position: { x: 400, y: 40 },
         data: {
-          triggerType: 'intent_detected',
-          triggerValue: 'general_inquiry',
+          triggerType: 'message_received',
           keywords: ['merci', 'parfait', 'au revoir', 'terminé', 'bonne journée']
         }
       },
@@ -419,8 +418,8 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
         title: '🚨 Tag Client Mécontent & Escalade',
         position: { x: 680, y: 340 },
         data: {
-          actionType: 'add_tag',
-          actionPayload: 'Alerte Client Mécontent'
+          actionType: 'assign_agent',
+          actionPayload: '__auto__'
         }
       }
     ],
@@ -435,9 +434,9 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
     id: 'vwf_inactive_followup',
     name: '⏰ Relance d’inactivité & Clôture douce',
     description: 'Demande au visiteur s’il est toujours en ligne avant de clôturer automatiquement la session.',
-    enabled: true,
-    execution_count: 175,
-    last_executed_at: new Date(Date.now() - 10800000).toISOString(),
+    enabled: false,
+    execution_count: 0,
+    last_executed_at: null,
     nodes: [
       {
         id: 'node_trig_inact',

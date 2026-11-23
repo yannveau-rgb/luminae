@@ -278,7 +278,7 @@ export function InstallGuidePanel() {
                   <CheckLine
                     label="Domaine autorisé"
                     state={verifyResult.isDomainAllowed ? 'ok' : 'unknown'}
-                    detail={verifyResult.isDomainAllowed ? 'Autorisé' : 'Non restreint'}
+                    detail={verifyResult.isDomainAllowed ? 'Autorisé' : 'Non autorisé'}
                   />
                 </div>
 

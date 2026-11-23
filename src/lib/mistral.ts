@@ -24,15 +24,47 @@ function apiKey(): string {
   return key;
 }
 
-async function call(endpoint: string, body: unknown): Promise<any> {
-  const res = await fetch(`${API_BASE}${endpoint}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey()}`
+const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
+
+async function fetchWithRetry(
+  url: string,
+  init: RequestInit,
+  opts: { timeoutMs: number; retries?: number }
+): Promise<Response> {
+  const maxAttempts = 1 + (opts.retries ?? 1);
+  let lastErr: unknown;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        ...init,
+        signal: AbortSignal.timeout(opts.timeoutMs)
+      });
+      if (!RETRYABLE_STATUSES.has(res.status) || attempt === maxAttempts - 1) {
+        return res;
+      }
+      await res.text().catch(() => {});
+    } catch (err) {
+      lastErr = err;
+      if (attempt === maxAttempts - 1) throw err;
+    }
+    await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
+  }
+  throw lastErr ?? new Error('Mistral indisponible');
+}
+
+async function call(endpoint: string, body: unknown, timeoutMs = 15_000): Promise<any> {
+  const res = await fetchWithRetry(
+    `${API_BASE}${endpoint}`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey()}`
+      },
+      body: JSON.stringify(body)
     },
-    body: JSON.stringify(body)
-  });
+    { timeoutMs, retries: 1 }
+  );
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Mistral API ${res.status} : ${text.slice(0, 300)}`);
@@ -67,20 +99,24 @@ export async function chatCompletionStream(
     onProgress?: (partialText: string, delta: string) => void | Promise<void>;
   } = {}
 ): Promise<string> {
-  const res = await fetch(`${API_BASE}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${apiKey()}`
+  const res = await fetchWithRetry(
+    `${API_BASE}/chat/completions`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${apiKey()}`
+      },
+      body: JSON.stringify({
+        model: CHAT_MODEL,
+        messages,
+        temperature: opts.temperature ?? 0.4,
+        max_tokens: opts.maxTokens ?? 700,
+        stream: true
+      })
     },
-    body: JSON.stringify({
-      model: CHAT_MODEL,
-      messages,
-      temperature: opts.temperature ?? 0.4,
-      max_tokens: opts.maxTokens ?? 700,
-      stream: true
-    })
-  });
+    { timeoutMs: 30_000, retries: 1 }
+  );
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
@@ -143,12 +179,16 @@ export async function transcribeAudio(audio: Blob, filename = 'dictee.webm'): Pr
   form.append('model', TRANSCRIBE_MODEL);
   form.append('file', audio, filename);
 
-  const res = await fetch(`${API_BASE}/audio/transcriptions`, {
-    method: 'POST',
-    // Pas de Content-Type manuel : fetch pose lui-même la frontière multipart.
-    headers: { Authorization: `Bearer ${apiKey()}` },
-    body: form
-  });
+  const res = await fetchWithRetry(
+    `${API_BASE}/audio/transcriptions`,
+    {
+      method: 'POST',
+      // Pas de Content-Type manuel : fetch pose lui-même la frontière multipart.
+      headers: { Authorization: `Bearer ${apiKey()}` },
+      body: form
+    },
+    { timeoutMs: 25_000, retries: 1 }
+  );
   if (!res.ok) {
     const text = await res.text().catch(() => '');
     throw new Error(`Mistral transcriptions ${res.status} : ${text.slice(0, 300)}`);

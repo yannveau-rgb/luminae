@@ -2,7 +2,7 @@
 
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { type WorkflowRule, WORKFLOW_TEMPLATES } from './workflow-types';
-import { type VisualWorkflow, VISUAL_WORKFLOW_TEMPLATES, type FlowNode } from './visual-workflow';
+import { type VisualWorkflow, type FlowNode } from './visual-workflow';
 import { classifyConversationIntent } from './intent-classifier';
 import { teamAvailability } from './business-hours';
 import { safeFetch } from './ssrf';
@@ -130,12 +130,14 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
     ? { ...(row.suggestions as Record<string, unknown>) }
     : {};
 
-  const workflows: WorkflowRule[] = Array.isArray(store.workflows) && store.workflows.length > 0
+  // Ne pas injecter automatiquement les templates de démonstration au runtime :
+  // seuls les workflows explicitement enregistrés et activés par l'admin s'exécutent.
+  const workflows: WorkflowRule[] = Array.isArray(store.workflows)
     ? (store.workflows as WorkflowRule[])
-    : WORKFLOW_TEMPLATES;
-  const visualWorkflows: VisualWorkflow[] = Array.isArray(store.visualWorkflows) && store.visualWorkflows.length > 0
+    : [];
+  const visualWorkflows: VisualWorkflow[] = Array.isArray(store.visualWorkflows)
     ? (store.visualWorkflows as VisualWorkflow[])
-    : VISUAL_WORKFLOW_TEMPLATES;
+    : [];
 
   let isOffline = ctx.isOffline;
   if (isOffline === undefined) {

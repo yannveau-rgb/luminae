@@ -1,17 +1,27 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/mistral';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
+  }
+  let adminId: string;
   try {
-    await requireAgent('admin');
+    const admin = await requireAgent('admin');
+    adminId = admin.id;
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: 403 });
     return NextResponse.json({ error: 'Non authentifié' }, { status: 401 });
   }
+
+  const limited = await enforce(AGENT_RULES.adminAi, req, adminId);
+  if (limited) return limited;
 
   try {
     const body = await req.json();

@@ -1,7 +1,8 @@
 import { NextResponse } from 'next/server';
 import { requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
-import { chatCompletion } from '@/lib/mistral';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
+import { chatCompletion, describeAiError } from '@/lib/mistral';
 import { asData, DATA_TAG } from '@/lib/ai-prompts';
 
 export const dynamic = 'force-dynamic';
@@ -18,12 +19,17 @@ export async function POST(request: Request) {
   if (origineEtrangere(request)) {
     return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
   }
+  let agentId: string;
   try {
-    await requireAgent();
+    const agent = await requireAgent();
+    agentId = agent.id;
   } catch (err: unknown) {
     const error = err as { status?: number; message?: string };
     return NextResponse.json({ error: error.message ?? 'Accès refusé' }, { status: error.status ?? 403 });
   }
+
+  const limited = await enforce(AGENT_RULES.translate, request, agentId);
+  if (limited) return limited;
 
   const body = await request.json().catch(() => null);
   const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 4000) : '';
@@ -66,13 +72,7 @@ Renvoie UNIQUEMENT un objet JSON valide sans aucun markdown ni backtick :
     });
   } catch (err: unknown) {
     console.error('[translate] Erreur:', err);
-    return NextResponse.json(
-      {
-        originalText: text,
-        detectedLanguage: 'Inconnue',
-        translatedText: text
-      },
-      { status: 200 }
-    );
+    const { status, message } = describeAiError(err);
+    return NextResponse.json({ error: message }, { status });
   }
 }

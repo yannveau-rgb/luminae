@@ -76,13 +76,15 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   }
 
   // 4) Génération de la réponse en flux continu (Streaming SSE Mistral).
-  const { data: history } = await db
+  // On récupère les 30 messages les PLUS RÉCENTS (DESC puis inversion) pour conserver le fil actuel.
+  const { data: historyDesc } = await db
     .from('messages')
     .select('sender, content')
     .eq('conversation_id', conversationId)
     .is('deleted_at', null)
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
     .limit(30);
+  const history = (historyDesc ?? []).slice().reverse();
 
   let answer = '';
   const streamId = `stream_${Date.now()}`;
@@ -93,7 +95,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       buildBotMessages({
         settings: botSettings,
         articles,
-        history: (history ?? []) as Pick<Message, 'sender' | 'content'>[],
+        history: history as Pick<Message, 'sender' | 'content'>[],
         question: visitorText,
         context
       }),
@@ -101,10 +103,19 @@ export async function runBotPipeline(conversationId: string, visitorText: string
         temperature: 0.35,
         maxTokens: 600,
         onProgress: async (partialText) => {
-          // N'émet pas de flux si la réponse commence par le jeton d'abstention __NO_ANSWER__
-          if (partialText.trimStart().startsWith('__') || partialText.includes(NO_ANSWER)) return;
+          // N'émet pas de flux tant que le début pourrait correspondre au jeton d'abstention [[NO_ANSWER]]
+          const trimmed = partialText.trimStart();
+          if (
+            trimmed.startsWith('[') ||
+            trimmed.startsWith('__') ||
+            NO_ANSWER.startsWith(trimmed) ||
+            partialText.includes(NO_ANSWER)
+          ) {
+            return;
+          }
           const now = Date.now();
-          if (now - lastBroadcastAt < 90) return;
+          // 250 ms entre deux paquets SSE : divise par ~3 les appels REST Realtime lors des pics.
+          if (now - lastBroadcastAt < 250) return;
           lastBroadcastAt = now;
           await broadcast(`conv:${conversationId}`, 'message:stream', {
             streamId,
@@ -298,6 +309,7 @@ export async function escalateConversation(
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'X-Luminae-Event': 'conversation.escalated',
         ...(sig ? { 'X-Luminae-Signature': `sha256=${sig}` } : {})
       },
       body: payloadStr,
@@ -305,19 +317,20 @@ export async function escalateConversation(
     }).catch(() => {});
   }
 
-  // Notification Slack (si activée sur escalade)
+  // Notification Slack / Discord (si activée sur escalade)
   if (
     slackConfig?.enabled &&
     slackConfig?.notify_on_escalation &&
     typeof slackConfig.webhook_url === 'string' &&
     slackConfig.webhook_url.trim()
   ) {
-    safeFetch(slackConfig.webhook_url.trim(), {
+    const hookUrl = slackConfig.webhook_url.trim();
+    const isDiscord = /discord(?:app)?\.com\/api\/webhooks\//i.test(hookUrl);
+    const alertText = `🚨 Escalade Luminae (${reason}) — ${lastText ? `"${lastText}"` : 'Nouvelle demande'} [Conversation #${conv.id.slice(0, 8)}]`;
+    safeFetch(hookUrl, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        text: `🚨 *Escalade Luminae* (${reason}) — ${lastText ? `"${lastText}"` : 'Nouvelle demande'} [Conversation #${conv.id.slice(0, 8)}]`
-      }),
+      body: JSON.stringify(isDiscord ? { content: alertText } : { text: alertText }),
       timeoutMs: 5000
     }).catch(() => {});
   }
@@ -330,15 +343,16 @@ export async function escalateConversation(
 
 async function generateProactiveSummary(conversationId: string): Promise<void> {
   const db = supabaseAdmin();
-  const { data: history } = await db
+  const { data: historyDesc } = await db
     .from('messages')
     .select('sender, content, internal_note')
     .eq('conversation_id', conversationId)
     .is('deleted_at', null)
-    .order('created_at', { ascending: true })
+    .order('created_at', { ascending: false })
     .limit(25);
+  const history = (historyDesc ?? []).slice().reverse();
 
-  const visible = ((history ?? []) as Array<Pick<Message, 'sender' | 'content' | 'internal_note'>>).filter(
+  const visible = (history as Array<Pick<Message, 'sender' | 'content' | 'internal_note'>>).filter(
     (m) => !m.internal_note && (m.sender === 'visitor' || m.sender === 'bot')
   );
   if (visible.length === 0) return;
@@ -350,7 +364,8 @@ async function generateProactiveSummary(conversationId: string): Promise<void> {
   if (!summary) return;
 
   await db.from('conversations').update({ summary }).eq('id', conversationId);
-  await broadcast(`conv:${conversationId}`, 'conversation:update', {
+  // Le résumé est interne aux conseillers : jamais diffusé sur le canal visiteur `conv:{id}`.
+  await broadcast(`conv:internal:${conversationId}`, 'conversation:update', {
     id: conversationId,
     summary
   });

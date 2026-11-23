@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export default async function AdminPage({
   searchParams
 }: {
-  searchParams?: { tab?: string; view?: string };
+  searchParams?: Promise<{ tab?: string; view?: string }>;
 }) {
   let agent;
   try {
@@ -23,7 +23,8 @@ export default async function AdminPage({
     throw err;
   }
 
-  const initialTab = searchParams?.tab || searchParams?.view || 'overview';
+  const resolvedParams = searchParams ? await searchParams : undefined;
+  const initialTab = resolvedParams?.tab || resolvedParams?.view || 'overview';
 
   return (
     <Suspense fallback={<div className="flex h-screen items-center justify-center bg-mist text-sm text-ink-400">Chargement…</div>}>

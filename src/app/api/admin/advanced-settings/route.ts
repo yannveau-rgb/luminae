@@ -18,7 +18,8 @@ const ALLOWED_SECTIONS = new Set([
   'stripe',
   'integrations',
   'workflows',
-  'visualWorkflows'
+  'visualWorkflows',
+  'incident'
 ]);
 
 function normalizeStore(raw: unknown): Record<string, unknown> {
@@ -87,7 +88,8 @@ export async function GET(request: Request) {
     slack: store.slack ?? null,
     integrations: store.integrations ?? null,
     workflows: store.workflows ?? null,
-    visualWorkflows: store.visualWorkflows ?? null
+    visualWorkflows: store.visualWorkflows ?? null,
+    incident: store.incident ?? null
   });
 }
 
@@ -131,10 +133,26 @@ export async function PUT(request: Request) {
     .eq('id', 1)
     .maybeSingle();
 
+  let cleanData = body.data;
+  if (section === 'incident') {
+    const raw = (body.data && typeof body.data === 'object' ? body.data : {}) as Record<string, unknown>;
+    cleanData = {
+      enabled: Boolean(raw.enabled),
+      title: typeof raw.title === 'string' ? raw.title.trim().slice(0, 120) : 'Incident en cours',
+      message:
+        typeof raw.message === 'string'
+          ? raw.message.trim().slice(0, 400)
+          : 'Nous rencontrons actuellement un incident technique. Nos équipes travaillent au rétablissement du service.',
+      severity: raw.severity === 'critical' ? 'critical' : 'warning',
+      pause_new_messages: Boolean(raw.pause_new_messages),
+      updated_at: new Date().toISOString()
+    };
+  }
+
   const currentStore = normalizeStore(settingsRow?.suggestions);
   const updatedStore = {
     ...currentStore,
-    [section]: body.data,
+    [section]: cleanData,
     ...(body.visualWorkflows !== undefined ? { visualWorkflows: body.visualWorkflows } : {})
   };
 

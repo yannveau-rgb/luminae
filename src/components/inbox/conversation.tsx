@@ -148,8 +148,13 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       .catch(() => {});
   }, []);
 
+  const lastMsgIdRef = useRef<string | null>(null);
   useEffect(() => {
-    listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+    const lastId = messages.length > 0 ? messages[messages.length - 1].id : null;
+    if (lastId !== lastMsgIdRef.current || visitorTyping) {
+      lastMsgIdRef.current = lastId;
+      listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
+    }
   }, [messages, visitorTyping]);
 
   // Relecture depuis l'API, appelée par les gestionnaires temps réel (dont la
@@ -420,8 +425,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     }
   }
 
-  async function send(payload: { contentHtml: string; attachments: PendingAttachment[] }) {
+  async function send(payload: { contentHtml: string; attachments: PendingAttachment[]; forcePublic?: boolean }) {
     if (sending || (!payload.contentHtml && payload.attachments.length === 0)) return;
+    const isInternal = payload.forcePublic ? false : noteMode;
     setSending(true);
     setError(null);
     const tempId = `tmp-${Date.now()}`;
@@ -433,7 +439,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       agent_name: agent.full_name ?? agent.email,
       content: payload.contentHtml.replace(/<[^>]*>/g, ''),
       content_html: payload.contentHtml,
-      internal_note: noteMode,
+      internal_note: isInternal,
       created_at: new Date().toISOString(),
       attachments: []
     };
@@ -445,7 +451,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       body: JSON.stringify({
         conversationId,
         contentHtml: payload.contentHtml,
-        internalNote: noteMode,
+        internalNote: isInternal,
         attachments: payload.attachments
       })
     });
@@ -576,7 +582,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/\n/g, '<br/>');
-    await send({ contentHtml: `<p>${escaped}</p>`, attachments: [] });
+    await send({ contentHtml: `<p>${escaped}</p>`, attachments: [], forcePublic: true });
   }
 
   // Transformer en article

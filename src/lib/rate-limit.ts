@@ -14,51 +14,58 @@ import { supabaseAdmin } from './supabase/admin.ts';
 export interface RateRule {
   /** Préfixe du seau, décrit l'action limitée (ex. « msg »). */
   action: string;
-  /** Nombre d'appels autorisés par fenêtre. */
+  /** Nombre d'appels autorisés par fenêtre (par token visiteur ou agent). */
   limit: number;
+  /**
+   * Plafond optionnel spécifique à l'adresse IP (utile derrière un NAT partagé :
+   * salle d'examen, université, entreprise où 300 personnes partagent une même IP).
+   * Si omis, `limit` s'applique aussi à l'IP.
+   */
+  ipLimit?: number;
   /** Durée de la fenêtre, en secondes. */
   windowSeconds: number;
 }
 
 /** Quotas appliqués aux routes widget. */
 export const WIDGET_RULES = {
-  /** Envoi d'un message : déclenche embedding + complétion Mistral. */
-  message: { action: 'msg', limit: 20, windowSeconds: 600 },
-  /** Ouverture/reprise de session : peu coûteux, mais borné. */
-  session: { action: 'session', limit: 60, windowSeconds: 600 },
+  /** Envoi d'un message : serré par visiteur (20), large par IP partagée (400). */
+  message: { action: 'msg', limit: 20, ipLimit: 400, windowSeconds: 600 },
+  /** Ouverture/reprise de session : large par IP partagée (600) pour encaisser un pic. */
+  session: { action: 'session', limit: 60, ipLimit: 600, windowSeconds: 600 },
   /** Escalade explicite vers un humain. */
-  escalate: { action: 'escalate', limit: 10, windowSeconds: 600 },
+  escalate: { action: 'escalate', limit: 10, ipLimit: 200, windowSeconds: 600 },
   /** Vote 👍/👎 sur une réponse du bot. */
-  feedback: { action: 'feedback', limit: 30, windowSeconds: 600 },
+  feedback: { action: 'feedback', limit: 30, ipLimit: 300, windowSeconds: 600 },
   /** Envoi d'une note de satisfaction (CSAT) après résolution. */
-  csat: { action: 'csat', limit: 10, windowSeconds: 600 },
+  csat: { action: 'csat', limit: 10, ipLimit: 200, windowSeconds: 600 },
   /** Co-navigation : consentement, refus, arrêt. */
-  cobrowse: { action: 'cobrowse', limit: 30, windowSeconds: 600 },
+  cobrowse: { action: 'cobrowse', limit: 30, ipLimit: 200, windowSeconds: 600 },
   /**
    * Co-navigation : synchronisation de la page (défilement, navigation). Seau
    * séparé : partagé avec `cobrowse`, il épuisait en quelques défilements le
    * quota de « Arrêter », qui renvoyait alors 429 sans que personne le sache.
-   * Le widget n'envoie qu'une synchronisation toutes les 3 s au plus.
    */
-  cobrowseSync: { action: 'cobrowse_sync', limit: 300, windowSeconds: 600 },
+  cobrowseSync: { action: 'cobrowse_sync', limit: 300, ipLimit: 1200, windowSeconds: 600 },
   /** Enregistrement du prénom du visiteur. */
-  identify: { action: 'identify', limit: 10, windowSeconds: 600 },
+  identify: { action: 'identify', limit: 10, ipLimit: 200, windowSeconds: 600 },
   /** Droit à l'effacement. Serré : irréversible et coûteux (stockage + cascade). */
-  erase: { action: 'erase', limit: 3, windowSeconds: 3600 },
+  erase: { action: 'erase', limit: 3, ipLimit: 30, windowSeconds: 3600 },
   /** Demande de suppression supervisée (registre RGPD). */
-  erase_request: { action: 'erase_req', limit: 3, windowSeconds: 3600 },
+  erase_request: { action: 'erase_req', limit: 3, ipLimit: 30, windowSeconds: 3600 },
   /** Indicateur de saisie : relayé souvent, throttlé côté client. */
-  typing: { action: 'typing', limit: 120, windowSeconds: 600 },
+  typing: { action: 'typing', limit: 120, ipLimit: 1200, windowSeconds: 600 },
   /** Événement de navigation : changement de page sur le site hôte. */
-  navigation: { action: 'nav', limit: 60, windowSeconds: 600 },
+  navigation: { action: 'nav', limit: 60, ipLimit: 600, windowSeconds: 600 },
   /**
    * Dictée vocale du visiteur : deux appels IA (transcription Voxtral +
-   * nettoyage). Quota serré : c'est la surface publique la plus coûteuse.
+   * nettoyage). Quota serré par visiteur, plus souple par IP partagée.
    */
-  transcribe: { action: 'transcribe', limit: 20, windowSeconds: 600 }
+  transcribe: { action: 'transcribe', limit: 20, ipLimit: 150, windowSeconds: 600 },
+  /** Téléversement d'une pièce jointe par le visiteur (stockage objet). */
+  attachment: { action: 'widget_attachment', limit: 15, ipLimit: 150, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
-/** Quotas appliqués aux routes agent (back-office). */
+/** Quotas appliqués aux routes agent / admin (back-office). */
 export const AGENT_RULES = {
   /**
    * Dictée vocale : l'enregistrement part chez Mistral (transcription Voxtral
@@ -70,11 +77,31 @@ export const AGENT_RULES = {
    * question, et rien n'est persisté. Borne par admin pour éviter qu'un onglet
    * oublié ne consomme le budget Mistral.
    */
-  agentTest: { action: 'agent_test', limit: 40, windowSeconds: 600 }
+  agentTest: { action: 'agent_test', limit: 40, windowSeconds: 600 },
+  /** Copilot conseiller (RAG + complétion Mistral). */
+  copilot: { action: 'agent_copilot', limit: 60, windowSeconds: 600 },
+  /** Traduction IA d'un message. */
+  translate: { action: 'agent_translate', limit: 80, windowSeconds: 600 },
+  /** Outils IA d'administration (crawl, assist, architect, briefing, import/reindex). */
+  adminAi: { action: 'admin_ai', limit: 30, windowSeconds: 600 },
+  /** Tests sortants (webhooks, verify-install). */
+  adminOutbound: { action: 'admin_outbound', limit: 20, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
-/** Actions critiques et coûteuses (IA Mistral, effacement irréversible) : fail-closed en cas de panne de base. */
-const FAIL_CLOSED_ACTIONS = new Set(['msg', 'erase', 'erase_req', 'transcribe', 'agent_transcribe', 'agent_test']);
+/** Actions critiques et coûteuses (IA Mistral, effacement irréversible, auth) : fail-closed en cas de panne de base. */
+const FAIL_CLOSED_ACTIONS = new Set([
+  'msg',
+  'erase',
+  'erase_req',
+  'transcribe',
+  'widget_attachment',
+  'agent_transcribe',
+  'agent_test',
+  'agent_copilot',
+  'agent_translate',
+  'admin_ai',
+  'auth_sync'
+]);
 
 /**
  * Adresse de l'appelant.
@@ -96,12 +123,12 @@ export function clientIp(req: Request): string {
 }
 
 /** Consomme un jeton du seau. Retourne false si le quota est dépassé. */
-export async function allow(rule: RateRule, key: string): Promise<boolean> {
+export async function allow(rule: RateRule, key: string, overrideLimit?: number): Promise<boolean> {
   const isCritical = FAIL_CLOSED_ACTIONS.has(rule.action);
   try {
     const { data, error } = await supabaseAdmin().rpc('rate_limit_hit', {
       p_bucket: `${rule.action}:${key}`,
-      p_limit: rule.limit,
+      p_limit: overrideLimit ?? rule.limit,
       p_window_seconds: rule.windowSeconds
     });
     if (error) {
@@ -117,9 +144,8 @@ export async function allow(rule: RateRule, key: string): Promise<boolean> {
 }
 
 /**
- * Applique le quota sur les deux dimensions qui comptent : l'adresse IP (empêche
- * un attaquant de contourner en régénérant des tokens) et le token visiteur
- * (empêche un réseau d'adresses de marteler une même conversation).
+ * Applique le quota sur les deux dimensions qui comptent : l'adresse IP (avec
+ * `ipLimit` plus souple pour les NAT partagés) et le token visiteur (strict).
  * Retourne `null` si l'appel est autorisé, sinon une réponse 429 prête à renvoyer.
  */
 export async function enforce(
@@ -128,12 +154,20 @@ export async function enforce(
   token?: string
 ): Promise<Response | null> {
   const ip = clientIp(req);
-  // IP inconnue : ne pas créer un bucket commun à tous ces visiteurs (quota
-  // partagé = déni de service involontaire). Le token reste limité.
-  const keys: string[] = ip === 'inconnu' ? [] : [`ip:${ip}`];
-  if (token) keys.push(`tok:${token}`);
+  const checks: Array<{ key: string; limit: number }> = [];
+  if (ip !== 'inconnu') {
+    checks.push({ key: `ip:${ip}`, limit: rule.ipLimit ?? rule.limit });
+  }
+  if (token) {
+    checks.push({ key: `tok:${token}`, limit: rule.limit });
+  }
+  // Si aucune IP ni token (ex. route auth_sync derrière un proxy sans en-tête IP),
+  // ne jamais contourner un quota critique.
+  if (checks.length === 0 && FAIL_CLOSED_ACTIONS.has(rule.action)) {
+    checks.push({ key: 'ip:inconnu', limit: rule.limit });
+  }
 
-  const verdicts = await Promise.all(keys.map((k) => allow(rule, k)));
+  const verdicts = await Promise.all(checks.map((c) => allow(rule, c.key, c.limit)));
   if (verdicts.every(Boolean)) return null;
 
   return new Response(

@@ -79,6 +79,7 @@ export async function markRgpdProcessed(requestId: string, agentName: string): P
     r.id === requestId
       ? {
           ...r,
+          visitor_name: 'Visiteur anonymisé',
           status: 'processed' as const,
           processed_at: new Date().toISOString(),
           processed_by: agentName

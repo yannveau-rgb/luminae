@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { isUuid } from '@/lib/utils';
@@ -12,6 +13,9 @@ type ConversationUpdate = Database['public']['Tables']['conversations']['Update'
  * Actions groupées sur un ensemble de conversations (ex: résolution groupée, réouverture).
  */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));

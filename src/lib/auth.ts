@@ -41,14 +41,14 @@ export async function requireAgent(requiredRole?: 'admin'): Promise<Agent> {
     await db.from('agents').select('*').eq('auth_user_id', user.id).maybeSingle()
   ).data;
 
-  // Repli sur l'e-mail (insensible à la casse) et mise à jour de auth_user_id si l'UUID Auth a changé.
-  if (!agent && user.email) {
+  // Repli sur l'e-mail exact (uniquement si l'e-mail Auth est confirmé) et mise à jour de auth_user_id.
+  if (!agent && user.email && user.email_confirmed_at) {
     const cleanEmail = user.email.trim().toLowerCase();
     agent = (
       await db
         .from('agents')
         .select('*')
-        .ilike('email', cleanEmail)
+        .eq('email', cleanEmail)
         .maybeSingle()
     ).data;
   }

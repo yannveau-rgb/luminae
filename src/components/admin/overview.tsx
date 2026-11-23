@@ -119,6 +119,22 @@ const CHECK_ICON: Record<string, IconName> = {
 
 /* ── Panneau ───────────────────────────────────────────────────────────────── */
 
+interface IncidentConfig {
+  enabled: boolean;
+  title: string;
+  message: string;
+  severity: 'warning' | 'critical';
+  pause_new_messages: boolean;
+}
+
+const DEFAULT_INCIDENT: IncidentConfig = {
+  enabled: false,
+  title: 'Incident technique en cours',
+  message: 'Nous rencontrons actuellement une perturbation. Nos équipes travaillent au rétablissement du service. Merci de votre patience.',
+  severity: 'warning',
+  pause_new_messages: false
+};
+
 export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const router = useRouter();
   const [days, setDays] = useState<'7' | '30' | '90'>('30');
@@ -130,6 +146,10 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
   const [healthError, setHealthError] = useState<string | null>(null);
   const [healthBusy, setHealthBusy] = useState(false);
   const [checkedAt, setCheckedAt] = useState<Date | null>(null);
+  const [incident, setIncident] = useState<IncidentConfig>(DEFAULT_INCIDENT);
+  const [incidentOpen, setIncidentOpen] = useState(false);
+  const [incidentBusy, setIncidentBusy] = useState(false);
+  const [incidentStatus, setIncidentStatus] = useState<string | null>(null);
 
   const loadCockpit = useCallback(async (d: string) => {
     setLoading(true);
@@ -180,10 +200,42 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
     loadCockpit(days);
   }, [days, loadCockpit]);
 
+  const loadIncident = useCallback(async () => {
+    try {
+      const data = await getJson<{ incident?: IncidentConfig | null }>('/api/admin/advanced-settings?section=incident');
+      if (data.incident) {
+        setIncident({ ...DEFAULT_INCIDENT, ...data.incident });
+      }
+    } catch {}
+  }, []);
+
+  async function saveIncident(next: IncidentConfig) {
+    setIncidentBusy(true);
+    setIncidentStatus(null);
+    try {
+      const res = await fetch('/api/admin/advanced-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ section: 'incident', data: next })
+      });
+      if (res.ok) {
+        setIncident(next);
+        setIncidentStatus(next.enabled ? 'Bandeau incident activé sur le widget.' : 'Mode incident désactivé.');
+      } else {
+        setIncidentStatus('Impossible d’enregistrer le mode incident.');
+      }
+    } catch {
+      setIncidentStatus('Erreur réseau lors de la mise à jour.');
+    } finally {
+      setIncidentBusy(false);
+    }
+  }
+
   useEffect(() => {
     loadSide();
     loadHealth();
-  }, [loadSide, loadHealth]);
+    loadIncident();
+  }, [loadSide, loadHealth, loadIncident]);
 
   function refresh() {
     loadCockpit(days);
@@ -291,6 +343,107 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
           {cockpitError}
         </Notice>
       )}
+
+      {/* Mode Incident — bandeau d'urgence 1 clic sur le widget public */}
+      <Card className={cn('p-4', incident.enabled && 'border-coral-300 bg-coral-50')}>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <span
+              className={cn(
+                'flex h-8 w-8 shrink-0 items-center justify-center rounded-lg',
+                incident.enabled ? 'bg-coral-100 text-coral-600' : 'bg-mist-100 text-ink-600'
+              )}
+            >
+              <Icon name="alert" className="h-4 w-4" />
+            </span>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <p className="text-sm font-semibold text-ink">Mode Incident (bandeau widget)</p>
+                <Badge tone={incident.enabled ? 'danger' : 'neutral'}>
+                  {incident.enabled ? 'Actif' : 'Inactif'}
+                </Badge>
+              </div>
+              <p className="text-xs text-ink-500">
+                Affiche une annonce en haut du chat pour désamorcer les afflux massifs lors d’une panne.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => setIncidentOpen((v) => !v)}
+            >
+              {incidentOpen ? 'Masquer' : 'Configurer'}
+            </Button>
+            <Button
+              size="sm"
+              variant={incident.enabled ? 'secondary' : 'primary'}
+              loading={incidentBusy}
+              onClick={() => saveIncident({ ...incident, enabled: !incident.enabled })}
+            >
+              {incident.enabled ? 'Désactiver' : 'Activer le bandeau'}
+            </Button>
+          </div>
+        </div>
+
+        {incidentStatus && (
+          <p className="mt-2 text-xs font-medium text-ink-600">{incidentStatus}</p>
+        )}
+
+        {incidentOpen && (
+          <div className="mt-4 space-y-3 border-t border-mist-200 pt-3">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="block space-y-1">
+                <span className="text-2xs font-semibold uppercase tracking-wide text-ink-500">Titre du bandeau</span>
+                <input
+                  type="text"
+                  maxLength={120}
+                  value={incident.title}
+                  onChange={(e) => setIncident({ ...incident, title: e.target.value })}
+                  className="w-full rounded-lg border border-mist-300 bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-lagoon-500"
+                />
+              </label>
+              <label className="block space-y-1">
+                <span className="text-2xs font-semibold uppercase tracking-wide text-ink-500">Gravité</span>
+                <select
+                  value={incident.severity}
+                  onChange={(e) => setIncident({ ...incident, severity: e.target.value === 'critical' ? 'critical' : 'warning' })}
+                  className="w-full rounded-lg border border-mist-300 bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-lagoon-500"
+                >
+                  <option value="warning">Avertissement (jaune)</option>
+                  <option value="critical">Critique (rouge)</option>
+                </select>
+              </label>
+            </div>
+            <label className="block space-y-1">
+              <span className="text-2xs font-semibold uppercase tracking-wide text-ink-500">Message affiché aux visiteurs</span>
+              <textarea
+                rows={2}
+                maxLength={400}
+                value={incident.message}
+                onChange={(e) => setIncident({ ...incident, message: e.target.value })}
+                className="w-full rounded-lg border border-mist-300 bg-white px-3 py-1.5 text-xs text-ink outline-none focus:border-lagoon-500"
+              />
+            </label>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
+                <input
+                  type="checkbox"
+                  checked={incident.pause_new_messages}
+                  onChange={(e) => setIncident({ ...incident, pause_new_messages: e.target.checked })}
+                  className="rounded border-mist-300 text-lagoon-600"
+                />
+                <span>Mettre en pause l’envoi de nouveaux messages (évite de saturer l’IA et l’Inbox)</span>
+              </label>
+              <Button size="sm" loading={incidentBusy} onClick={() => saveIncident(incident)}>
+                Enregistrer
+              </Button>
+            </div>
+          </div>
+        )}
+      </Card>
 
       {/* 1. Maintenant — l'état en direct, indépendant de la période */}
       <section aria-labelledby="now-title">

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { chatCompletion, describeAiError } from '@/lib/mistral';
 import { retrieveContext } from '@/lib/rag';
@@ -20,7 +21,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
   }
   try {
-    await requireAgent();
+    const agent = await requireAgent();
+    const limited = await enforce(AGENT_RULES.copilot, req, agent.id);
+    if (limited) return limited;
     const db = supabaseAdmin();
 
     const [{ data: conv }, { data: settings }] = await Promise.all([

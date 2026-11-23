@@ -22,11 +22,9 @@ function verifyOwnerPassword(email: string, password: string): boolean {
  * variables d'environnement serveur (`SEED_ADMIN_EMAIL` / `SEED_ADMIN_PASSWORD`).
  */
 export async function POST(req: Request) {
-  // Bootstrap : une fois le premier administrateur créé, cette route n'a plus
-  // de raison d'accepter des identifiants. `AUTH_SYNC_ENABLED=false` la ferme
-  // sans redéploiement de code (SEC-N4). Valeur par défaut : ouverte, pour ne
-  // pas casser une installation neuve.
-  if ((process.env.AUTH_SYNC_ENABLED ?? '').trim().toLowerCase() === 'false') {
+  // Bootstrap opt-in : fermé par défaut en production. Activer uniquement le temps
+  // d'initialiser le premier administrateur (`AUTH_SYNC_ENABLED=true`).
+  if ((process.env.AUTH_SYNC_ENABLED ?? '').trim().toLowerCase() !== 'true') {
     return NextResponse.json({ error: 'Introuvable.' }, { status: 404 });
   }
 
@@ -43,21 +41,21 @@ export async function POST(req: Request) {
 
   try {
     const db = supabaseAdmin();
-    const { data: usersList, error: listErr } = await db.auth.admin.listUsers({
-      page: 1,
-      perPage: 500
-    });
-    if (listErr) {
-      return NextResponse.json({ error: 'Erreur de lecture Supabase Auth.' }, { status: 500 });
+    const { data: existingAgent } = await db
+      .from('agents')
+      .select('id, auth_user_id')
+      .eq('email', email)
+      .maybeSingle();
+
+    let existingAuthId: string | null = existingAgent?.auth_user_id ?? null;
+    if (existingAuthId) {
+      const { data: byId } = await db.auth.admin.getUserById(existingAuthId);
+      if (!byId?.user) existingAuthId = null;
     }
 
-    const existingAuthUser = (usersList?.users ?? []).find(
-      (u) => (u.email ?? '').trim().toLowerCase() === email
-    );
-
     let authUserId: string;
-    if (existingAuthUser) {
-      const { data: updated, error: updErr } = await db.auth.admin.updateUserById(existingAuthUser.id, {
+    if (existingAuthId) {
+      const { data: updated, error: updErr } = await db.auth.admin.updateUserById(existingAuthId, {
         password,
         email_confirm: true,
         ban_duration: 'none'
@@ -77,12 +75,6 @@ export async function POST(req: Request) {
       }
       authUserId = created.user.id;
     }
-
-    const { data: existingAgent } = await db
-      .from('agents')
-      .select('id')
-      .ilike('email', email)
-      .maybeSingle();
 
     if (existingAgent) {
       await db

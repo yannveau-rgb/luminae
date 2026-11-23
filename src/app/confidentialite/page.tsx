@@ -40,9 +40,9 @@ export default function PrivacyPage() {
 
         <div className="mt-10 space-y-8 text-sm leading-relaxed text-mist-200">
           <section className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
-            <h2 className="text-base font-bold text-white mb-2">1. Principes Fondamentaux & Souveraineté Européenne</h2>
+            <h2 className="text-base font-bold text-white mb-2">1. Principes Fondamentaux & Hébergement en Union Européenne</h2>
             <p>
-              Luminae a été conçue selon le principe de <strong>Privacy by Design</strong> (protection des données dès la conception). L&apos;ensemble de nos traitements est opéré exclusivement sur des serveurs hébergés au sein de l&apos;Union Européenne (France et Allemagne), garantissant une étanchéité totale face aux législations extraterritoriales (telles que le Cloud Act américain).
+              Luminae a été conçue selon le principe de <strong>Privacy by Design</strong> (protection des données dès la conception). Les données applicatives, la base de données PostgreSQL (région UE) et les traitements d&apos;intelligence artificielle (Mistral AI, Paris) sont opérés dans des centres de données situés au sein de l&apos;Union Européenne. Nos sous-traitants techniques (Vercel, Supabase, Mistral AI) sont encadrés par des accords de traitement de données (DPA) conformes au RGPD.
             </p>
           </section>
 
@@ -71,9 +71,9 @@ export default function PrivacyPage() {
           </section>
 
           <section className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
-            <h2 className="text-base font-bold text-white mb-2">5. Droit à l&apos;Oubli & Suppression Immédiate</h2>
+            <h2 className="text-base font-bold text-white mb-2">5. Droit à l&apos;Oubli & Demande d&apos;Effacement Supervisée</h2>
             <p>
-              Conformément à l&apos;article 17 du RGPD, chaque visiteur dispose du droit d&apos;obtenir l&apos;effacement immédiat de ses données personnelles. Ce droit s&apos;exerce directement en 1 clic via le bouton <em>« Supprimer mes données »</em> présent dans le pied du widget conversationnel, ou en adressant un e-mail à l&apos;équipe support.
+              Conformément à l&apos;article 17 du RGPD, chaque visiteur dispose du droit de demander l&apos;effacement ou l&apos;anonymisation de ses données personnelles. Cette demande peut être transmise directement depuis le pied du widget conversationnel via le bouton <em>« Demander l&apos;effacement de mes données »</em>, ou par e-mail à notre équipe support. Chaque demande est enregistrée et traitée dans les meilleurs délais par un administrateur habilité.
             </p>
           </section>
 
