@@ -73,6 +73,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [uploading, setUploading] = useState(false);
   const [empty, setEmpty] = useState(true);
   const [expanded, setExpanded] = useState(false);
+  const [showFormatting, setShowFormatting] = useState(false);
 
   // Réponses prédéfinies
   const [canned, setCanned] = useState<CannedResponse[]>([]);
@@ -489,21 +490,90 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         </div>
       )}
 
-      {/* Carte de rédaction : éditeur + barre d'outils + envoi */}
+      {/* Carte de rédaction moderne et aérée : en-tête mode/Copilot + zone texte + barre d'actions épurée */}
       <div
         className={cn(
-          'rounded-xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-[3px]',
+          'overflow-hidden rounded-2xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-[3px]',
           noteMode
-            ? 'border-sun-300 bg-white focus-within:border-sun-500 focus-within:ring-sun-300/30'
+            ? 'border-sun-300 bg-sun-50/40 focus-within:border-sun-500 focus-within:ring-sun-300/30'
             : 'border-mist-300 bg-white focus-within:border-lagoon-500 focus-within:ring-lagoon-500/15'
         )}
       >
+        {/* Barre supérieure : sélecteur Répondre / Note interne + Copilot IA + Agrandir */}
+        <div
+          className={cn(
+            'flex items-center justify-between gap-2 border-b px-3 py-2',
+            noteMode ? 'border-sun-300/60 bg-sun-50/70' : 'border-mist-200/70 bg-mist-50/50'
+          )}
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            {onToggleNoteMode && (
+              <div role="group" aria-label="Destinataire" className="inline-flex rounded-lg bg-mist-200/60 p-0.5">
+                <button
+                  type="button"
+                  aria-pressed={!noteMode}
+                  onClick={() => onToggleNoteMode(false)}
+                  className={cn(
+                    'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
+                    !noteMode ? 'bg-white text-ink shadow-card' : 'text-ink-600 hover:text-ink'
+                  )}
+                >
+                  Répondre
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={noteMode}
+                  onClick={() => onToggleNoteMode(true)}
+                  title="Note interne : visible uniquement par l’équipe"
+                  className={cn(
+                    'flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors',
+                    noteMode ? 'bg-sun-600 text-white shadow-card' : 'text-ink-600 hover:text-ink'
+                  )}
+                >
+                  <Icon name="lock" className="h-3 w-3" />
+                  Note interne
+                </button>
+              </div>
+            )}
+            {noteMode && (
+              <span className="hidden text-2xs font-medium text-sun-600 sm:inline">
+                Visible uniquement par l’équipe
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1.5">
+            {onRunCopilot && !noteMode && (
+              <button
+                type="button"
+                onClick={onRunCopilot}
+                disabled={copilotBusy}
+                className="flex h-7 items-center gap-1.5 rounded-lg border border-aurora-300/60 bg-aurora-100/40 px-2.5 text-xs font-medium text-aurora-600 transition-colors hover:bg-aurora-100/80 disabled:opacity-50"
+                title="Proposer une réponse avec le Copilot IA"
+              >
+                <Icon name="sparkles" className="h-3.5 w-3.5" />
+                <span>{copilotBusy ? 'Copilot…' : 'Copilot IA'}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setExpanded((e) => !e)}
+              className="hidden h-7 w-7 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-mist-200/60 hover:text-ink sm:flex"
+              title={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
+              aria-label={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
+              aria-pressed={expanded}
+            >
+              <Icon name="panel-collapse" className={cn('h-3.5 w-3.5 transition-transform', expanded ? 'rotate-90' : '-rotate-90')} />
+            </button>
+          </div>
+        </div>
+
         {attachments.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 px-3 pt-2.5">
+          <div className="flex flex-wrap gap-1.5 px-4 pt-2.5">
             {attachments.map((a, i) => (
               <span
                 key={a.storage_path}
-                className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-mist-300/80 bg-mist-50 py-1 pl-2 pr-1 text-xs"
+                className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-mist-300/80 bg-mist-50 py-1 pl-2.5 pr-1 text-xs"
               >
                 <Icon name={a.mime_type.startsWith('image/') ? 'overview' : 'paperclip'} className="h-3.5 w-3.5 shrink-0 text-ink-500" />
                 <span className="max-w-[140px] truncate font-medium text-ink">{a.file_name}</span>
@@ -521,6 +591,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           </div>
         )}
 
+        {/* Zone de rédaction aérée */}
         <div className="relative">
           <div
             ref={editorRef}
@@ -539,69 +610,45 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onPaste={onPaste}
             onBlur={() => onTyping(false)}
             className={cn(
-              'rich-content w-full overflow-y-auto bg-transparent px-3.5 pb-1 pt-2.5 text-sm leading-relaxed text-ink outline-none',
-              expanded ? 'min-h-[160px] max-h-[320px]' : 'min-h-[44px] max-h-36'
+              'rich-content w-full overflow-y-auto bg-transparent px-4 pb-2 pt-3 text-sm leading-relaxed text-ink outline-none',
+              expanded ? 'min-h-[168px] max-h-[340px]' : 'min-h-[64px] max-h-44'
             )}
             suppressContentEditableWarning
           />
           {empty && (
-            <span className="pointer-events-none absolute inset-x-3.5 top-2.5 truncate text-sm text-ink-400">
-              {noteMode ? 'Note pour l’équipe… (« / » pour les modèles)' : 'Votre réponse… (« / » pour les modèles)'}
+            <span className="pointer-events-none absolute inset-x-4 top-3 truncate text-sm text-ink-400">
+              {noteMode
+                ? 'Écrivez une note interne pour vos collègues… (« / » pour les modèles)'
+                : 'Écrivez votre réponse… (« / » pour un modèle rapide)'}
             </span>
           )}
         </div>
 
-        {/* Peut passer sur deux lignes quand la conversation est étroite (panneau
-            de contexte ou co-écran ouverts) plutôt que de faire chevaucher les boutons. */}
-        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-2 pb-2 pt-1">
-          <div className="flex min-w-0 items-center gap-0.5">
-            {onToggleNoteMode && (
-              <div role="group" aria-label="Destinataire" className="mr-1 inline-flex rounded-lg bg-mist-100 p-0.5">
-                <button
-                  type="button"
-                  aria-pressed={!noteMode}
-                  onClick={() => onToggleNoteMode(false)}
-                  className={cn(
-                    'h-7 rounded-md px-2 text-xs font-medium transition-colors',
-                    !noteMode ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
-                  )}
-                >
-                  Répondre
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={noteMode}
-                  onClick={() => onToggleNoteMode(true)}
-                  title="Note interne : visible uniquement par l’équipe"
-                  className={cn(
-                    'flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors',
-                    noteMode ? 'bg-sun-600 text-white shadow-card' : 'text-ink-500 hover:text-ink'
-                  )}
-                >
-                  <Icon name="lock" className="h-3 w-3" />
-                  Note
-                </button>
-              </div>
-            )}
-
-            {/* Mise en forme : masquée sur mobile, où la place va au texte. */}
-            <span className="hidden items-center gap-0.5 sm:flex">
-              <ToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
-                <span className="text-xs font-bold">B</span>
-              </ToolButton>
-              <ToolButton label="Italique (Ctrl+I)" onClick={() => exec('italic')}>
-                <span className="font-serif text-xs italic">I</span>
-              </ToolButton>
-              <ToolButton label="Liste à puces" onClick={() => exec('insertUnorderedList')}>
-                <Icon name="menu" className="h-3.5 w-3.5" />
-              </ToolButton>
-              <ToolButton label="Insérer un lien" onClick={openLinkModal}>
-                <Icon name="external" className="h-3.5 w-3.5" />
-              </ToolButton>
-            </span>
-            <ToolButton label="Joindre un fichier ou une image" onClick={() => fileInputRef.current?.click()}>
-              <Icon name="paperclip" className="h-3.5 w-3.5" />
+        {/* Mini-barre de mise en forme (affichée uniquement à la demande via « Aa ») */}
+        {showFormatting && (
+          <div className="flex items-center gap-1 border-t border-mist-200/70 bg-mist-50/40 px-3 py-1.5">
+            <ToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
+              <span className="text-xs font-bold">B</span>
             </ToolButton>
+            <ToolButton label="Italique (Ctrl+I)" onClick={() => exec('italic')}>
+              <span className="font-serif text-xs italic">I</span>
+            </ToolButton>
+            <ToolButton label="Liste à puces" onClick={() => exec('insertUnorderedList')}>
+              <Icon name="menu" className="h-3.5 w-3.5" />
+            </ToolButton>
+            <ToolButton label="Insérer un lien" onClick={openLinkModal}>
+              <Icon name="external" className="h-3.5 w-3.5" />
+            </ToolButton>
+          </div>
+        )}
+
+        {/* Barre inférieure épurée : actions essentielles à gauche, envoi à droite */}
+        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+          <div className="flex min-w-0 items-center gap-1">
+            <ToolButton label="Joindre un fichier ou une image" onClick={() => fileInputRef.current?.click()}>
+              <Icon name="paperclip" className="h-4 w-4" />
+            </ToolButton>
+
             <button
               type="button"
               onMouseDown={(e) => e.preventDefault()}
@@ -611,31 +658,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               aria-label={isRecording ? 'Arrêter la dictée vocale' : 'Dicter la réponse à la voix'}
               aria-pressed={isRecording}
               className={cn(
-                'flex h-8 min-w-8 items-center justify-center gap-1 rounded-md px-1.5 text-xs font-medium transition-colors disabled:opacity-50',
+                'flex h-8 min-w-8 items-center justify-center gap-1 rounded-lg px-2 text-xs font-medium transition-colors disabled:opacity-50',
                 isRecording ? 'bg-coral-50 text-coral-600' : 'text-ink-600 hover:bg-mist-100 hover:text-ink'
               )}
             >
-              <Icon name="mic" className="h-3.5 w-3.5" />
+              <Icon name="mic" className="h-4 w-4" />
               {transcribing && <span>Transcription…</span>}
             </button>
-            {uploading && <span className="ml-1 text-2xs font-medium text-lagoon-700">Envoi du fichier…</span>}
-          </div>
-
-          <div className="ml-auto flex shrink-0 items-center gap-1">
-            {charCount > 0 && <span className="hidden text-2xs tabular-nums text-ink-500 md:inline">{charCount} car.</span>}
-
-            {onRunCopilot && !noteMode && (
-              <button
-                type="button"
-                onClick={onRunCopilot}
-                disabled={copilotBusy}
-                className="flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-aurora-600 transition-colors hover:bg-aurora-100/60 disabled:opacity-50"
-                title="Proposer une réponse avec le Copilot IA"
-              >
-                <Icon name="sparkles" className="h-3.5 w-3.5" />
-                <span className="hidden sm:inline">{copilotBusy ? 'Copilot…' : 'Copilot'}</span>
-              </button>
-            )}
 
             <button
               type="button"
@@ -644,30 +673,46 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setPickerOpen((o) => !o);
               }}
               aria-expanded={pickerOpen}
-              className="flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-ink-600 transition-colors hover:bg-mist-100 hover:text-ink"
+              className={cn(
+                'flex h-8 items-center gap-1.5 rounded-lg px-2 text-xs font-medium transition-colors',
+                pickerOpen ? 'bg-lagoon-50 text-lagoon-700' : 'text-ink-600 hover:bg-mist-100 hover:text-ink'
+              )}
               title="Réponses prédéfinies (/)"
             >
               <Icon name="canned" className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">Modèles</span>
+              <span className="hidden sm:inline">Modèles</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setExpanded((e) => !e)}
-              className="hidden h-8 w-8 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-mist-100 hover:text-ink sm:flex"
-              title={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
-              aria-label={expanded ? 'Réduire la zone de saisie' : 'Agrandir la zone de saisie'}
-              aria-pressed={expanded}
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => setShowFormatting((v) => !v)}
+              aria-pressed={showFormatting}
+              title="Afficher ou masquer la mise en forme (gras, italique, liste, lien)"
+              className={cn(
+                'hidden h-8 items-center justify-center rounded-lg px-2 text-xs font-semibold transition-colors sm:flex',
+                showFormatting ? 'bg-mist-200/80 text-ink' : 'text-ink-500 hover:bg-mist-100 hover:text-ink'
+              )}
             >
-              <Icon name="panel-collapse" className={cn('h-3.5 w-3.5 transition-transform', expanded ? 'rotate-90' : '-rotate-90')} />
+              Aa
             </button>
+
+            {uploading && <span className="ml-1 text-2xs font-medium text-lagoon-700">Envoi du fichier…</span>}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2.5">
+            {charCount > 0 ? (
+              <span className="hidden text-2xs tabular-nums text-ink-500 sm:inline">{charCount} car.</span>
+            ) : (
+              <span className="hidden text-2xs text-ink-400 md:inline">Entrée ↵ pour envoyer</span>
+            )}
 
             <button
               type="button"
               onClick={submit}
-              disabled={sending}
+              disabled={sending || (empty && attachments.length === 0)}
               className={cn(
-                'ml-0.5 flex h-8 items-center justify-center gap-1.5 rounded-lg px-3 text-xs font-medium text-white shadow-card transition-colors active:translate-y-px disabled:opacity-40',
+                'flex h-8 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-white shadow-card transition-colors active:translate-y-px disabled:opacity-40',
                 noteMode ? 'bg-sun-600 hover:bg-sun-700' : 'bg-lagoon-600 hover:bg-lagoon-700'
               )}
             >
@@ -676,7 +721,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               ) : (
                 <Icon name={noteMode ? 'lock' : 'send'} className="h-3.5 w-3.5" />
               )}
-              {noteMode ? 'Noter' : 'Envoyer'}
+              {noteMode ? 'Ajouter la note' : 'Envoyer'}
             </button>
           </div>
         </div>

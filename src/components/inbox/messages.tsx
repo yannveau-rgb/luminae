@@ -366,7 +366,7 @@ function MessageEditBox({
   }
 
   return (
-    <div className="min-w-[240px] space-y-2 text-ink">
+    <div className="min-w-[260px] space-y-2 rounded-xl bg-white p-2.5 text-ink shadow-card">
       <div className="flex items-center gap-0.5">
         <EditToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
           <span className="text-xs font-bold">B</span>

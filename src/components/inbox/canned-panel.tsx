@@ -60,6 +60,15 @@ export function CannedPanel({
     load();
   }, [load]);
 
+  useEffect(() => {
+    if (variant !== 'modal' || !onClose) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [variant, onClose]);
+
   function canEdit(c: CannedResponse): boolean {
     return c.visibility === 'shared' ? isAdmin : c.agent_id === agent.id;
   }
