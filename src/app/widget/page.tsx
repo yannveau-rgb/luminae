@@ -1138,7 +1138,7 @@ export default function WidgetPage() {
       <header className="relative z-10 flex shrink-0 items-center justify-between border-b border-mist-300/80 bg-white/90 px-4 py-3.5 backdrop-blur-md shadow-sm">
         <div className="flex min-w-0 items-center gap-3">
           {status === 'bot' ? (
-            <BotOrb size={36} accent={accent} glow={typingFrom === 'bot'} />
+            <BotOrb size={38} accent={accent} glow speed={typingFrom === 'bot' ? 1.8 : 1} />
           ) : (
             <AgentAvatar name={botName} size={36} />
           )}
@@ -1250,9 +1250,6 @@ export default function WidgetPage() {
           {/* Carte d'accueil engageante si premier contact */}
           {!hasVisitorMessage && settings && (
             <div className="animate-fade-in my-2 rounded-2xl border border-aurora-300/80 bg-white p-4 shadow-sm text-center">
-              <div className="flex justify-center mb-2">
-                <BotOrb size={44} accent={accent} glow />
-              </div>
               <h2 className="font-display text-sm font-bold text-ink">Bienvenue sur notre support en direct</h2>
               <p className="mt-1 text-xs text-ink-600 leading-relaxed max-w-xs mx-auto">
                 {settings.welcome_message}
