@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import Script from 'next/script';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { HelpCenterClient } from '@/components/help-center-client';
 
@@ -26,10 +27,13 @@ export default async function AidePage() {
   ).sort((a, b) => a.localeCompare(b, 'fr'));
 
   return (
-    <HelpCenterClient
-      brandName={settings?.bot_name || 'Luminae'}
-      initialArticles={list}
-      categories={categories}
-    />
+    <>
+      <HelpCenterClient
+        brandName={settings?.bot_name || 'Luminae'}
+        initialArticles={list}
+        categories={categories}
+      />
+      <Script src="/embed.js" strategy="afterInteractive" />
+    </>
   );
 }
