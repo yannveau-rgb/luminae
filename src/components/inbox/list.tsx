@@ -262,19 +262,6 @@ function Checkbox({ checked, mixed }: { checked: boolean; mixed?: boolean }) {
 
 /* ── Ligne de conversation ─────────────────────────────────────────────────── */
 
-/**
- * Signal heuristique tiré du dernier message (mots-clés, pas d'IA) : il oriente
- * le regard, il ne qualifie pas le client. Le libellé et l'infobulle le disent.
- */
-export function sentimentSignal(content: string | undefined | null): 'urgent' | 'positive' | null {
-  const msg = (content ?? '').toLowerCase();
-  if (/inadmissible|marre|arnaque|plainte|incompétent|remboursement|urgent|bloqué|panne|scandaleux|déçu/.test(msg)) {
-    return 'urgent';
-  }
-  if (/merci|parfait|super|génial|impeccable|résolu|\btop\b/.test(msg)) return 'positive';
-  return null;
-}
-
 export function ConversationRow({
   item,
   active,
@@ -293,7 +280,6 @@ export function ConversationRow({
 }) {
   const unread = item.unread_count > 0;
   const name = item.visitor_name ?? 'Visiteur';
-  const signal = sentimentSignal(item.last_message?.content);
   const ticketRef = formatTicketRef(item.ticket_number, item.id);
   const sla = item.created_at
     ? computeSlaStatus({
@@ -407,23 +393,6 @@ export function ConversationRow({
                     Brouillon
                   </span>
                 )}
-              {signal === 'urgent' && (
-                <span
-                  className="inline-flex h-5 items-center gap-1 rounded-md border border-coral-300 bg-white px-1.5 text-2xs font-medium text-coral-600"
-                  title="Mots d’urgence ou de mécontentement repérés dans le dernier message"
-                >
-                  <Icon name="alert" className="h-3 w-3" />
-                  Urgent
-                </span>
-              )}
-              {signal === 'positive' && (
-                <span
-                  className="inline-flex h-5 items-center rounded-md border border-lagoon-200/80 bg-lagoon-50 px-1.5 text-2xs font-medium text-lagoon-700"
-                  title="Mots de satisfaction repérés dans le dernier message"
-                >
-                  Satisfait
-                </span>
-              )}
               {item.assigned_name && (
                 <span className="ml-auto inline-flex min-w-0 items-center gap-1 text-2xs text-ink-500" title={`Assignée à ${item.assigned_name}`}>
                   <Icon name="user" className="h-3 w-3 shrink-0" />

@@ -26,6 +26,7 @@ export function SupportDrawerTools({
   conv,
   visitor,
   visitorHistory,
+  section = 'all',
   onConversationUpdated,
   onVisitorNotesSaved,
   onMerged
@@ -33,6 +34,7 @@ export function SupportDrawerTools({
   conv: Conversation;
   visitor: Visitor | null;
   visitorHistory: PastConversationSummary[];
+  section?: 'all' | 'overview' | 'support';
   onConversationUpdated: (fresh: Conversation) => void;
   onVisitorNotesSaved: (notes: string | null) => void;
   onMerged: (targetId: string) => void;
@@ -150,9 +152,13 @@ export function SupportDrawerTools({
     }
   }
 
+  const showOverview = section === 'all' || section === 'overview';
+  const showSupport = section === 'all' || section === 'support';
+
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       {/* ── Ticket, Priorité, SLA & Snooze ─────────────────────────────────── */}
+      {showOverview && (
       <section className="space-y-2.5 rounded-xl border border-mist-200 bg-white p-3">
         <div className="flex items-center justify-between gap-2">
           <button
@@ -258,8 +264,11 @@ export function SupportDrawerTools({
           </div>
         </div>
       </section>
+      )}
 
       {/* ── Tags (manuels + auto-tagging IA) ───────────────────────────────── */}
+      {showSupport && (
+      <>
       <section className="space-y-2 rounded-xl border border-mist-200 bg-white p-3">
         <div className="flex items-center justify-between">
           <h4 className="text-2xs font-semibold uppercase tracking-wide text-ink-400">Tags du ticket</h4>
@@ -448,6 +457,8 @@ export function SupportDrawerTools({
           </div>
         )}
       </section>
+      </>
+      )}
 
       {feedback && (
         <p role="status" className="rounded-lg bg-lagoon-50 px-2.5 py-1.5 text-2xs font-medium text-lagoon-700">

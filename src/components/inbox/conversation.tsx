@@ -55,6 +55,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [visitorHistory, setVisitorHistory] = useState<PastConversation[]>([]);
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [historyFilter, setHistoryFilter] = useState<'all' | 'visitor' | 'notes'>('all');
+  const [drawerTab, setDrawerTab] = useState<'overview' | 'support' | 'history'>('overview');
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [visitorTyping, setVisitorTyping] = useState(false);
   const [realtimeDown, setRealtimeDown] = useState(false);
@@ -430,57 +431,47 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     [conversationId]
   );
 
-  const visitorText = (messages || [])
-    .filter((m) => m && m.sender === 'visitor')
-    .map((m) => m.content || '')
-    .join(' ');
+  // Parcours complet des pages consultées (tous les événements navigation + URL courante).
+  const visitedPages = useMemo(() => {
+    const entries: Array<{
+      url: string;
+      title: string | null;
+      hostname: string;
+      pathname: string;
+      at: string | null;
+    }> = [];
 
-  const visitorSentiment = useMemo(() => {
-    if (!visitorText.trim()) return null;
-    const lower = visitorText.toLowerCase();
-    if (
-      lower.includes('inadmissible') ||
-      lower.includes('marre') ||
-      lower.includes('arnaque') ||
-      lower.includes('plainte') ||
-      lower.includes('incompétent') ||
-      lower.includes('remboursement') ||
-      lower.includes('urgent') ||
-      lower.includes('bloqué') ||
-      lower.includes('panne') ||
-      lower.includes('scandaleux') ||
-      lower.includes('déçu')
-    ) {
-      return {
-        label: 'Frustration / Urgence',
-        icon: '😠',
-        cls: 'bg-white text-coral-600 border-coral-300',
-        advice: 'Adopter un ton empathique, s’excuser pour la gêne et apporter une solution concrète sans délai.'
-      };
+    for (const m of messages || []) {
+      if (!m || m.sender !== 'system' || m.internal_note) continue;
+      const nav = parseNavigationDetails(m.content || '');
+      if (!nav?.url) continue;
+      const prev = entries[entries.length - 1];
+      if (prev && prev.url === nav.url) continue;
+      entries.push({
+        url: nav.url,
+        title: nav.title || null,
+        hostname: nav.hostname || '',
+        pathname: `${nav.pathname || '/'}${nav.search || ''}`,
+        at: m.created_at
+      });
     }
-    if (
-      lower.includes('merci') ||
-      lower.includes('parfait') ||
-      lower.includes('super') ||
-      lower.includes('génial') ||
-      lower.includes('impeccable') ||
-      lower.includes('résolu') ||
-      lower.includes('top')
-    ) {
-      return {
-        label: 'Satisfait',
-        icon: '😊',
-        cls: 'bg-lagoon-50 text-lagoon-700 border-lagoon-200',
-        advice: 'Remercier chaleureusement et inviter à laisser une évaluation CSAT.'
-      };
+
+    if (conv?.source_url) {
+      const last = entries[entries.length - 1];
+      if (!last || last.url !== conv.source_url) {
+        const nav = parseNavigationDetails(`🧭 Page consultée : ${conv.source_url}`);
+        entries.push({
+          url: conv.source_url,
+          title: nav?.title || null,
+          hostname: nav?.hostname || '',
+          pathname: nav ? `${nav.pathname || '/'}${nav.search || ''}` : conv.source_url,
+          at: conv.updated_at
+        });
+      }
     }
-    return {
-      label: 'Neutre',
-      icon: '😐',
-      cls: 'bg-mist-200 text-ink-700 border-mist-300',
-      advice: 'Répondre avec clarté et précision professionnelle.'
-    };
-  }, [visitorText]);
+
+    return entries.reverse(); // Plus récente (page active) en premier
+  }, [messages, conv?.source_url, conv?.updated_at]);
 
   async function doAction(action: string, agent_id?: string) {
     const res = await fetch(`/api/agent/conversations/${conversationId}`, {
@@ -950,17 +941,6 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     </span>
                   </span>
                 )}
-                {visitorSentiment && visitorSentiment.label !== 'Neutre' && (
-                  <span
-                    className={cn(
-                      'hidden h-5 shrink-0 items-center rounded-md border px-1.5 text-2xs font-medium xl:inline-flex',
-                      visitorSentiment.cls
-                    )}
-                    title="Estimé à partir de mots-clés dans les messages du visiteur"
-                  >
-                    {visitorSentiment.label}
-                  </span>
-                )}
                 {csatScore && (
                   <span
                     title={`Satisfaction donnée par le visiteur : ${csatScore}/5`}
@@ -1405,341 +1385,387 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           />
           <aside
             aria-label="Contexte du visiteur"
-            className={cn(
-              'fixed inset-y-0 right-0 z-50 flex animate-slide-left flex-col overflow-y-auto overscroll-contain border-l border-mist-200 bg-mist-50 shadow-panel xl:static xl:z-auto xl:shadow-none',
-              cobrowseStatus === 'active' && cobrowseScreenOpen ? 'w-[440px] max-w-[95vw]' : 'w-[300px] max-w-[88vw]'
-            )}
+            className="fixed inset-y-0 right-0 z-50 flex w-[340px] max-w-[92vw] animate-slide-left flex-col overflow-hidden border-l border-mist-200 bg-mist-50 shadow-panel xl:static xl:z-auto xl:shadow-none"
           >
-            <div className="sticky top-0 z-10 flex h-14 shrink-0 items-center justify-between border-b border-mist-200 bg-mist-50/90 px-4 backdrop-blur-xl">
-              <h2 className="text-sm font-semibold text-ink">Contexte</h2>
-              <button
-                type="button"
-                onClick={() => setShowDrawer(false)}
-                aria-label="Fermer le panneau de contexte"
-                className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-500 transition-colors hover:bg-mist-200/70 hover:text-ink"
-              >
-                <Icon name="close" />
-              </button>
-            </div>
-
-            <div className="space-y-3 p-3">
-              {/* Identité */}
-              <section className="rounded-xl border border-mist-300/70 bg-white p-3.5 shadow-card">
-                <div className="flex items-center gap-3">
-                  <Avatar name={visitor?.display_name ?? 'Visiteur'} size={40} className="shrink-0" />
-                  <div className="min-w-0 flex-1">
+            {/* En-tête compact + Carte identité toujours visible */}
+            <div className="shrink-0 border-b border-mist-200 bg-white px-3.5 pb-2.5 pt-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <Avatar name={visitor?.display_name ?? 'Visiteur'} size={36} className="shrink-0" />
+                  <div className="min-w-0">
                     <p className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</p>
-                    <div className="mt-1">
+                    <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                       <StatusBadge status={conv.status} />
-                {peersViewing.length > 0 && (
-                  <span
-                    className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600"
-                    title={`Consulté en direct par : ${peersViewing.join(', ')}`}
-                  >
-                    <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aurora-500" aria-hidden />
-                    <span className="truncate max-w-[140px]">
-                      {peersViewing.length === 1 ? `${peersViewing[0]} consulte` : `${peersViewing.length} collègues ici`}
-                    </span>
-                  </span>
-                )}
+                      <span className="rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500">
+                        {formatTicketRef(conv.ticket_number, conv.id)}
+                      </span>
                     </div>
                   </div>
                 </div>
-                {/* Assignation : sur mobile, le menu de l'en-tête est masqué faute de place. */}
-                {!resolved && (
-                  <label className="mt-3 flex items-center justify-between gap-2 text-xs sm:hidden">
-                    <span className="text-ink-500">Assignée à</span>
-                    <select
-                      value={conv.assigned_agent_id ?? ''}
-                      onChange={(e) => e.target.value && doAction('assign', e.target.value)}
-                      className="h-8 max-w-[60%] rounded-lg border border-mist-300 bg-white px-2 text-xs text-ink-700 outline-none focus:border-lagoon-500"
-                    >
-                      <option value="">Personne</option>
-                      {team.map((t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.full_name ?? t.id}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                {visitor?.subject && (
-                  <p className="mt-3 rounded-lg bg-mist-50 px-2.5 py-2 text-xs text-ink-700">
-                    <span className="block text-2xs text-ink-500">Objet de la demande</span>
-                    {visitor.subject}
-                  </p>
-                )}
-                {(visitor?.email || visitor?.phone || detectedPhone || visitor?.company) && (
-                  <dl className="mt-3 space-y-1.5 border-t border-mist-200 pt-3 text-xs">
-                    {visitor?.email && (
-                      <DataRow label="E-mail">
-                        <a href={`mailto:${visitor.email}`} className="truncate font-medium text-lagoon-700 hover:underline">
-                          {visitor.email}
-                        </a>
-                      </DataRow>
-                    )}
-                    {(visitor?.phone || detectedPhone) && (
-                      <DataRow label="Téléphone">
-                        <a
-                          href={`tel:${(visitor?.phone || detectedPhone || '').replace(/[\s.-]/g, '')}`}
-                          className="font-medium tabular-nums text-lagoon-700 hover:underline"
-                        >
-                          {visitor?.phone || detectedPhone}
-                        </a>
-                      </DataRow>
-                    )}
-                    {visitor?.company && <DataRow label="Société">{visitor.company}</DataRow>}
-                  </dl>
-                )}
-              </section>
-
-              {/* Historique des échanges précédents du même communicant (aperçu inline + citation) */}
-              {visitorHistory.length > 0 && (
-                <section className="space-y-2.5 rounded-xl border border-mist-200 bg-white p-3.5 shadow-card">
-                  <div className="flex items-center justify-between gap-2">
-                    <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                      <Icon name="clock" className="h-3.5 w-3.5 text-ink-500" />
-                      Échanges précédents ({visitorHistory.length})
-                    </h3>
-                    {expandedHistoryId && (
-                      <div className="flex items-center gap-0.5 rounded-md bg-mist-100 p-0.5 text-2xs">
-                        {(['all', 'visitor', 'notes'] as const).map((f) => (
-                          <button
-                            key={f}
-                            type="button"
-                            onClick={() => setHistoryFilter(f)}
-                            className={cn(
-                              'rounded px-1.5 py-0.5 font-medium transition-colors',
-                              historyFilter === f ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
-                            )}
-                          >
-                            {f === 'all' ? 'Tous' : f === 'visitor' ? 'Client' : 'Notes'}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="space-y-1.5">
-                    {visitorHistory.map((hc) => {
-                      const isOpen = expandedHistoryId === hc.id;
-                      const filteredMsgs = hc.messages.filter((hm) => {
-                        if (historyFilter === 'visitor') return hm.sender === 'visitor' && !hm.internal_note;
-                        if (historyFilter === 'notes') return hm.internal_note;
-                        return hm.sender !== 'system';
-                      });
-                      const preview =
-                        hc.summary ||
-                        hc.messages.find((hm) => hm.sender === 'visitor' && !hm.internal_note)?.content ||
-                        'Aucun message';
-                      return (
-                        <div key={hc.id} className="overflow-hidden rounded-lg border border-mist-200 bg-mist-50/50">
-                          <button
-                            type="button"
-                            onClick={() => setExpandedHistoryId(isOpen ? null : hc.id)}
-                            className="flex w-full items-start justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-mist-100/70"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <StatusBadge status={hc.status} />
-                                <span className="text-2xs tabular-nums text-ink-500">{timeAgo(hc.created_at)}</span>
-                              </div>
-                              <p className="mt-1 line-clamp-2 text-xs text-ink-700">{preview}</p>
-                            </div>
-                            <Icon
-                              name="chevron-down"
-                              className={cn('mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-400 transition-transform', isOpen && 'rotate-180')}
-                            />
-                          </button>
-
-                          {isOpen && (
-                            <div className="max-h-56 space-y-1.5 overflow-y-auto border-t border-mist-200 bg-white p-2.5">
-                              {filteredMsgs.length === 0 ? (
-                                <p className="text-2xs italic text-ink-500">Aucun message pour ce filtre.</p>
-                              ) : (
-                                filteredMsgs.map((hm) => (
-                                  <div
-                                    key={hm.id}
-                                    className={cn(
-                                      'group rounded-lg px-2.5 py-1.5 text-xs',
-                                      hm.internal_note
-                                        ? 'border border-sun-300/60 bg-sun-50 text-ink'
-                                        : hm.sender === 'visitor'
-                                          ? 'bg-mist-100 text-ink'
-                                          : 'bg-lagoon-50 text-ink'
-                                    )}
-                                  >
-                                    <div className="flex items-center justify-between gap-2 text-2xs text-ink-500">
-                                      <span className="font-medium">
-                                        {hm.internal_note ? 'Note interne' : hm.sender === 'visitor' ? 'Visiteur' : hm.sender === 'bot' ? 'Lumi' : 'Conseiller'}
-                                      </span>
-                                      <span className="flex items-center gap-1.5">
-                                        <span>{formatTime(hm.created_at)}</span>
-                                        {!resolved && (
-                                          <button
-                                            type="button"
-                                            onClick={() => {
-                                              composerRef.current?.insertText(`« ${hm.content.slice(0, 180)} » `);
-                                              composerRef.current?.focus();
-                                            }}
-                                            className="font-medium text-lagoon-700 opacity-0 transition-opacity hover:underline group-hover:opacity-100"
-                                            title="Citer ce message dans la réponse en cours"
-                                          >
-                                            Citer
-                                          </button>
-                                        )}
-                                      </span>
-                                    </div>
-                                    <p className="mt-0.5 whitespace-pre-wrap leading-relaxed text-ink-700">{hm.content}</p>
-                                  </div>
-                                ))
-                              )}
-                              <div className="pt-1 text-right">
-                                <Link href={`/inbox/${hc.id}`} className="text-2xs font-medium text-lagoon-700 hover:underline">
-                                  Ouvrir la conversation complète →
-                                </Link>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </section>
-              )}
-
-            {/* Outils Support : ticket, priorité, SLA, snooze, tags, diagnostic, mémo client, fusion */}
-            <SupportDrawerTools
-              key={`${conv.id}-${visitor?.id ?? ''}`}
-              conv={conv}
-              visitor={visitor}
-              visitorHistory={visitorHistory}
-              onConversationUpdated={(fresh) => setConv(fresh)}
-              onVisitorNotesSaved={(notes) => setVisitor((v) => (v ? { ...v, notes } : v))}
-              onMerged={(targetId) => {
-                window.location.href = `/inbox/${targetId}`;
-              }}
-            />
-
-            {/* Co-écran en direct */}
-            {cobrowseStatus === 'active' && (
-              <section className="space-y-2.5 rounded-xl border border-lagoon-200 bg-white p-3.5 shadow-card">
-                <div className="flex items-center justify-between gap-2">
-                  <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-                    <span className="h-2 w-2 rounded-full bg-lagoon-500" aria-hidden />
-                    Écran du visiteur
-                  </h3>
-                  <span className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      onClick={() => setCobrowseFullscreen(true)}
-                      className="h-7 rounded-md px-2 text-2xs font-medium text-lagoon-700 hover:bg-lagoon-50"
-                    >
-                      Plein écran
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCobrowseScreenOpen((v) => !v)}
-                      aria-expanded={cobrowseScreenOpen}
-                      aria-label={cobrowseScreenOpen ? 'Réduire' : 'Déplier'}
-                      className="flex h-7 w-7 items-center justify-center rounded-md text-ink-500 hover:bg-mist-100"
-                    >
-                      <Icon name="chevron-down" className={cn('h-3.5 w-3.5 transition-transform', !cobrowseScreenOpen && '-rotate-90')} />
-                    </button>
-                  </span>
-                </div>
-                {cobrowseScreenOpen && (
-                  <CobrowseStage
-                    viewport={cobrowseViewport}
-                    fallbackUrl={conv.source_url}
-                    laser={cobrowseLaser}
-                    mode={cobrowseMode}
-                    onToggleMode={() => setCobrowseMode((m) => (m === 'dom' ? 'iframe' : 'dom'))}
-                    onPoint={sendPointer}
-                  />
-                )}
-                <p className="flex items-center gap-1.5 text-2xs text-ink-500">
-                  <Icon name="lock" className="h-3 w-3 shrink-0" />
-                  Mots de passe et champs bancaires masqués avant l’envoi.
-                </p>
-              </section>
-            )}
-
-              {/* Navigation */}
-              <DrawerSection icon="globe" title="Page consultée">
-                {conv.source_url ? (
-                  (() => {
-                    const nav = parseNavigationDetails(`🧭 Page consultée : ${conv.source_url}`);
-                    return (
-                      <a
-                        href={safeHref(conv.source_url)}
-                        target="_blank"
-                        rel="noreferrer"
-                        title={conv.source_url}
-                        className="group flex items-start justify-between gap-2 rounded-lg border border-mist-200 bg-mist-50 px-2.5 py-2 transition-colors hover:border-lagoon-200 hover:bg-lagoon-50"
-                      >
-                        <span className="min-w-0">
-                          <span className="block truncate text-xs font-medium text-ink group-hover:text-lagoon-700">
-                            {nav?.title || (nav ? nav.pathname || '/' : conv.source_url)}
-                          </span>
-                          <span className="block truncate text-2xs text-ink-500">
-                            {nav ? `${nav.hostname}${nav.pathname || ''}${nav.search || ''}` : conv.source_url}
-                          </span>
-                        </span>
-                        <Icon name="external" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-400 group-hover:text-lagoon-600" />
-                      </a>
-                    );
-                  })()
-                ) : (
-                  <p className="text-xs text-ink-500">Aucune page enregistrée.</p>
-                )}
-                <dl className="mt-2.5 space-y-1.5 text-xs">
-                  {visitor?.first_seen_at && !isNaN(new Date(visitor.first_seen_at).getTime()) && (
-                    <DataRow label="Première visite">{new Date(visitor.first_seen_at).toLocaleDateString('fr-FR')}</DataRow>
-                  )}
-                  {visitor?.last_seen_at && <DataRow label="Dernier passage">{timeAgo(visitor.last_seen_at)}</DataRow>}
-                  {conv.escalated_at && <DataRow label="Escalade vers un conseiller">{timeAgo(conv.escalated_at)}</DataRow>}
-                </dl>
-              </DrawerSection>
-
-              {/* Environnement */}
-              <DrawerSection icon="monitor" title="Environnement">
-                <dl className="space-y-1.5 text-xs">
-                  <DataRow label="Système">{conv.os ?? 'Non renseigné'}</DataRow>
-                  <DataRow label="Navigateur">{conv.browser ?? 'Non renseigné'}</DataRow>
-                  <DataRow label="Appareil">{conv.device_type ?? 'Non renseigné'}</DataRow>
-                </dl>
-              </DrawerSection>
-
-              {/* Tonalité : heuristique par mots-clés, présentée comme telle */}
-              {visitorSentiment && (
-                <DrawerSection
-                  icon="info"
-                  title="Tonalité des messages"
-                  aside={
-                    <span className={cn('inline-flex h-5 items-center rounded-md border px-1.5 text-2xs font-medium', visitorSentiment.cls)}>
-                      {visitorSentiment.label}
-                    </span>
-                  }
+                <button
+                  type="button"
+                  onClick={() => setShowDrawer(false)}
+                  aria-label="Fermer le panneau de contexte"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-400 transition-colors hover:bg-mist-100 hover:text-ink"
                 >
-                  <p className="text-xs text-ink-700">{visitorSentiment.advice}</p>
-                  <p className="mt-1.5 text-2xs text-ink-500">Estimée à partir de mots-clés, sans IA : à prendre comme un indice.</p>
-                </DrawerSection>
+                  <Icon name="close" className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Coordonnées rapides en puces cliquables */}
+              {(visitor?.email || visitor?.phone || detectedPhone || visitor?.company) && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+                  {visitor?.email && (
+                    <a
+                      href={`mailto:${visitor.email}`}
+                      title={visitor.email}
+                      className="inline-flex max-w-full items-center gap-1 truncate rounded-md border border-mist-200 bg-mist-50 px-2 py-0.5 font-medium text-lagoon-700 hover:bg-lagoon-50"
+                    >
+                      <span className="truncate">{visitor.email}</span>
+                    </a>
+                  )}
+                  {(visitor?.phone || detectedPhone) && (
+                    <a
+                      href={`tel:${(visitor?.phone || detectedPhone || '').replace(/[\s.-]/g, '')}`}
+                      className="inline-flex items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-2 py-0.5 font-medium tabular-nums text-lagoon-700 hover:bg-lagoon-50"
+                    >
+                      <Icon name="phone" className="h-3 w-3 shrink-0" />
+                      <span>{visitor?.phone || detectedPhone}</span>
+                    </a>
+                  )}
+                  {visitor?.company && (
+                    <span className="inline-flex items-center rounded-md border border-mist-200 bg-mist-50 px-2 py-0.5 text-ink-600">
+                      {visitor.company}
+                    </span>
+                  )}
+                </div>
               )}
 
-              {/* RGPD (administrateurs) */}
-              {agent.role === 'admin' && visitor?.display_name && (
-                <DrawerSection icon="shield" title="Données personnelles">
-                  <p className="text-2xs text-ink-500">Droit à l’oubli : anonymise les données nominatives du visiteur.</p>
-                  <button
-                    type="button"
-                    onClick={handlePurgeRgpd}
-                    className="mt-2.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-coral-300 bg-white text-xs font-medium text-coral-600 transition-colors hover:bg-coral-50"
+              {visitor?.subject && (
+                <p className="mt-2 truncate rounded-md bg-mist-50 px-2 py-1 text-2xs text-ink-600" title={visitor.subject}>
+                  <span className="font-semibold text-ink-500">Objet : </span>
+                  {visitor.subject}
+                </p>
+              )}
+
+              {!resolved && (
+                <label className="mt-2 flex items-center justify-between gap-2 text-xs sm:hidden">
+                  <span className="text-ink-500">Assignée à</span>
+                  <select
+                    value={conv.assigned_agent_id ?? ''}
+                    onChange={(e) => e.target.value && doAction('assign', e.target.value)}
+                    className="h-7 max-w-[60%] rounded-lg border border-mist-300 bg-white px-2 text-xs text-ink-700 outline-none"
                   >
-                    <Icon name="trash" className="h-3.5 w-3.5" />
-                    Anonymiser ce visiteur
+                    <option value="">Personne</option>
+                    {team.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.full_name ?? t.id}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+
+              {/* Onglets visuels 1-clic (zéro scroll inutile) */}
+              <div role="tablist" aria-label="Sections du contexte" className="mt-3 grid grid-cols-3 gap-1 rounded-lg bg-mist-100 p-0.5">
+                {(
+                  [
+                    ['overview', 'Aperçu'],
+                    ['support', 'Support'],
+                    ['history', `Passés (${visitorHistory.length})`]
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    role="tab"
+                    aria-selected={drawerTab === key}
+                    onClick={() => setDrawerTab(key)}
+                    className={cn(
+                      'h-7 rounded-md text-2xs font-semibold transition-all',
+                      drawerTab === key ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
+                    )}
+                  >
+                    {label}
                   </button>
-                </DrawerSection>
+                ))}
+              </div>
+            </div>
+
+            {/* Contenu de l'onglet actif */}
+            <div className="flex-1 space-y-3 overflow-y-auto overscroll-contain p-3">
+              {drawerTab === 'overview' && (
+                <>
+                  {/* Grille visuelle Environnement & Appareil (versions exactes) */}
+                  <section className="grid grid-cols-2 gap-2">
+                    <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
+                        <Icon name="globe" className="h-3 w-3 text-lagoon-600" />
+                        <span>Navigateur</span>
+                      </div>
+                      <p className="mt-1 truncate text-xs font-semibold text-ink" title={conv.browser ?? 'Inconnu'}>
+                        {conv.browser || 'Inconnu'}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
+                        <Icon name="monitor" className="h-3 w-3 text-aurora-600" />
+                        <span>Système</span>
+                      </div>
+                      <p className="mt-1 truncate text-xs font-semibold text-ink" title={conv.os ?? 'Inconnu'}>
+                        {conv.os || 'Inconnu'}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
+                        <Icon name="user" className="h-3 w-3 text-ink-500" />
+                        <span>Appareil</span>
+                      </div>
+                      <p className="mt-1 truncate text-xs font-semibold capitalize text-ink">
+                        {conv.device_type === 'desktop' ? 'Ordinateur' : conv.device_type || 'Inconnu'}
+                      </p>
+                    </div>
+
+                    <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
+                      <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
+                        <Icon name="clock" className="h-3 w-3 text-sun-600" />
+                        <span>Activité</span>
+                      </div>
+                      <p className="mt-1 truncate text-xs font-semibold text-ink">
+                        {visitor?.last_seen_at ? timeAgo(visitor.last_seen_at) : 'À l’instant'}
+                      </p>
+                    </div>
+                  </section>
+
+                  {/* Historique COMPLET des pages consultées */}
+                  <section className="rounded-xl border border-mist-200 bg-white p-3 shadow-card">
+                    <div className="mb-2 flex items-center justify-between gap-2">
+                      <h3 className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-ink-500">
+                        <Icon name="globe" className="h-3.5 w-3.5 text-lagoon-600" />
+                        <span>Parcours pages ({visitedPages.length})</span>
+                      </h3>
+                      {visitor?.first_seen_at && !isNaN(new Date(visitor.first_seen_at).getTime()) && (
+                        <span className="text-[10px] text-ink-400">
+                          1re visite {new Date(visitor.first_seen_at).toLocaleDateString('fr-FR')}
+                        </span>
+                      )}
+                    </div>
+
+                    {visitedPages.length === 0 ? (
+                      <p className="text-xs text-ink-400">Aucune page enregistrée.</p>
+                    ) : (
+                      <ol className="relative max-h-52 space-y-1.5 overflow-y-auto pl-3 before:absolute before:bottom-2 before:left-[5px] before:top-2 before:w-px before:bg-mist-200">
+                        {visitedPages.map((pg, idx) => {
+                          const isCurrent = idx === 0;
+                          return (
+                            <li key={`${pg.url}-${idx}`} className="relative pl-2">
+                              <span
+                                aria-hidden
+                                className={cn(
+                                  'absolute -left-[9px] top-2 h-2 w-2 rounded-full ring-2 ring-white',
+                                  isCurrent ? 'bg-lagoon-500 animate-pulse' : 'bg-mist-300'
+                                )}
+                              />
+                              <a
+                                href={safeHref(pg.url)}
+                                target="_blank"
+                                rel="noreferrer"
+                                title={pg.url}
+                                className={cn(
+                                  'group flex items-start justify-between gap-2 rounded-lg px-2 py-1.5 transition-colors',
+                                  isCurrent
+                                    ? 'border border-lagoon-200/80 bg-lagoon-50/70 hover:bg-lagoon-50'
+                                    : 'hover:bg-mist-50'
+                                )}
+                              >
+                                <span className="min-w-0 flex-1">
+                                  <span className="flex items-center gap-1.5">
+                                    <span className={cn('truncate text-xs font-medium', isCurrent ? 'text-lagoon-700' : 'text-ink-700')}>
+                                      {pg.title || pg.pathname}
+                                    </span>
+                                    {isCurrent && (
+                                      <span className="shrink-0 rounded bg-lagoon-600 px-1 py-0.5 text-[9px] font-semibold text-white">
+                                        Actuelle
+                                      </span>
+                                    )}
+                                  </span>
+                                  <span className="block truncate font-mono text-[10px] text-ink-500">
+                                    {pg.pathname}
+                                  </span>
+                                </span>
+                                <span className="shrink-0 text-[10px] tabular-nums text-ink-400">
+                                  {pg.at ? formatTime(pg.at) : ''}
+                                </span>
+                              </a>
+                            </li>
+                          );
+                        })}
+                      </ol>
+                    )}
+                  </section>
+
+                  {/* Priorité, SLA & Snooze */}
+                  <SupportDrawerTools
+                    key={`${conv.id}-${visitor?.id ?? ''}-overview`}
+                    section="overview"
+                    conv={conv}
+                    visitor={visitor}
+                    visitorHistory={visitorHistory}
+                    onConversationUpdated={(fresh) => setConv(fresh)}
+                    onVisitorNotesSaved={(notes) => setVisitor((v) => (v ? { ...v, notes } : v))}
+                    onMerged={(targetId) => {
+                      window.location.href = `/inbox/${targetId}`;
+                    }}
+                  />
+                </>
+              )}
+
+              {drawerTab === 'support' && (
+                <>
+                  <SupportDrawerTools
+                    key={`${conv.id}-${visitor?.id ?? ''}-support`}
+                    section="support"
+                    conv={conv}
+                    visitor={visitor}
+                    visitorHistory={visitorHistory}
+                    onConversationUpdated={(fresh) => setConv(fresh)}
+                    onVisitorNotesSaved={(notes) => setVisitor((v) => (v ? { ...v, notes } : v))}
+                    onMerged={(targetId) => {
+                      window.location.href = `/inbox/${targetId}`;
+                    }}
+                  />
+
+                  {agent.role === 'admin' && visitor?.display_name && (
+                    <DrawerSection icon="shield" title="Données personnelles (RGPD)">
+                      <p className="text-2xs text-ink-500">Droit à l’oubli : anonymise les données nominatives du visiteur.</p>
+                      <button
+                        type="button"
+                        onClick={handlePurgeRgpd}
+                        className="mt-2 flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-coral-300 bg-white text-xs font-medium text-coral-600 transition-colors hover:bg-coral-50"
+                      >
+                        <Icon name="trash" className="h-3.5 w-3.5" />
+                        Anonymiser ce visiteur
+                      </button>
+                    </DrawerSection>
+                  )}
+                </>
+              )}
+
+              {drawerTab === 'history' && (
+                <section className="space-y-2.5">
+                  {visitorHistory.length === 0 ? (
+                    <div className="rounded-xl border border-mist-200 bg-white p-6 text-center shadow-card">
+                      <Icon name="clock" className="mx-auto h-5 w-5 text-ink-300" />
+                      <p className="mt-2 text-xs font-medium text-ink-600">Premier échange avec ce visiteur</p>
+                      <p className="mt-0.5 text-2xs text-ink-400">Ses futures conversations apparaîtront ici.</p>
+                    </div>
+                  ) : (
+                    <>
+                      {expandedHistoryId && (
+                        <div className="flex items-center justify-end gap-0.5 rounded-lg bg-mist-200/70 p-0.5 text-2xs">
+                          {(['all', 'visitor', 'notes'] as const).map((f) => (
+                            <button
+                              key={f}
+                              type="button"
+                              onClick={() => setHistoryFilter(f)}
+                              className={cn(
+                                'rounded-md px-2 py-0.5 font-medium transition-colors',
+                                historyFilter === f ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
+                              )}
+                            >
+                              {f === 'all' ? 'Tous' : f === 'visitor' ? 'Client' : 'Notes'}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                      {visitorHistory.map((hc) => {
+                        const isOpen = expandedHistoryId === hc.id;
+                        const filteredMsgs = hc.messages.filter((hm) => {
+                          if (historyFilter === 'visitor') return hm.sender === 'visitor' && !hm.internal_note;
+                          if (historyFilter === 'notes') return hm.internal_note;
+                          return hm.sender !== 'system';
+                        });
+                        const preview =
+                          hc.summary ||
+                          hc.messages.find((hm) => hm.sender === 'visitor' && !hm.internal_note)?.content ||
+                          'Aucun message';
+                        return (
+                          <div key={hc.id} className="overflow-hidden rounded-xl border border-mist-200 bg-white shadow-card">
+                            <button
+                              type="button"
+                              onClick={() => setExpandedHistoryId(isOpen ? null : hc.id)}
+                              className="flex w-full items-start justify-between gap-2 px-3 py-2.5 text-left transition-colors hover:bg-mist-50"
+                            >
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <StatusBadge status={hc.status} />
+                                  <span className="text-2xs tabular-nums text-ink-500">{timeAgo(hc.created_at)}</span>
+                                </div>
+                                <p className="mt-1 line-clamp-2 text-xs text-ink-700">{preview}</p>
+                              </div>
+                              <Icon
+                                name="chevron-down"
+                                className={cn('mt-0.5 h-3.5 w-3.5 shrink-0 text-ink-400 transition-transform', isOpen && 'rotate-180')}
+                              />
+                            </button>
+
+                            {isOpen && (
+                              <div className="max-h-60 space-y-1.5 overflow-y-auto border-t border-mist-200 bg-mist-50/40 p-2.5">
+                                {filteredMsgs.length === 0 ? (
+                                  <p className="text-2xs italic text-ink-500">Aucun message pour ce filtre.</p>
+                                ) : (
+                                  filteredMsgs.map((hm) => (
+                                    <div
+                                      key={hm.id}
+                                      className={cn(
+                                        'group rounded-lg px-2.5 py-1.5 text-xs',
+                                        hm.internal_note
+                                          ? 'border border-sun-300/60 bg-sun-50 text-ink'
+                                          : hm.sender === 'visitor'
+                                            ? 'bg-white text-ink shadow-card'
+                                            : 'bg-lagoon-50 text-ink'
+                                      )}
+                                    >
+                                      <div className="flex items-center justify-between gap-2 text-2xs text-ink-500">
+                                        <span className="font-medium">
+                                          {hm.internal_note ? 'Note interne' : hm.sender === 'visitor' ? 'Visiteur' : hm.sender === 'bot' ? 'Lumi' : 'Conseiller'}
+                                        </span>
+                                        <span className="flex items-center gap-1.5">
+                                          <span>{formatTime(hm.created_at)}</span>
+                                          {!resolved && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                composerRef.current?.insertText(`« ${hm.content.slice(0, 180)} » `);
+                                                composerRef.current?.focus();
+                                              }}
+                                              className="font-medium text-lagoon-700 opacity-0 transition-opacity hover:underline group-hover:opacity-100"
+                                              title="Citer ce message dans la réponse en cours"
+                                            >
+                                              Citer
+                                            </button>
+                                          )}
+                                        </span>
+                                      </div>
+                                      <p className="mt-0.5 whitespace-pre-wrap leading-relaxed text-ink-700">{hm.content}</p>
+                                    </div>
+                                  ))
+                                )}
+                                <div className="pt-1 text-right">
+                                  <Link href={`/inbox/${hc.id}`} className="text-2xs font-medium text-lagoon-700 hover:underline">
+                                    Ouvrir la conversation complète →
+                                  </Link>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </>
+                  )}
+                </section>
               )}
             </div>
           </aside>
