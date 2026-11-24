@@ -20,24 +20,80 @@ export function BotOrb({
   speed?: number;
 }) {
   // Les avatars répétés dans un long fil (glow=false) utilisent un rendu bille de verre
-  // CSS pur afin de ne jamais saturer la limite de contextes WebGL du navigateur.
+  // SVG/CSS fidèle au shader WebGL (corps translucide, double liseré réfractif et éclats
+  // radiaux) afin de ne jamais saturer la limite de contextes WebGL du navigateur.
   if (!glow) {
     const isAlert = tone === 'alert';
+    const uid = isAlert ? 'orb-alert' : 'orb-emerald';
     return (
       <div
         aria-hidden
-        className="relative shrink-0 rounded-full shadow-sm"
+        className="relative shrink-0 rounded-full"
         style={{
           width: size,
           height: size,
-          background: isAlert
-            ? 'radial-gradient(circle at 32% 28%, #FFEAE8 0%, #FF6B5C 36%, #B91C2E 74%, #380509 100%)'
-            : 'radial-gradient(circle at 32% 28%, #EDFFF9 0%, #52F2BF 36%, #0B8B68 74%, #042420 100%)',
           boxShadow: isAlert
-            ? 'inset 0 0 0 1px rgba(255,190,180,0.45), 0 0 10px rgba(245,46,56,0.28)'
-            : 'inset 0 0 0 1px rgba(170,255,226,0.45), 0 0 10px rgba(20,199,143,0.28)'
+            ? '0 0 12px rgba(245,46,56,0.35)'
+            : '0 0 12px rgba(20,199,143,0.32)'
         }}
-      />
+      >
+        <svg viewBox="0 0 64 64" width={size} height={size} className="block h-full w-full rounded-full">
+          <defs>
+            <radialGradient id={`${uid}-bg`} cx="50%" cy="50%" r="50%">
+              <stop offset="0%" stopColor={isAlert ? '#FF6B5C' : '#14C78F'} stopOpacity="0.95" />
+              <stop offset="58%" stopColor={isAlert ? '#8F0E17' : '#085744'} stopOpacity="1" />
+              <stop offset="86%" stopColor={isAlert ? '#380509' : '#04201D'} stopOpacity="1" />
+              <stop offset="100%" stopColor={isAlert ? '#FF8475' : '#7AF7CE'} stopOpacity="0.95" />
+            </radialGradient>
+            <radialGradient id={`${uid}-caustic`} cx="68%" cy="30%" r="36%">
+              <stop offset="0%" stopColor={isAlert ? '#FFF0EE' : '#EEFFF9'} stopOpacity="0.9" />
+              <stop offset="55%" stopColor={isAlert ? '#FF8475' : '#7AF7CE'} stopOpacity="0.35" />
+              <stop offset="100%" stopColor={isAlert ? '#FF8475' : '#7AF7CE'} stopOpacity="0" />
+            </radialGradient>
+            <radialGradient id={`${uid}-core`} cx="50%" cy="50%" r="28%">
+              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.95" />
+              <stop offset="50%" stopColor={isAlert ? '#FF8475' : '#7AF7CE'} stopOpacity="0.45" />
+              <stop offset="100%" stopColor={isAlert ? '#FF8475' : '#7AF7CE'} stopOpacity="0" />
+            </radialGradient>
+          </defs>
+          <circle cx="32" cy="32" r="31" fill={`url(#${uid}-bg)`} />
+          <circle cx="32" cy="32" r="31" fill={`url(#${uid}-caustic)`} />
+          {/* Liseré intérieur de réfraction */}
+          <circle
+            cx="32"
+            cy="32"
+            r="27"
+            fill="none"
+            stroke={isAlert ? '#FF9A8B' : '#7AF7CE'}
+            strokeOpacity="0.38"
+            strokeWidth="1.2"
+          />
+          {/* Tirets lumineux radiaux (écho au shader WebGL) */}
+          <g stroke={isAlert ? '#FFE5E1' : '#D4FFF0'} strokeLinecap="round" strokeOpacity="0.85">
+            <line x1="32" y1="12" x2="32" y2="18" strokeWidth="1.4" />
+            <line x1="46" y1="18" x2="42" y2="22" strokeWidth="1.2" />
+            <line x1="51" y1="32" x2="45" y2="32" strokeWidth="1.3" />
+            <line x1="45" y1="46" x2="41" y2="42" strokeWidth="1.2" />
+            <line x1="32" y1="52" x2="32" y2="46" strokeWidth="1.3" />
+            <line x1="18" y1="45" x2="22" y2="41" strokeWidth="1.2" />
+            <line x1="13" y1="32" x2="19" y2="32" strokeWidth="1.3" />
+            <line x1="19" y1="18" x2="23" y2="22" strokeWidth="1.2" />
+          </g>
+          {/* Amas scintillant central */}
+          <circle cx="32" cy="32" r="14" fill={`url(#${uid}-core)`} />
+          <circle cx="32" cy="32" r="2.2" fill="#FFFFFF" />
+          {/* Liseré extérieur brillant */}
+          <circle
+            cx="32"
+            cy="32"
+            r="30.4"
+            fill="none"
+            stroke={isAlert ? '#FFB4A8' : '#A6FFE0'}
+            strokeOpacity="0.72"
+            strokeWidth="1.2"
+          />
+        </svg>
+      </div>
     );
   }
 
