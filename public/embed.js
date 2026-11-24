@@ -383,14 +383,16 @@
       var vw = window.innerWidth || 1280;
       var vh = window.innerHeight || 800;
       var nodes = document.querySelectorAll(
-        'h1, h2, h3, button, a, input, select, textarea, [role="button"], nav, header, form, section, article'
+        'header, nav, section, article, form, h1, h2, h3, h4, p, button, a, input, select, textarea, [role="button"]'
       );
-      for (var i = 0; i < nodes.length && summary.length < 55; i++) {
+      for (var i = 0; i < nodes.length && summary.length < 85; i++) {
         var el = nodes[i];
         if (
           el.id === 'luminae-frame' ||
           el.id === 'luminae-launcher' ||
           el.id === 'luminae-cobrowse-bar' ||
+          el.id === 'luminae-cobrowse-frame' ||
+          el.id === 'luminae-laser' ||
           el.id === 'luminae-bubble' ||
           el.id === 'luminae-proactive-bubble' ||
           el.closest('#luminae-cobrowse-bar') ||
@@ -403,7 +405,21 @@
         if (rect.width < 12 || rect.height < 10) continue;
         if (rect.bottom < 0 || rect.top > vh || rect.right < 0 || rect.left > vw) continue;
 
+        var cs = window.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || parseFloat(cs.opacity || '1') < 0.05) continue;
+
         var tag = (el.tagName || 'div').toLowerCase();
+        var isContainerTag = tag === 'header' || tag === 'nav' || tag === 'section' || tag === 'article' || tag === 'form';
+        var hasStructuredChild = !isContainerTag && Boolean(el.querySelector('h1, h2, h3, h4, p'));
+        var bg = cs.backgroundColor && cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && cs.backgroundColor !== 'transparent' ? cs.backgroundColor : '';
+        var borderW = parseFloat(cs.borderTopWidth || '0') || parseFloat(cs.borderBottomWidth || '0');
+        var border = borderW > 0 && cs.borderTopColor && cs.borderTopColor !== 'rgba(0, 0, 0, 0)' ? cs.borderTopColor : '';
+        var radius = Math.min(999, Math.max(0, Math.round(parseFloat(cs.borderRadius || '0') || 0)));
+        var fontSize = Math.min(48, Math.max(10, Math.round(parseFloat(cs.fontSize || '14') || 14)));
+        var bold = (parseInt(cs.fontWeight || '400', 10) || 400) >= 600;
+        var align = cs.textAlign === 'center' ? 'center' : cs.textAlign === 'right' ? 'right' : 'left';
+        var color = cs.color || '';
+
         var kind = 'text';
         var text = '';
 
@@ -413,20 +429,27 @@
             text = '🔒 Champ masqué (RGPD)';
           } else {
             kind = 'input';
-            text = el.getAttribute('placeholder') || el.getAttribute('aria-label') || tag;
+            text = el.getAttribute('placeholder') || el.getAttribute('aria-label') || '';
           }
+        } else if (isContainerTag || hasStructuredChild) {
+          // Conteneur visuel (carte, section, bouton accordéon contenant h2/p) :
+          // on ne duplique pas le texte des enfants, on garde seulement la surface visuelle.
+          if (!bg && !border) continue;
+          kind = 'card';
+          text = '';
         } else if (tag === 'button' || el.getAttribute('role') === 'button') {
           kind = 'button';
-          text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-        } else if (tag === 'h1' || tag === 'h2' || tag === 'h3') {
+          text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 70);
+        } else if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'h4') {
           kind = 'heading';
-          text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 90);
+          text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 100);
         } else if (tag === 'a') {
           kind = 'link';
-          text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+          text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 70);
         } else {
-          kind = 'card';
-          text = (el.getAttribute('aria-label') || '').slice(0, 60);
+          kind = 'text';
+          text = (el.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+          if (!text) continue;
         }
 
         summary.push({
@@ -436,7 +459,14 @@
           top: Math.round(rect.top),
           left: Math.round(rect.left),
           width: Math.round(rect.width),
-          height: Math.round(rect.height)
+          height: Math.round(rect.height),
+          bg: bg,
+          color: color,
+          border: border,
+          radius: radius,
+          fontSize: fontSize,
+          bold: bold,
+          align: align
         });
       }
     } catch (e) {}

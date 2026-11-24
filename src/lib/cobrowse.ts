@@ -15,6 +15,13 @@ export interface CoBrowseElementSummary {
   left: number;
   width: number;
   height: number;
+  bg?: string;
+  color?: string;
+  border?: string;
+  radius?: number;
+  fontSize?: number;
+  bold?: boolean;
+  align?: 'left' | 'center' | 'right';
 }
 
 export interface CoBrowseViewport {
@@ -85,17 +92,25 @@ export function maskSensitiveText(text: string): string {
  * Assainit et filtre la liste des éléments DOM capturés pour le mode Miroir DOM « Zero-Iframe ».
  * Masque systématiquement tout champ sensible (RGPD) et borne la géométrie.
  */
+const SAFE_CSS_COLOR = /^(#[0-9a-fA-F]{3,8}|rgba?\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:0|1|0?\.\d+))?\s*\))$/;
+
+function safeCssColor(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  return SAFE_CSS_COLOR.test(trimmed) ? trimmed : undefined;
+}
+
 export function sanitizeElementsSummary(raw: unknown): CoBrowseElementSummary[] {
   if (!Array.isArray(raw)) return [];
   const allowedKinds = new Set(['heading', 'button', 'input', 'masked', 'link', 'card', 'text']);
   const out: CoBrowseElementSummary[] = [];
 
-  for (const item of raw.slice(0, 60)) {
+  for (const item of raw.slice(0, 90)) {
     if (!item || typeof item !== 'object') continue;
     const el = item as Record<string, unknown>;
     const tag = typeof el.tag === 'string' ? el.tag.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 16) : 'div';
     const rawId = typeof el.id === 'string' ? el.id.slice(0, 60) : '';
-    const rawText = typeof el.text === 'string' ? el.text.slice(0, 120) : '';
+    const rawText = typeof el.text === 'string' ? el.text.slice(0, 140) : '';
     const rawKind = typeof el.kind === 'string' && allowedKinds.has(el.kind) ? (el.kind as CoBrowseElementSummary['kind']) : 'text';
 
     const sensitive = rawKind === 'masked' || isSensitiveField(rawId) || isSensitiveField(rawText);
@@ -103,6 +118,9 @@ export function sanitizeElementsSummary(raw: unknown): CoBrowseElementSummary[] 
     const left = typeof el.left === 'number' && Number.isFinite(el.left) ? Math.max(-2000, Math.min(10000, Math.round(el.left))) : 0;
     const width = typeof el.width === 'number' && Number.isFinite(el.width) ? Math.max(4, Math.min(5000, Math.round(el.width))) : 40;
     const height = typeof el.height === 'number' && Number.isFinite(el.height) ? Math.max(4, Math.min(5000, Math.round(el.height))) : 24;
+    const radius = typeof el.radius === 'number' && Number.isFinite(el.radius) ? Math.max(0, Math.min(999, Math.round(el.radius))) : undefined;
+    const fontSize = typeof el.fontSize === 'number' && Number.isFinite(el.fontSize) ? Math.max(10, Math.min(48, Math.round(el.fontSize))) : undefined;
+    const align = el.align === 'center' || el.align === 'right' ? el.align : 'left';
 
     out.push({
       tag,
@@ -112,7 +130,14 @@ export function sanitizeElementsSummary(raw: unknown): CoBrowseElementSummary[] 
       top,
       left,
       width,
-      height
+      height,
+      bg: safeCssColor(el.bg),
+      color: safeCssColor(el.color),
+      border: safeCssColor(el.border),
+      radius,
+      fontSize,
+      bold: Boolean(el.bold),
+      align
     });
   }
 

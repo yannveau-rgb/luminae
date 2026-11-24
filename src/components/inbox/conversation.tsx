@@ -277,8 +277,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           setCobrowseViewport(null);
           setCobrowseStatus('active');
           setCobrowseNotice(null);
-          setShowDrawer(true);
-          setCobrowseScreenOpen(true);
+          setCobrowseFullscreen(true);
         })
         .on('broadcast', { event: 'cobrowse:rejected' }, () => {
           if (cobrowseStatusRef.current !== 'requested') return;
@@ -298,8 +297,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           if (cobrowseStatusRef.current === 'idle') {
             cobrowseStatusRef.current = 'active';
             setCobrowseStatus('active');
-            setShowDrawer(true);
-            setCobrowseScreenOpen(true);
+            setCobrowseFullscreen(true);
           } else if (cobrowseStatusRef.current !== 'active') {
             return;
           }

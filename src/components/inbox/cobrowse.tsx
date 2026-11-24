@@ -203,36 +203,57 @@ export function DomWireframeMirror({
   const vh = Math.max(320, viewportHeight || 800);
 
   return (
-    <div className="pointer-events-none absolute inset-0 select-none overflow-hidden bg-gradient-to-b from-mist-50 to-white">
+    <div className="pointer-events-none absolute inset-0 select-none overflow-hidden bg-mist-50">
       {elements.map((el, idx) => {
         const isButton = el.kind === 'button';
         const isInput = el.kind === 'input';
         const isMasked = el.kind === 'masked';
         const isHeading = el.kind === 'heading';
         const isLink = el.kind === 'link';
+        const isCard = el.kind === 'card';
 
-        const x = Math.max(0, Math.min(98, (el.left / vw) * 100));
-        const y = Math.max(0, Math.min(98, (el.top / vh) * 100));
-        const w = Math.max(2, Math.min(100 - x, (el.width / vw) * 100));
-        const h = Math.max(2, Math.min(100 - y, (el.height / vh) * 100));
+        const x = Math.max(0, Math.min(99, (el.left / vw) * 100));
+        const y = Math.max(0, Math.min(99, (el.top / vh) * 100));
+        const w = Math.max(1.5, Math.min(100 - x, (el.width / vw) * 100));
+        const h = Math.max(1.5, Math.min(100 - y, (el.height / vh) * 100));
+
+        const scaleFactor = fullscreen ? 0.85 : 0.42;
+        const computedFontPx = el.fontSize ? Math.max(8, Math.min(26, Math.round(el.fontSize * scaleFactor))) : undefined;
+        const computedRadius = typeof el.radius === 'number' ? Math.min(24, Math.round(el.radius * scaleFactor)) : undefined;
+
+        const inlineStyle: React.CSSProperties = {
+          left: `${x}%`,
+          top: `${y}%`,
+          width: `${w}%`,
+          height: `${h}%`,
+          ...(el.bg ? { backgroundColor: el.bg } : {}),
+          ...(el.color ? { color: el.color } : {}),
+          ...(el.border ? { borderColor: el.border, borderWidth: 1, borderStyle: 'solid' } : {}),
+          ...(typeof computedRadius === 'number' ? { borderRadius: `${computedRadius}px` } : {}),
+          ...(computedFontPx ? { fontSize: `${computedFontPx}px` } : {}),
+          ...(el.align ? { textAlign: el.align } : {})
+        };
+
+        const displayLabel = isMasked ? '•••••••• (masqué)' : el.text ?? '';
 
         return (
           <div
             key={`${el.tag}-${idx}-${Math.round(x)}-${Math.round(y)}`}
-            style={{ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` }}
+            style={inlineStyle}
             className={cn(
-              'absolute flex items-center overflow-hidden rounded px-1.5 transition-all duration-150',
-              isButton && 'justify-center bg-lagoon-600/90 font-semibold text-white',
-              isInput && 'border border-mist-300 bg-white text-ink-600',
+              'absolute flex items-center overflow-hidden transition-all duration-150',
+              isCard ? 'z-0' : 'z-10 px-1.5',
+              el.align === 'center' ? 'justify-center' : el.align === 'right' ? 'justify-end' : 'justify-start',
+              el.bold && 'font-semibold',
+              !el.bg && isButton && 'bg-lagoon-600 text-white',
+              !el.bg && isInput && 'border border-mist-300 bg-white text-ink-600',
               isMasked && 'border border-dashed border-sun-300 bg-sun-50 text-ink-500',
-              isHeading && 'bg-transparent font-semibold text-ink-900',
-              isLink && 'border border-lagoon-200/60 bg-lagoon-50/70 text-lagoon-700 underline',
-              !isButton && !isInput && !isMasked && !isHeading && !isLink && 'border border-mist-200/80 bg-mist-100/70 text-ink-700'
+              !el.color && isHeading && 'font-semibold text-ink-900',
+              !el.color && isLink && 'text-lagoon-700',
+              !el.bg && !el.border && isCard && 'border border-mist-200/70 bg-white/85'
             )}
           >
-            <span className={cn('truncate leading-tight', fullscreen ? 'text-xs' : 'text-[9.5px]')}>
-              {isMasked ? '•••••••• (masqué)' : el.text || el.tag}
-            </span>
+            {displayLabel && <span className="truncate leading-snug">{displayLabel}</span>}
           </div>
         );
       })}
