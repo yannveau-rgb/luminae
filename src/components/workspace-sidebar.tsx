@@ -52,6 +52,7 @@ export function WorkspaceSidebar({
   current,
   collapsed,
   waitingCount,
+  unreadCount = 0,
   onNavigate,
   onToggleCollapse,
   onClose,
@@ -64,6 +65,7 @@ export function WorkspaceSidebar({
   current: NavKey;
   collapsed: boolean;
   waitingCount: number;
+  unreadCount?: number;
   onNavigate: (key: NavKey) => void;
   onToggleCollapse: () => void;
   onClose: () => void;
@@ -128,14 +130,31 @@ export function WorkspaceSidebar({
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/10 px-3">
         <button
           type="button"
-          onClick={() => go('overview')}
+          onClick={() => go(waitingCount + unreadCount > 0 ? 'inbox' : 'overview')}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left"
-          title="Luminae — Vue d’ensemble"
+          title={
+            waitingCount + unreadCount > 0
+              ? `Luminae — ${waitingCount} en attente, ${unreadCount} non lu(s) à traiter`
+              : 'Luminae — Vue d’ensemble'
+          }
         >
-          <BotOrb size={26} glow />
+          <BotOrb
+            size={30}
+            glow
+            tone={waitingCount + unreadCount > 0 ? 'alert' : 'emerald'}
+            pulseKey={waitingCount + unreadCount}
+            speed={waitingCount + unreadCount > 0 ? 1.35 : 1}
+          />
           <span className={cn('flex min-w-0 flex-col', collapsed && 'md:hidden')}>
             <span className="truncate font-display text-sm font-semibold leading-tight tracking-tight">Luminae</span>
-            <span className="truncate text-2xs font-medium text-aurora-300">Support Hub</span>
+            <span
+              className={cn(
+                'truncate text-2xs font-medium transition-colors',
+                waitingCount + unreadCount > 0 ? 'text-coral-300' : 'text-aurora-300'
+              )}
+            >
+              {waitingCount + unreadCount > 0 ? 'Messages à traiter' : 'Support Hub'}
+            </span>
           </span>
         </button>
 

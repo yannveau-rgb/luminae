@@ -3,44 +3,45 @@
 /** Éléments visuels haut de gamme du widget public — orbe signature du bot, indicateurs, avatars, boutons. */
 
 import { cn } from '@/lib/utils';
+import { GlassOrb, type OrbTone } from '@/components/glass-orb';
 
 export function BotOrb({
   size = 40,
-  accent = 'var(--accent)',
-  glow = true
+  glow = true,
+  tone = 'emerald',
+  pulseKey,
+  speed = 1
 }: {
   size?: number;
   accent?: string;
   glow?: boolean;
+  tone?: OrbTone;
+  pulseKey?: number;
+  speed?: number;
 }) {
-  return (
-    <div
-      aria-hidden
-      className={cn(
-        'relative shrink-0 rounded-full transition-transform',
-        glow ? 'shadow-halo animate-halo-breathe' : 'shadow-sm'
-      )}
-      style={{
-        width: size,
-        height: size,
-        background: `radial-gradient(circle at 30% 25%, color-mix(in srgb, ${accent} 45%, white), ${accent} 62%, color-mix(in srgb, ${accent} 78%, #081624))`
-      }}
-    >
-      <svg
-        viewBox="0 0 24 24"
-        className="absolute inset-0 m-auto"
-        style={{ width: size * 0.52, height: size * 0.52 }}
-        fill="none"
-      >
-        <path
-          d="M12 3.5c.6 3.9 2.6 5.9 6.5 6.5-3.9.6-5.9 2.6-6.5 6.5-.6-3.9-2.6-5.9-6.5-6.5 3.9-.6 5.9-2.6 6.5-6.5Z"
-          fill="white"
-          opacity="0.95"
-        />
-        <circle cx="18" cy="17.5" r="1.6" fill="white" opacity="0.8" />
-      </svg>
-    </div>
-  );
+  // Les avatars répétés dans un long fil (glow=false) utilisent un rendu bille de verre
+  // CSS pur afin de ne jamais saturer la limite de contextes WebGL du navigateur.
+  if (!glow) {
+    const isAlert = tone === 'alert';
+    return (
+      <div
+        aria-hidden
+        className="relative shrink-0 rounded-full shadow-sm"
+        style={{
+          width: size,
+          height: size,
+          background: isAlert
+            ? 'radial-gradient(circle at 32% 28%, #FFEAE8 0%, #FF6B5C 36%, #B91C2E 74%, #380509 100%)'
+            : 'radial-gradient(circle at 32% 28%, #EDFFF9 0%, #52F2BF 36%, #0B8B68 74%, #042420 100%)',
+          boxShadow: isAlert
+            ? 'inset 0 0 0 1px rgba(255,190,180,0.45), 0 0 10px rgba(245,46,56,0.28)'
+            : 'inset 0 0 0 1px rgba(170,255,226,0.45), 0 0 10px rgba(20,199,143,0.28)'
+        }}
+      />
+    );
+  }
+
+  return <GlassOrb size={size} tone={tone} pulseKey={pulseKey} speed={speed} />;
 }
 
 export function AgentAvatar({ name, size = 32 }: { name: string; size?: number }) {

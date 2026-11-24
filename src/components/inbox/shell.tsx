@@ -506,6 +506,7 @@ export function InboxShell({
           current={currentView}
           collapsed={(isTablet ? !tabletExpanded : railCollapsed) && !mobileMenuOpen}
           waitingCount={counts.waiting}
+          unreadCount={counts.unreadTotal}
           onNavigate={switchNav}
           onToggleCollapse={() => (isTablet ? setTabletExpanded((v) => !v) : toggleRail())}
           onClose={() => setMobileMenuOpen(false)}
@@ -692,7 +693,13 @@ export function InboxShell({
             <main className={cn('flex min-w-0 flex-1 flex-col', !selectedId && 'hidden md:flex')}>
               {children ?? (
                 <div className="caustic-canvas flex flex-1 flex-col items-center justify-center gap-5 px-6 text-center">
-                  <BotOrb size={52} glow />
+                  <BotOrb
+                    size={56}
+                    glow
+                    tone={counts.waiting + counts.unreadTotal > 0 ? 'alert' : 'emerald'}
+                    pulseKey={counts.waiting + counts.unreadTotal}
+                    speed={counts.waiting + counts.unreadTotal > 0 ? 1.35 : 1}
+                  />
                   <div>
                     <p className="font-display text-title font-semibold text-ink">Sélectionnez une conversation</p>
                     <p className="mt-1.5 max-w-sm text-xs text-ink-500">Raccourcis clavier de la boîte de réception :</p>
