@@ -1249,18 +1249,6 @@ export default function WidgetPage() {
             </a>
           )}
 
-          {status === 'bot' && (
-            <button
-              onClick={askHuman}
-              aria-label="Parler à un conseiller humain"
-              title="Parler à un conseiller"
-              className="flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-xs transition hover:bg-white/25"
-            >
-              <HumanIcon className="h-3.5 w-3.5 text-white" />
-              <span>Conseiller</span>
-            </button>
-          )}
-
           <button
             onClick={() => setSoundMuted((m) => !m)}
             aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}

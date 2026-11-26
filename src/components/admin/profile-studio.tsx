@@ -174,10 +174,29 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
     [activeKey, onDirtyChange]
   );
 
-  function addRule(preset?: 'blank' | 'mac_safari' | 'mobile' | 'custom_data') {
+  function addRule(preset?: 'blank' | 'mac_safari' | 'mobile' | 'custom_data' | 'transfer_keywords') {
     const id = `rule_${Date.now()}`;
     let newRule: ProfileRule;
-    if (preset === 'mac_safari') {
+    if (preset === 'transfer_keywords') {
+      newRule = {
+        id,
+        name: 'Transfert conseiller sur mots-clés (urgence / frustration)',
+        enabled: true,
+        matchMode: 'all',
+        conditions: [
+          {
+            field: 'message',
+            operator: 'contains',
+            value: 'urgent, bloqué, impossible, énervé, inacceptable, conseiller, humain'
+          }
+        ],
+        actionType: 'transfer_human',
+        priority: 'urgent',
+        autoTag: 'urgence',
+        replyMessage:
+          'Je comprends la situation {{nom}}, je transfère immédiatement votre conversation à un conseiller.'
+      };
+    } else if (preset === 'mac_safari') {
       newRule = {
         id,
         name: 'Mac + Safari : déblocage micro/caméra',
@@ -726,6 +745,13 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => addRule('transfer_keywords')}
+                  className="rounded-lg border border-sun-300 bg-sun-50 px-2.5 py-1 text-[11px] font-semibold text-sun-700 hover:bg-sun-100"
+                >
+                  + Mots-clés transfert agent
+                </button>
                 <button
                   type="button"
                   onClick={() => addRule('mac_safari')}

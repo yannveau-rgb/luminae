@@ -239,6 +239,24 @@ export const DEFAULT_PROFILES: ProfilesMap = {
         autoTag: 'technique',
         replyMessage:
           'Je lance un test rapide de votre connexion internet dans cette fenêtre (3 secondes) pour diagnostiquer la stabilité de votre réseau.'
+      },
+      {
+        id: 'rule_cand_urgent_transfer',
+        name: 'Transfert conseiller (urgence / frustration)',
+        enabled: true,
+        matchMode: 'all',
+        conditions: [
+          {
+            field: 'message',
+            operator: 'contains',
+            value: 'urgent, bloqué, bloque, impossible, énervé, inacceptable, surveillant, humain, conseiller'
+          }
+        ],
+        actionType: 'transfer_human',
+        priority: 'urgent',
+        autoTag: 'urgence',
+        replyMessage:
+          'Je comprends l’urgence {{nom}}, je transfère immédiatement votre conversation en priorité à un conseiller.'
       }
     ]
   },
