@@ -21,6 +21,7 @@ import { Icon } from '@/components/icons';
 import { Skeleton } from '@/components/ui';
 import { cn, timeAgo } from '@/lib/utils';
 import { computeSlaStatus, formatTicketRef } from '@/lib/support-helpers';
+import { normalizeProfileKey, PROFILE_META, type ProfileKey } from '@/lib/profiles';
 import type { ConversationPriority, ConversationStatus } from '@/lib/types';
 import { Avatar, StatusBadge, UnreadBadge } from './parts';
 
@@ -36,6 +37,7 @@ export interface ListItem {
   escalated_at?: string | null;
   created_at?: string;
   visitor_name: string | null;
+  visitor_profile?: string | null;
   assigned_name: string | null;
   unread_count: number;
   updated_at: string;
@@ -154,6 +156,47 @@ export function SegmentFilters({
             {s.dot && <span aria-hidden className={cn('h-1.5 w-1.5 shrink-0 rounded-full md:max-xl:hidden', s.dot)} />}
             <span className="truncate">{s.label}</span>
             <span className={cn('tabular-nums', active ? 'text-mist-300' : 'text-ink-500')}>{n}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+export type ProfileFilter = 'all' | Exclude<ProfileKey, 'visiteur'>;
+
+const PROFILE_FILTER_ITEMS: Array<{ key: ProfileFilter; label: string }> = [
+  { key: 'all', label: 'Tous profils' },
+  { key: 'candidat', label: '🎓 Candidats' },
+  { key: 'intervenant', label: '🧑‍🏫 Interv.' },
+  { key: 'gestionnaire', label: '🛡️ Gestion.' }
+];
+
+export function ProfileFilterPills({
+  value,
+  onChange
+}: {
+  value: ProfileFilter;
+  onChange: (p: ProfileFilter) => void;
+}) {
+  return (
+    <div role="group" aria-label="Filtrer par profil" className="grid grid-cols-4 gap-1">
+      {PROFILE_FILTER_ITEMS.map((p) => {
+        const active = value === p.key;
+        return (
+          <button
+            key={p.key}
+            type="button"
+            aria-pressed={active}
+            onClick={() => onChange(p.key)}
+            className={cn(
+              'flex h-6 min-w-0 items-center justify-center rounded-md border px-1 text-[10px] font-medium transition',
+              active
+                ? 'border-lagoon-600 bg-lagoon-50 text-lagoon-700'
+                : 'border-mist-200 bg-mist-50/70 text-ink-600 hover:border-mist-300 hover:text-ink'
+            )}
+          >
+            <span className="truncate">{p.label}</span>
           </button>
         );
       })}
@@ -359,6 +402,17 @@ export function ConversationRow({
 
             <span className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
               <StatusBadge status={item.status} />
+              {item.visitor_profile && normalizeProfileKey(item.visitor_profile) !== 'visiteur' && (
+                <span
+                  className={cn(
+                    'inline-flex h-5 items-center gap-0.5 rounded-md border px-1.5 text-[10px] font-semibold',
+                    PROFILE_META[normalizeProfileKey(item.visitor_profile)].badgeClass
+                  )}
+                >
+                  <span>{PROFILE_META[normalizeProfileKey(item.visitor_profile)].emoji}</span>
+                  <span>{PROFILE_META[normalizeProfileKey(item.visitor_profile)].short}</span>
+                </span>
+              )}
               <span className="font-mono text-[10px] text-ink-400">{ticketRef}</span>
               {item.priority === 'urgent' && (
                 <span className="inline-flex h-5 items-center rounded-md bg-coral-50 px-1.5 text-2xs font-semibold text-coral-600">

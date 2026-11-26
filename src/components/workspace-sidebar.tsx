@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from 'react';
 import { LiquidIndicator } from '@/components/liquid';
 import { BotOrb } from '@/components/widget/parts';
 import { Avatar } from '@/components/inbox/parts';
+import { ProfileModal } from '@/components/profile-modal';
 import { Icon, type IconName } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import {
@@ -80,6 +81,34 @@ export function WorkspaceSidebar({
   });
   // Flyout popover en mode rail replié (pas de dépliage forcé de toute la sidebar).
   const [flyout, setFlyout] = useState<{ group: NavGroup; top: number } | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(true);
+  const [profileOpen, setProfileOpen] = useState<boolean>(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/agent/me', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!cancelled && j?.agent && typeof j.agent.is_online === 'boolean') {
+          setIsOnline(j.agent.is_online);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  async function toggleOnlineStatus(next: boolean) {
+    setIsOnline(next);
+    try {
+      await fetch('/api/agent/me', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_online: next })
+      });
+    } catch {}
+  }
 
   useEffect(() => {
     if (!flyout) return;
@@ -381,12 +410,48 @@ export function WorkspaceSidebar({
           )}
         </div>
 
+        {/* Bouton 1-clic En ligne / Hors ligne (impacte routage & hotline) */}
+        <button
+          type="button"
+          onClick={() => toggleOnlineStatus(!isOnline)}
+          title={
+            isOnline
+              ? 'Vous êtes En ligne (vous recevez les nouveaux tickets et appels). Cliquez pour passer Hors ligne.'
+              : 'Vous êtes Hors ligne (aucune nouvelle attribution auto). Cliquez pour passer En ligne.'
+          }
+          className={cn(
+            'flex h-7 w-full items-center gap-2 rounded-lg border px-2 text-2xs font-semibold transition',
+            isOnline
+              ? 'border-lagoon-500/40 bg-lagoon-600/20 text-aurora-300 hover:bg-lagoon-600/30'
+              : 'border-white/15 bg-white/5 text-mist-400 hover:bg-white/10 hover:text-white',
+            collapsed && 'md:justify-center md:px-0'
+          )}
+        >
+          <span
+            aria-hidden
+            className={cn('h-2 w-2 shrink-0 rounded-full', isOnline ? 'bg-aurora-400 shadow-[0_0_6px_#34d399]' : 'bg-mist-400')}
+          />
+          {!collapsed && <span className="truncate">{isOnline ? 'En ligne · Disponible' : 'Hors ligne · Pause'}</span>}
+        </button>
+
         <div className={cn('flex items-center gap-2', collapsed && 'md:justify-center')}>
-          <Avatar name={agent.full_name ?? agent.email} url={agent.avatar_url} size={28} online />
-          <div className={cn('min-w-0 flex-1', collapsed && 'md:hidden')}>
-            <p className="truncate text-xs font-semibold text-white">{agent.full_name ?? agent.email}</p>
-            <p className="truncate text-2xs text-aurora-300">{agent.role === 'admin' ? 'Administrateur' : 'Conseiller'}</p>
-          </div>
+          <button
+            type="button"
+            onClick={() => setProfileOpen(true)}
+            title="Mon profil et mot de passe"
+            className={cn(
+              'flex min-w-0 flex-1 items-center gap-2 rounded-lg p-0.5 text-left transition hover:bg-white/5',
+              collapsed && 'md:flex-none md:justify-center'
+            )}
+          >
+            <Avatar name={agent.full_name ?? agent.email} url={agent.avatar_url} size={28} online={isOnline} />
+            <div className={cn('min-w-0 flex-1', collapsed && 'md:hidden')}>
+              <p className="truncate text-xs font-semibold text-white">{agent.full_name ?? agent.email}</p>
+              <p className="truncate text-2xs text-aurora-300">
+                {agent.role === 'admin' ? 'Administrateur' : 'Conseiller'} · Profil
+              </p>
+            </div>
+          </button>
           <button
             type="button"
             onClick={onLogout}
@@ -398,6 +463,15 @@ export function WorkspaceSidebar({
           </button>
         </div>
       </div>
+
+      {profileOpen && (
+        <ProfileModal
+          agent={agent}
+          isOnline={isOnline}
+          onToggleOnline={toggleOnlineStatus}
+          onClose={() => setProfileOpen(false)}
+        />
+      )}
     </div>
   );
 }

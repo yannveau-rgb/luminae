@@ -1,12 +1,9 @@
 import type { IconName } from '@/components/icons';
 
 /**
- * Source de vérité unique de la navigation du back-office.
- *
- * Les clés sont celles des URL existantes (`/admin?tab=…`) : aucun lien profond
- * n'est cassé. Seul l'ordre et le regroupement changent, pour suivre les
- * tâches réelles (support, agent IA, canaux, analyses, paramètres) plutôt qu'une
- * liste plate de 15 entrées.
+ * Source de vérité unique de la navigation du back-office (10 entrées limpides, zéro doublon).
+ * Toutes les anciennes clés d'URL (`/admin?tab=routing`, `hours`, `webhooks`, `agent-test`, etc.)
+ * restent résolues proprement via `LEGACY_TAB_ALIASES`.
  */
 
 export type AdminTabKey =
@@ -14,19 +11,20 @@ export type AdminTabKey =
   | 'bot'
   | 'kb'
   | 'canned'
+  | 'install'
+  | 'integrations'
+  | 'team'
+  | 'stats'
+  | 'security'
+  // Anciennes clés encore acceptées en deep-link (redirigées vers les hubs unifiés)
   | 'workflows'
   | 'agent-test'
-  | 'install'
   | 'prechat'
   | 'triggers'
-  | 'integrations'
   | 'webhooks'
   | 'routing'
   | 'hours'
   | 'absences'
-  | 'team'
-  | 'stats'
-  | 'security'
   | 'health';
 
 /** Clé de navigation : onglet d'administration, ou route dédiée des conversations. */
@@ -42,17 +40,19 @@ export interface NavItem {
   href?: string;
 }
 
-/** Pages denses (listes, graphiques) : largeur de lecture plus grande. */
+/** Pages larges (split-screen Studio, listes, graphiques, hubs à onglets). */
 export const WIDE_TABS = new Set<NavKey>([
   'overview',
   'inbox',
+  'bot',
   'kb',
+  'integrations',
+  'install',
+  'stats',
+  'team',
   'workflows',
   'agent-test',
-  'integrations',
-  'stats',
-  'health',
-  'team'
+  'health'
 ]);
 
 export interface NavGroup {
@@ -74,28 +74,16 @@ export const NAV_GROUPS: NavGroup[] = [
         href: '/inbox'
       },
       {
-        key: 'routing',
-        label: 'Routage & escalade',
-        description: 'Comment les conversations sont attribuées, et dans quels cas elles passent à un conseiller.',
-        icon: 'routing'
+        key: 'canned',
+        label: 'Réponses rapides',
+        description: 'Modèles de réponses enregistrés que les conseillers insèrent en un clic.',
+        icon: 'canned'
       },
       {
         key: 'team',
-        label: 'Équipe & conseillers',
-        description: 'Conseillers, rôles et accès au back-office.',
+        label: 'Équipe & Disponibilité',
+        description: 'Conseillers, horaires d’ouverture, absences et règles de routage.',
         icon: 'team'
-      },
-      {
-        key: 'hours',
-        label: 'Horaires & disponibilité',
-        description: 'Horaires d’ouverture qui déterminent quand l’équipe est disponible.',
-        icon: 'clock'
-      },
-      {
-        key: 'absences',
-        label: 'Absences',
-        description: 'Périodes pendant lesquelles un conseiller ne reçoit pas de conversation.',
-        icon: 'calendar'
       }
     ]
   },
@@ -105,99 +93,51 @@ export const NAV_GROUPS: NavGroup[] = [
     items: [
       {
         key: 'bot',
-        label: 'Identité & comportement',
-        description: 'Nom, ton, règles de réponse et messages de votre assistant.',
+        label: 'Studio Lumi',
+        description: 'Profils, règles contextuelles, test en direct, identité et choix du moteur IA.',
         icon: 'agent'
       },
       {
         key: 'kb',
         label: 'Base de connaissances',
-        description: 'Articles utilisés par l’agent pour répondre, et leur état d’indexation.',
+        description: 'Articles cloisonnés par profil utilisés par l’IA et publiés sur /aide.',
         icon: 'knowledge'
-      },
-      {
-        key: 'canned',
-        label: 'Réponses rapides',
-        description: 'Réponses enregistrées que les conseillers réutilisent en un clic.',
-        icon: 'canned'
-      },
-      {
-        key: 'workflows',
-        label: 'Workflows & automatisations',
-        description: 'Règles déclenchées par un événement, avec conditions et actions.',
-        icon: 'workflow'
-      },
-      {
-        key: 'agent-test',
-        label: 'Tester l’agent',
-        description: 'Posez une question à votre agent et vérifiez sa réponse et les sources utilisées.',
-        icon: 'test'
       }
     ]
   },
   {
     id: 'channels',
-    label: 'Canaux & intégrations',
+    label: 'Widget & Connexions',
     items: [
       {
         key: 'install',
-        label: 'Widget & installation',
-        description: 'Script à intégrer sur votre site et vérification de l’installation.',
+        label: 'Widget & Installation',
+        description: 'Script à intégrer, identification pré-chat et messages proactifs.',
         icon: 'code'
       },
       {
-        key: 'prechat',
-        label: 'Formulaire de pré-chat',
-        description: 'Informations demandées au visiteur avant le début de la conversation.',
-        icon: 'prechat'
-      },
-      {
-        key: 'triggers',
-        label: 'Messages proactifs',
-        description: 'Messages affichés automatiquement selon le comportement du visiteur.',
-        icon: 'megaphone'
-      },
-      {
         key: 'integrations',
-        label: 'Intégrations',
-        description: 'Connexions aux outils externes : téléphonie, Slack/Discord et webhooks.',
+        label: 'Intégrations & Hotline',
+        description: 'Connecteur hotline téléphonique, Slack/Discord et Webhooks API.',
         icon: 'integrations'
-      },
-      {
-        key: 'webhooks',
-        label: 'Webhooks & API',
-        description: 'Notifications sortantes vers vos systèmes et test de livraison.',
-        icon: 'webhooks'
       }
     ]
   },
   {
     id: 'analytics',
-    label: 'Analyses',
+    label: 'Pilotage & Conformité',
     items: [
       {
         key: 'stats',
-        label: 'Statistiques',
-        description: 'Volumes, résolution par l’agent et intentions de contact.',
+        label: 'Statistiques & Appels',
+        description: 'Volumes chat, résolution IA, top causes et suivi de votre hotline téléphonique.',
         icon: 'stats'
-      }
-    ]
-  },
-  {
-    id: 'settings',
-    label: 'Paramètres',
-    items: [
+      },
       {
         key: 'security',
         label: 'Sécurité & RGPD',
-        description: 'Conservation des données, effacement et contrôle d’accès.',
+        description: 'Domaines autorisés, rétention des données et registre droit à l’oubli.',
         icon: 'shield'
-      },
-      {
-        key: 'health',
-        label: 'Santé du système',
-        description: 'Sondes réelles sur la base de données, l’IA, le stockage et la sécurité.',
-        icon: 'health'
       }
     ]
   }
@@ -206,17 +146,26 @@ export const NAV_GROUPS: NavGroup[] = [
 export const OVERVIEW: NavItem = {
   key: 'overview',
   label: 'Vue d’ensemble',
-  description: 'L’état du support en un coup d’œil : ce qui fonctionne et ce qui demande une action.',
+  description: 'L’état du support en un coup d’œil : activité en direct, mode incident et santé système.',
   icon: 'overview'
 };
 
-/** Tous les onglets adressables, dans l'ordre d'affichage. */
+/** Tous les onglets affichés dans la navigation, dans l'ordre d'affichage. */
 export const ADMIN_TABS: NavItem[] = [OVERVIEW, ...NAV_GROUPS.flatMap((g) => g.items)];
 
-/** Anciennes clés conservées pour ne pas casser les liens déjà partagés. */
+/** Anciennes clés conservées pour ne pas casser les liens déjà partagés ou boutons internes. */
 export const LEGACY_TAB_ALIASES: Record<string, AdminTabKey> = {
   telephony: 'integrations',
-  view: 'overview'
+  webhooks: 'integrations',
+  view: 'overview',
+  health: 'overview',
+  routing: 'team',
+  hours: 'team',
+  absences: 'team',
+  prechat: 'install',
+  triggers: 'install',
+  workflows: 'bot',
+  'agent-test': 'bot'
 };
 
 export function resolveTab(raw: string | null | undefined): AdminTabKey | null {
@@ -226,14 +175,17 @@ export function resolveTab(raw: string | null | undefined): AdminTabKey | null {
 }
 
 export function tabMeta(key: AdminTabKey): NavItem {
-  return ADMIN_TABS.find((t) => t.key === key) ?? OVERVIEW;
+  const resolved = LEGACY_TAB_ALIASES[key] ?? key;
+  return ADMIN_TABS.find((t) => t.key === resolved) ?? OVERVIEW;
 }
 
 export function groupOf(key: NavKey): NavGroup | null {
-  return NAV_GROUPS.find((g) => g.items.some((i) => i.key === key)) ?? null;
+  const resolved = key === 'inbox' ? 'inbox' : (LEGACY_TAB_ALIASES[key] ?? key);
+  return NAV_GROUPS.find((g) => g.items.some((i) => i.key === resolved)) ?? null;
 }
 
 export function hrefForTab(key: NavKey): string {
-  const item = NAV_GROUPS.flatMap((g) => g.items).find((t) => t.key === key);
-  return item?.href ?? `/admin?tab=${key}`;
+  const resolved = key === 'inbox' ? 'inbox' : (LEGACY_TAB_ALIASES[key] ?? key);
+  const item = NAV_GROUPS.flatMap((g) => g.items).find((t) => t.key === resolved);
+  return item?.href ?? `/admin?tab=${resolved}`;
 }

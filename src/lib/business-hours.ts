@@ -95,15 +95,21 @@ export function isAgentAbsent(absences: AgentAbsence[], at: Date = new Date()): 
  */
 export async function teamAvailability(): Promise<{
   open: boolean;
-  availableAgents: string[]; // ids des agents disponibles
+  availableAgents: string[]; // ids des agents disponibles (en ligne et non absents)
   waitPhrase: string;
 }> {
   const db = supabaseAdmin();
-  const [{ data: hoursRow }, { data: agents }, { data: absences }] = await Promise.all([
+  const [{ data: hoursRow }, agentsRes, { data: absences }] = await Promise.all([
     db.from('business_hours').select('*').eq('id', 1).maybeSingle(),
-    db.from('agents').select('id').in('role', ['admin', 'agent']),
+    db.from('agents').select('id, is_online').in('role', ['admin', 'agent']),
     db.from('agent_absences').select('*')
   ]);
+
+  let agents: Array<{ id: string; is_online?: boolean | null }> = (agentsRes.data as any) ?? [];
+  if (agentsRes.error) {
+    const fallback = await db.from('agents').select('id').in('role', ['admin', 'agent']);
+    agents = (fallback.data as any) ?? [];
+  }
 
   const hours: BusinessHours = (hoursRow as unknown as BusinessHours | null) ?? {
     timezone: 'Europe/Paris',
@@ -113,7 +119,8 @@ export async function teamAvailability(): Promise<{
   const open = isOpenNow(hours);
   const agentAbsences = (absences ?? []) as AgentAbsence[];
   const availableAgents = open
-    ? (agents ?? [])
+    ? agents
+        .filter((a) => a.is_online !== false)
         .map((a) => a.id as string)
         .filter((id) => !isAgentAbsent(agentAbsences.filter((ab) => ab.agent_id === id)))
     : [];

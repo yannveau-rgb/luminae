@@ -1,11 +1,7 @@
 'use client';
 
 /**
- * Rendu unique des écrans d'administration.
- *
- * Les deux coquilles historiques (`admin/shell.tsx` et `inbox/shell.tsx`)
- * dupliquaient ce rendu : un panneau ajouté dans l'une était oublié dans
- * l'autre. Il n'existe plus qu'un seul point d'entrée.
+ * Rendu unique des écrans d'administration (hubs unifiés, zéro doublon).
  */
 
 import { PageChromeContext } from './page-chrome';
@@ -13,20 +9,11 @@ import { PageHeader } from '@/components/ui';
 import { PanelBoundary } from '@/components/panel-boundary';
 import { OverviewPanel } from './overview';
 import { AgentStudio } from './agent-studio';
-import { AgentTestPanel } from './agent-test';
 import { ArticlesPanel } from './articles';
-import { WorkflowsPanel } from './workflows';
-import { RoutingPanel } from './routing';
-import { TeamPanel } from './team';
-import { AbsencesPanel } from './absences';
-import { BusinessHoursForm } from './business-hours';
-import { PrechatPanel } from './prechat';
-import { TriggersPanel } from './triggers';
-import { InstallGuidePanel } from './install-guide';
+import { TeamHub } from './team-hub';
+import { WidgetHub } from './widget-hub';
 import { IntegrationsPanel } from './integrations';
-import { WebhooksPanel } from './webhooks';
 import { SecurityPanel } from './security';
-import { SystemHealthPanel } from './system-health';
 import { StatsPanel } from './stats';
 import { CannedPanel } from '@/components/inbox/canned-panel';
 import { groupOf, tabMeta, WIDE_TABS, type AdminTabKey } from '@/lib/navigation';
@@ -47,11 +34,7 @@ export function AdminWorkspace({
 
   return (
     <PageChromeContext.Provider value={true}>
-      <div
-        className="w-full px-4 py-5 sm:px-6 sm:py-6"
-        // Les formulaires restent sur une largeur de lecture confortable ;
-        // les listes et graphiques occupent l'espace disponible.
-      >
+      <div className="w-full px-4 py-5 sm:px-6 sm:py-6">
         <div className={wide ? 'mx-auto w-full max-w-6xl' : 'mx-auto w-full max-w-3xl'}>
           <PageHeader eyebrow={group?.label ?? 'Pilotage'} title={meta.label} description={meta.description} />
           <div className="mt-5">
@@ -76,41 +59,39 @@ function Panel({
 }) {
   switch (tab) {
     case 'overview':
+    case 'health':
       return <OverviewPanel onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
     case 'bot':
-      return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
     case 'agent-test':
-      return <AgentTestPanel onNavigate={onNavigate} />;
+      return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
+    case 'workflows':
+      return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="workflows" />;
     case 'kb':
       return <ArticlesPanel />;
     case 'canned':
       return <CannedPanel agent={agent} variant="inline" />;
-    case 'workflows':
-      return <WorkflowsPanel />;
     case 'install':
-      return <InstallGuidePanel />;
+      return <WidgetHub initialTab="install" />;
     case 'prechat':
-      return <PrechatPanel />;
+      return <WidgetHub initialTab="prechat" />;
     case 'triggers':
-      return <TriggersPanel />;
+      return <WidgetHub initialTab="triggers" />;
     case 'integrations':
       return <IntegrationsPanel />;
     case 'webhooks':
-      return <WebhooksPanel />;
-    case 'routing':
-      return <RoutingPanel />;
-    case 'hours':
-      return <BusinessHoursForm />;
-    case 'absences':
-      return <AbsencesPanel />;
+      return <IntegrationsPanel initialTab="webhooks" />;
     case 'team':
-      return <TeamPanel selfId={agent.id} />;
+      return <TeamHub selfId={agent.id} initialTab="members" />;
+    case 'hours':
+      return <TeamHub selfId={agent.id} initialTab="hours" />;
+    case 'absences':
+      return <TeamHub selfId={agent.id} initialTab="absences" />;
+    case 'routing':
+      return <TeamHub selfId={agent.id} initialTab="routing" />;
     case 'stats':
       return <StatsPanel />;
     case 'security':
       return <SecurityPanel />;
-    case 'health':
-      return <SystemHealthPanel />;
     default:
       return null;
   }

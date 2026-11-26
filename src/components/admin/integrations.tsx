@@ -10,6 +10,7 @@ import { useEffect, useState } from 'react';
 import { Card, Field, FormNotice, SaveButton, SectionHeader, SkeletonCard, inputCls } from './parts';
 import { Switch } from '@/components/ui';
 import { Icon } from '@/components/icons';
+import { WebhooksPanel } from './webhooks';
 
 export interface TelephonySettings {
   enabled: boolean;
@@ -18,6 +19,8 @@ export interface TelephonySettings {
   button_label: string;
   widget_display: 'header' | 'action_card' | 'both';
   enable_agent_click_to_call: boolean;
+  hotline_provider?: 'ringover' | 'aircall' | 'ovh' | 'twilio' | '3cx' | 'generic';
+  webhook_secret?: string;
 }
 
 export interface SlackIntegrationSettings {
@@ -34,7 +37,9 @@ const DEFAULT_TELEPHONY: TelephonySettings = {
   quicktalk_url: '',
   button_label: 'Appeler un conseiller',
   widget_display: 'both',
-  enable_agent_click_to_call: true
+  enable_agent_click_to_call: true,
+  hotline_provider: 'ringover',
+  webhook_secret: ''
 };
 
 const DEFAULT_SLACK: SlackIntegrationSettings = {
@@ -45,13 +50,14 @@ const DEFAULT_SLACK: SlackIntegrationSettings = {
   notify_on_new_conversation: false
 };
 
-export function IntegrationsPanel() {
+export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: 'telephony' | 'slack' | 'webhooks' } = {}) {
   const [loading, setLoading] = useState(true);
-  const [activeSubTab, setActiveSubTab] = useState<'telephony' | 'slack' | 'webhooks'>('telephony');
+  const [activeSubTab, setActiveSubTab] = useState<'telephony' | 'slack' | 'webhooks'>(initialTab);
   const [telephony, setTelephony] = useState<TelephonySettings>(DEFAULT_TELEPHONY);
   const [slack, setSlack] = useState<SlackIntegrationSettings>(DEFAULT_SLACK);
 
   const [busy, setBusy] = useState(false);
+  const [simulatingCall, setSimulatingCall] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -80,6 +86,59 @@ export function IntegrationsPanel() {
       setNotice({ kind: 'error', text: 'Impossible d’enregistrer la configuration.' });
     }
     setBusy(false);
+  }
+
+  function generateWebhookSecret() {
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let out = 'lum_tel_';
+    for (let i = 0; i < 24; i++) {
+      out += chars[Math.floor(Math.random() * chars.length)];
+    }
+    setTelephony((prev) => ({ ...prev, webhook_secret: out }));
+  }
+
+  async function simulateIncomingCall() {
+    if (!telephony.webhook_secret?.trim()) {
+      setNotice({
+        kind: 'error',
+        text: 'Générez ou saisissez d’abord un secret webhook et cliquez sur Enregistrer avant de simuler un appel.'
+      });
+      return;
+    }
+    setSimulatingCall(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/webhooks/telephony', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Telephony-Secret': telephony.webhook_secret.trim()
+        },
+        body: JSON.stringify({
+          provider: telephony.hotline_provider || 'hotline',
+          direction: 'inbound',
+          status: 'answered',
+          caller_number: '+33612345678',
+          caller_name: 'Appel test Hotline',
+          agent_name: 'Conseiller Support',
+          duration_seconds: 145,
+          wait_seconds: 12
+        })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) {
+        setNotice({
+          kind: 'ok',
+          text: 'Appel test enregistré (2 min 25 s) ! Rendez-vous dans « Statistiques & Appels » pour le visualiser.'
+        });
+      } else {
+        setNotice({ kind: 'error', text: j.error || 'Échec de la simulation d’appel.' });
+      }
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau lors du test hotline.' });
+    } finally {
+      setSimulatingCall(false);
+    }
   }
 
   async function submitSlack(e: React.FormEvent) {
@@ -267,6 +326,111 @@ export function IntegrationsPanel() {
             </div>
           </Card>
 
+          {/* Connecteur Hotline existante (Webhook entrant → Statistiques d'appels) */}
+          <Card className="space-y-4 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-ink">📞 Connecteur Hotline existante (Suivi &amp; Statistiques d’appels)</h4>
+                <p className="mt-0.5 text-xs text-ink-500">
+                  Branchez votre standard téléphonique actuel (Ringover, Quicktalk, Aircall, OVH Télécom, Twilio, 3CX…) pour
+                  remonter automatiquement chaque appel, qui a répondu, la durée et le temps d’attente dans Luminae.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={simulatingCall}
+                onClick={simulateIncomingCall}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-lagoon-300 bg-lagoon-50 px-3 text-xs font-semibold text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-50"
+              >
+                <Icon name="play" className="h-3.5 w-3.5" />
+                <span>{simulatingCall ? 'Envoi…' : 'Simuler un appel test'}</span>
+              </button>
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Solution téléphonique / Hotline">
+                <select
+                  value={telephony.hotline_provider ?? 'ringover'}
+                  onChange={(e) =>
+                    setTelephony({
+                      ...telephony,
+                      hotline_provider: e.target.value as TelephonySettings['hotline_provider']
+                    })
+                  }
+                  className={inputCls}
+                >
+                  <option value="ringover">Ringover / Quicktalk</option>
+                  <option value="aircall">Aircall</option>
+                  <option value="ovh">OVH Télécom</option>
+                  <option value="twilio">Twilio</option>
+                  <option value="3cx">3CX</option>
+                  <option value="generic">Autre standard (Webhook JSON générique)</option>
+                </select>
+              </Field>
+
+              <Field
+                label="URL de réception Webhook (à coller dans votre hotline)"
+                hint="Méthode POST — accepte JSON ou form-urlencoded (Twilio)"
+              >
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    readOnly
+                    value={
+                      typeof window !== 'undefined'
+                        ? `${window.location.origin}/api/webhooks/telephony`
+                        : 'https://luminae.vercel.app/api/webhooks/telephony'
+                    }
+                    className={`${inputCls} font-mono text-2xs`}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url =
+                        typeof window !== 'undefined'
+                          ? `${window.location.origin}/api/webhooks/telephony`
+                          : 'https://luminae.vercel.app/api/webhooks/telephony';
+                      navigator.clipboard?.writeText(url).catch(() => {});
+                      setNotice({ kind: 'ok', text: 'URL du webhook téléphonie copiée.' });
+                    }}
+                    className="shrink-0 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 hover:bg-mist-50"
+                  >
+                    Copier
+                  </button>
+                </div>
+              </Field>
+            </div>
+
+            <Field
+              label="Secret d’authentification (en-tête X-Telephony-Secret ou ?secret=…)"
+              hint="Cliquez sur « Enregistrer » juste en dessous après avoir généré le secret."
+            >
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={telephony.webhook_secret ?? ''}
+                  onChange={(e) => setTelephony({ ...telephony, webhook_secret: e.target.value })}
+                  placeholder="lum_tel_..."
+                  className={`${inputCls} font-mono text-xs`}
+                />
+                <button
+                  type="button"
+                  onClick={generateWebhookSecret}
+                  className="shrink-0 rounded-lg border border-mist-300 bg-mist-50 px-3 text-xs font-semibold text-ink-700 hover:bg-mist-100"
+                >
+                  Générer
+                </button>
+              </div>
+            </Field>
+
+            <div className="rounded-xl border border-mist-200 bg-mist-50/70 p-3 text-[11px] text-ink-600">
+              <p className="font-semibold text-ink">Champs JSON reconnus automatiquement :</p>
+              <code className="mt-1 block font-mono text-[10px] text-ink-700">
+                {'{ "direction": "inbound", "status": "answered|missed", "caller_number": "+336...", "agent_email": "alice@ecole.fr", "agent_name": "Alice", "duration_seconds": 180, "wait_seconds": 14 }'}
+              </code>
+            </div>
+          </Card>
+
           <div className="flex justify-end pt-2">
             <SaveButton busy={busy} />
           </div>
@@ -345,26 +509,7 @@ export function IntegrationsPanel() {
       )}
 
       {/* ── 3. Onglet Zapier, Make & Webhooks ────────────────────────────────── */}
-      {activeSubTab === 'webhooks' && (
-        <Card className="space-y-3 p-5">
-          <div className="flex items-start gap-3">
-            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-600">
-              <Icon name="webhooks" />
-            </span>
-            <div>
-              <h4 className="text-sm font-semibold text-ink">Automatisation Zapier, Make & Webhooks Sortants</h4>
-              <p className="mt-0.5 text-xs text-ink-500">
-                Reliez Luminae à vos outils tiers via un webhook HTTPS signé (HMAC-SHA256) déclenché lors des escalades.
-              </p>
-            </div>
-          </div>
-
-          <p className="rounded-lg border border-mist-200 bg-mist-50 p-3 text-xs leading-relaxed text-ink-600">
-            Configurez votre URL de webhook HTTPS et votre clé secrète HMAC dans l&apos;onglet dédié{' '}
-            <strong className="font-semibold">« Webhooks & API »</strong> du menu de gauche.
-          </p>
-        </Card>
-      )}
+      {activeSubTab === 'webhooks' && <WebhooksPanel />}
     </div>
   );
 }

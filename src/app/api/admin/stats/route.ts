@@ -165,6 +165,82 @@ export async function GET(req: Request) {
       .sort((a, b) => b.count - a.count)
       .slice(0, 8);
 
+    // Statistiques Hotline & Appels téléphoniques (migration 0021, dégradation gracieuse)
+    let callsStats = {
+      total: 0,
+      answered: 0,
+      missed: 0,
+      answerRate: 0,
+      avgDurationSec: 0,
+      avgWaitSec: 0,
+      byAgent: [] as Array<{ agentName: string; count: number; totalDurationSec: number; avgDurationSec: number }>,
+      recent: [] as Array<{
+        id: string;
+        provider: string;
+        direction: string;
+        status: string;
+        caller: string;
+        agentName: string;
+        durationSec: number;
+        waitSec: number;
+        startedAt: string;
+      }>
+    };
+
+    try {
+      const { data: callRows, error: callErr } = await (db.from('call_logs' as any) as any)
+        .select('id, provider, direction, status, caller_number, caller_name, agent_name, duration_seconds, wait_seconds, started_at')
+        .gte('started_at', from.toISOString())
+        .order('started_at', { ascending: false })
+        .limit(500);
+
+      if (!callErr && Array.isArray(callRows)) {
+        const totalCalls = callRows.length;
+        const answeredCalls = callRows.filter((c: any) => c.status === 'answered');
+        const missedCalls = callRows.filter((c: any) => c.status !== 'answered');
+        const totalDur = answeredCalls.reduce((acc: number, c: any) => acc + (Number(c.duration_seconds) || 0), 0);
+        const totalWait = callRows.reduce((acc: number, c: any) => acc + (Number(c.wait_seconds) || 0), 0);
+
+        const agentMap = new Map<string, { count: number; totalDurationSec: number }>();
+        for (const c of answeredCalls) {
+          const name = (c.agent_name || 'Non attribué').trim();
+          const cur = agentMap.get(name) ?? { count: 0, totalDurationSec: 0 };
+          cur.count += 1;
+          cur.totalDurationSec += Number(c.duration_seconds) || 0;
+          agentMap.set(name, cur);
+        }
+
+        callsStats = {
+          total: totalCalls,
+          answered: answeredCalls.length,
+          missed: missedCalls.length,
+          answerRate: totalCalls > 0 ? Math.round((answeredCalls.length / totalCalls) * 100) : 0,
+          avgDurationSec: answeredCalls.length > 0 ? Math.round(totalDur / answeredCalls.length) : 0,
+          avgWaitSec: totalCalls > 0 ? Math.round(totalWait / totalCalls) : 0,
+          byAgent: Array.from(agentMap.entries())
+            .map(([agentName, v]) => ({
+              agentName,
+              count: v.count,
+              totalDurationSec: v.totalDurationSec,
+              avgDurationSec: v.count > 0 ? Math.round(v.totalDurationSec / v.count) : 0
+            }))
+            .sort((a, b) => b.count - a.count)
+            .slice(0, 10),
+          recent: callRows.slice(0, 15).map((c: any) => ({
+            id: c.id,
+            provider: c.provider || 'hotline',
+            direction: c.direction || 'inbound',
+            status: c.status || 'answered',
+            caller: c.caller_name || c.caller_number || 'Numéro masqué',
+            agentName: c.agent_name || '—',
+            durationSec: Number(c.duration_seconds) || 0,
+            waitSec: Number(c.wait_seconds) || 0,
+            startedAt: c.started_at
+          }))
+        };
+      }
+    } catch {}
+
     return NextResponse.json({
       range: { days, from: from.toISOString(), to: now.toISOString() },
       totals: {
@@ -178,7 +254,8 @@ export async function GET(req: Request) {
       previous: { conversations: prevRows.length, escalated: prevEscalated },
       daily,
       intents: intentsList,
-      topTags
+      topTags,
+      calls: callsStats
     });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });

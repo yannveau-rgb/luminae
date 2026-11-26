@@ -14,11 +14,14 @@ import {
   ListEmpty,
   ListSkeleton,
   ListTabs,
+  ProfileFilterPills,
   SearchField,
   SegmentFilters,
   SelectionBar,
-  type FilterSegment
+  type FilterSegment,
+  type ProfileFilter
 } from './list';
+import { normalizeProfileKey } from '@/lib/profiles';
 import { CannedPanel } from './canned-panel';
 import { AdminWorkspace } from '@/components/admin/workspace';
 import { WorkspaceSidebar } from '@/components/workspace-sidebar';
@@ -43,6 +46,7 @@ export interface InboxItem {
   created_at?: string;
   visitor_id: string;
   visitor_name: string | null;
+  visitor_profile?: string | null;
   assigned_agent_id: string | null;
   assigned_name: string | null;
   unread_count: number;
@@ -158,6 +162,7 @@ export function InboxShell({
   const [searchQuery, setSearchQuery] = useState('');
   const [items, setItems] = useState<InboxItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all');
   const [notifs, setNotifs] = useState<AppNotification[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [cannedOpen, setCannedOpen] = useState(false);
@@ -382,8 +387,12 @@ export function InboxShell({
       list = [...list].sort((a, b) => score(b) - score(a) || b.updated_at.localeCompare(a.updated_at));
     }
 
+    if (profileFilter !== 'all') {
+      list = list.filter((c) => normalizeProfileKey(c.visitor_profile) === profileFilter);
+    }
+
     return list;
-  }, [items, tab, segment, searchQuery, agent.id]);
+  }, [items, tab, segment, searchQuery, agent.id, profileFilter]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -640,6 +649,7 @@ export function InboxShell({
                   }}
                 />
                 {tab === 'open' && <SegmentFilters segment={segment} counts={counts} onChange={setSegment} />}
+                <ProfileFilterPills value={profileFilter} onChange={setProfileFilter} />
               </div>
 
               {filteredItems.length > 0 && (

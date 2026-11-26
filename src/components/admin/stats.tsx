@@ -36,6 +36,34 @@ interface StatsPayload {
   daily: { date: string; count: number }[];
   intents?: IntentStat[];
   topTags?: Array<{ tag: string; count: number; percentage: number }>;
+  calls?: {
+    total: number;
+    answered: number;
+    missed: number;
+    answerRate: number;
+    avgDurationSec: number;
+    avgWaitSec: number;
+    byAgent: Array<{ agentName: string; count: number; totalDurationSec: number; avgDurationSec: number }>;
+    recent: Array<{
+      id: string;
+      provider: string;
+      direction: string;
+      status: string;
+      caller: string;
+      agentName: string;
+      durationSec: number;
+      waitSec: number;
+      startedAt: string;
+    }>;
+  };
+}
+
+function formatDuration(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  if (s < 60) return `${s} s`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  return rem > 0 ? `${m} min ${rem} s` : `${m} min`;
 }
 
 const RANGES = [
@@ -566,6 +594,132 @@ export function StatsPanel() {
 
       {/* Volume quotidien */}
       <DailyBarChart daily={daily} />
+
+      {/* Hotline & Appels téléphoniques */}
+      <Card className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">📞 Hotline &amp; Appels téléphoniques</h3>
+            <p className="text-xs text-ink-500">
+              Volume d’appels, taux de décroché, durée moyenne et répartition par conseiller (connecteur Hotline + WebRTC).
+            </p>
+          </div>
+          <Badge tone={stats.calls && stats.calls.total > 0 ? 'success' : 'neutral'}>
+            {stats.calls?.total ?? 0} appel{(stats.calls?.total ?? 0) > 1 ? 's' : ''} sur la période
+          </Badge>
+        </div>
+
+        {!stats.calls || stats.calls.total === 0 ? (
+          <div className="rounded-xl border border-dashed border-mist-300 bg-mist-50/60 p-4 text-xs text-ink-500">
+            Aucun appel téléphonique enregistré sur cette période. Connectez votre standard existant (Ringover, Quicktalk,
+            Aircall, OVH, Twilio, 3CX…) dans <strong className="text-ink">Intégrations &amp; Hotline</strong> pour suivre
+            ici vos appels, qui a répondu et les durées.
+          </div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-mist-200 bg-mist-50/70 p-3">
+                <p className="text-2xs font-medium text-ink-500">Appels reçus</p>
+                <p className="mt-1 font-display text-xl font-bold tabular-nums text-ink">{stats.calls.total}</p>
+                <p className="text-2xs text-ink-500">
+                  {stats.calls.answered} répondus · {stats.calls.missed} manqués
+                </p>
+              </div>
+              <div className="rounded-xl border border-mist-200 bg-mist-50/70 p-3">
+                <p className="text-2xs font-medium text-ink-500">Taux de décroché</p>
+                <p className="mt-1 font-display text-xl font-bold tabular-nums text-lagoon-700">
+                  {stats.calls.answerRate} %
+                </p>
+                <p className="text-2xs text-ink-500">Appels pris par un conseiller</p>
+              </div>
+              <div className="rounded-xl border border-mist-200 bg-mist-50/70 p-3">
+                <p className="text-2xs font-medium text-ink-500">Durée moyenne</p>
+                <p className="mt-1 font-display text-xl font-bold tabular-nums text-ink">
+                  {formatDuration(stats.calls.avgDurationSec)}
+                </p>
+                <p className="text-2xs text-ink-500">Par appel répondu</p>
+              </div>
+              <div className="rounded-xl border border-mist-200 bg-mist-50/70 p-3">
+                <p className="text-2xs font-medium text-ink-500">Temps d’attente moyen</p>
+                <p className="mt-1 font-display text-xl font-bold tabular-nums text-ink">
+                  {formatDuration(stats.calls.avgWaitSec)}
+                </p>
+                <p className="text-2xs text-ink-500">Avant décroché</p>
+              </div>
+            </div>
+
+            {/* Qui a répondu (par conseiller) */}
+            {stats.calls.byAgent.length > 0 && (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-ink">Répartition par conseiller</p>
+                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                  {stats.calls.byAgent.map((a) => (
+                    <div key={a.agentName} className="flex items-center justify-between rounded-xl border border-mist-200 bg-white px-3 py-2 text-xs">
+                      <div className="min-w-0">
+                        <p className="truncate font-semibold text-ink">{a.agentName}</p>
+                        <p className="text-2xs text-ink-500">
+                          Moy. {formatDuration(a.avgDurationSec)} · Total {formatDuration(a.totalDurationSec)}
+                        </p>
+                      </div>
+                      <span className="ml-2 shrink-0 rounded-full bg-lagoon-50 px-2.5 py-0.5 font-semibold tabular-nums text-lagoon-700">
+                        {a.count}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Journal des derniers appels */}
+            {stats.calls.recent.length > 0 && (
+              <div className="overflow-x-auto rounded-xl border border-mist-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-mist-200 bg-mist-50 text-2xs uppercase text-ink-500">
+                    <tr>
+                      <th className="px-3 py-2">Date</th>
+                      <th className="px-3 py-2">Appelant</th>
+                      <th className="px-3 py-2">Conseiller</th>
+                      <th className="px-3 py-2">Statut</th>
+                      <th className="px-3 py-2 text-right">Durée</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-mist-100">
+                    {stats.calls.recent.map((c) => (
+                      <tr key={c.id} className="hover:bg-mist-50/50">
+                        <td className="whitespace-nowrap px-3 py-2 tabular-nums text-ink-500">
+                          {new Date(c.startedAt).toLocaleString('fr-FR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })}
+                        </td>
+                        <td className="px-3 py-2 font-medium text-ink">{c.caller}</td>
+                        <td className="px-3 py-2 text-ink-700">{c.agentName}</td>
+                        <td className="px-3 py-2">
+                          <span
+                            className={cn(
+                              'inline-flex rounded-full px-2 py-0.5 text-[10px] font-semibold',
+                              c.status === 'answered'
+                                ? 'bg-lagoon-50 text-lagoon-700'
+                                : 'bg-coral-50 text-coral-600'
+                            )}
+                          >
+                            {c.status === 'answered' ? 'Répondu' : c.status === 'voicemail' ? 'Messagerie' : 'Manqué'}
+                          </span>
+                        </td>
+                        <td className="whitespace-nowrap px-3 py-2 text-right font-mono tabular-nums text-ink-700">
+                          {formatDuration(c.durationSec)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }

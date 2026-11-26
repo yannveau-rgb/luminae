@@ -17,6 +17,7 @@ import { cn } from '@/lib/utils';
 import { usePageChrome } from './page-chrome';
 import { ProfileStudio } from './profile-studio';
 import { AiProviderPanel } from './ai-provider-panel';
+import { WorkflowsPanel } from './workflows';
 import type { BotSettings } from '@/lib/types';
 
 type AgentSettings = BotSettings & { updated_at?: string };
@@ -94,8 +95,15 @@ function suggestionList(value: unknown, fallback: string[] = []): string[] {
   return Array.isArray(value) ? value.filter((s): s is string => typeof s === 'string') : fallback;
 }
 
-export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void }) {
-  const [studioMode, setStudioMode] = useState<'profiles' | 'general' | 'provider'>('profiles');
+export function AgentStudio({
+  onNavigate,
+  initialMode = 'profiles'
+}: {
+  onNavigate: (tab: string) => void;
+  initialMode?: 'profiles' | 'general' | 'provider' | 'workflows';
+}) {
+  const [studioMode, setStudioMode] = useState<'profiles' | 'general' | 'provider' | 'workflows'>(initialMode);
+  const [profilesDirty, setProfilesDirty] = useState(false);
   const inWorkspace = usePageChrome();
   const [saved, setSaved] = useState<AgentSettings | null>(null);
   const [draft, setDraft] = useState<AgentSettings | null>(null);
@@ -305,22 +313,34 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
 
   const presetsActive = TONE_PRESETS.find((p) => p.vibe === draft.brand_vibe);
 
+  function switchStudioMode(next: 'profiles' | 'general' | 'provider' | 'workflows') {
+    if (next === studioMode) return;
+    if (studioMode === 'profiles' && profilesDirty) {
+      const ok = window.confirm(
+        'Vous avez des modifications non enregistrées dans Profils & Règles. Quitter cet onglet sans enregistrer ?'
+      );
+      if (!ok) return;
+      setProfilesDirty(false);
+    }
+    setStudioMode(next);
+  }
+
   const modeSwitcher = (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <div className="inline-flex rounded-xl border border-mist-200 bg-white p-1 shadow-card">
+      <div className="inline-flex flex-wrap rounded-xl border border-mist-200 bg-white p-1 shadow-card">
         <button
           type="button"
-          onClick={() => setStudioMode('profiles')}
+          onClick={() => switchStudioMode('profiles')}
           className={cn(
             'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
             studioMode === 'profiles' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
           )}
         >
-          Profils, Règles &amp; Test en direct
+          Profils, Règles &amp; Test en direct{profilesDirty ? ' •' : ''}
         </button>
         <button
           type="button"
-          onClick={() => setStudioMode('general')}
+          onClick={() => switchStudioMode('general')}
           className={cn(
             'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
             studioMode === 'general' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
@@ -330,13 +350,23 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
         </button>
         <button
           type="button"
-          onClick={() => setStudioMode('provider')}
+          onClick={() => switchStudioMode('provider')}
           className={cn(
             'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
             studioMode === 'provider' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
           )}
         >
           🔑 Moteur IA &amp; Clé API
+        </button>
+        <button
+          type="button"
+          onClick={() => switchStudioMode('workflows')}
+          className={cn(
+            'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+            studioMode === 'workflows' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
+          )}
+        >
+          ⚡ Workflows avancés
         </button>
       </div>
     </div>
@@ -346,7 +376,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
     return (
       <div>
         {modeSwitcher}
-        <ProfileStudio />
+        <ProfileStudio onDirtyChange={setProfilesDirty} />
       </div>
     );
   }
@@ -356,6 +386,15 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
       <div>
         {modeSwitcher}
         <AiProviderPanel />
+      </div>
+    );
+  }
+
+  if (studioMode === 'workflows') {
+    return (
+      <div>
+        {modeSwitcher}
+        <WorkflowsPanel />
       </div>
     );
   }

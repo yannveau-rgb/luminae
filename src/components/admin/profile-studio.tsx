@@ -75,8 +75,19 @@ const RULE_FIELD_KEYS: RuleConditionField[] = [
 
 const RULE_OPERATORS: RuleOperator[] = ['contains', 'equals', 'not_equals', 'exists', 'not_exists'];
 
-export function ProfileStudio() {
+const SUGGESTED_CUSTOM_KEYS = [
+  'statut_examen',
+  'examen_titre',
+  'temps_restant_min',
+  'tiers_temps',
+  'etablissement',
+  'centre_examen',
+  'session_id'
+];
+
+export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
   const [profiles, setProfiles] = useState<ProfilesMap>(DEFAULT_PROFILES);
+  const [dirty, setDirty] = useState(false);
   const [activeKey, setActiveKey] = useState<ProfileKey>('candidat');
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -153,10 +164,12 @@ export function ProfileStudio() {
         ...prev,
         [activeKey]: { ...prev[activeKey], ...patch }
       }));
+      setDirty(true);
+      onDirtyChange?.(true);
       setSaveNotice(null);
       setAiReview(null);
     },
-    [activeKey]
+    [activeKey, onDirtyChange]
   );
 
   function addRule(preset?: 'blank' | 'mac_safari' | 'mobile' | 'custom_data') {
@@ -260,6 +273,8 @@ export function ProfileStudio() {
         body: JSON.stringify({ section: 'profiles', data: profiles })
       });
       if (res.ok) {
+        setDirty(false);
+        onDirtyChange?.(false);
         setSaveNotice('Profils et règles contextuelles enregistrés.');
       } else {
         const j = await res.json().catch(() => ({}));
@@ -440,7 +455,7 @@ export function ProfileStudio() {
             className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-lagoon-600 px-4 text-xs font-semibold text-white shadow-card transition hover:bg-lagoon-500 disabled:opacity-50"
           >
             <Icon name="check" className="h-3.5 w-3.5" />
-            <span>{saving ? 'Enregistrement…' : 'Enregistrer'}</span>
+            <span>{saving ? 'Enregistrement…' : dirty ? 'Enregistrer *' : 'Enregistrer'}</span>
           </button>
         </div>
       </div>
@@ -816,12 +831,13 @@ export function ProfileStudio() {
                                   {cond.field === 'custom' && (
                                     <input
                                       type="text"
+                                      list="luminae-custom-keys"
                                       value={cond.customKey ?? ''}
                                       onChange={(e) =>
                                         updateRuleCondition(rule.id, idx, { customKey: e.target.value })
                                       }
                                       placeholder="clé (ex. statut_examen)"
-                                      className="h-7 w-32 rounded-md border border-mist-300 bg-white px-2 font-mono text-[11px] text-ink"
+                                      className="h-7 w-36 rounded-md border border-mist-300 bg-white px-2 font-mono text-[11px] text-ink"
                                     />
                                   )}
 
@@ -961,9 +977,9 @@ export function ProfileStudio() {
                   title="Type d'appareil simulé"
                   className="h-6 rounded border border-mist-200 bg-mist-50 px-1 text-ink"
                 >
-                  <option value="desktop">desktop (PC/Mac)</option>
-                  <option value="mobile">mobile</option>
-                  <option value="tablet">tablet</option>
+                  <option value="desktop">Ordinateur (PC/Mac)</option>
+                  <option value="mobile">Téléphone</option>
+                  <option value="tablet">Tablette</option>
                 </select>
               </div>
 
@@ -1129,6 +1145,11 @@ export function ProfileStudio() {
           </form>
         </aside>
       </div>
+      <datalist id="luminae-custom-keys">
+        {SUGGESTED_CUSTOM_KEYS.map((k) => (
+          <option key={k} value={k} />
+        ))}
+      </datalist>
     </div>
   );
 }
