@@ -328,10 +328,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }
 
-  /** Insère une réponse prédéfinie en remplaçant le token « /xxx ». */
+  /** Insère une réponse prédéfinie (compatible bouton ⚡, raccourci « / » et tactile mobile). */
   function pickCanned(c: CannedResponse) {
+    const el = editorRef.current;
+    if (!el) return;
+    const text = resolveVariables(c.content, { contact: visitorName || 'vous', agent: agentName || '' });
+    if (!text) return;
+
+    el.focus();
     const sel = window.getSelection();
-    if (sel && sel.rangeCount > 0) {
+    if (sel && sel.rangeCount > 0 && el.contains(sel.getRangeAt(0).startContainer)) {
       const range = sel.getRangeAt(0).cloneRange();
       const node = range.startContainer;
       if (node.nodeType === Node.TEXT_NODE) {
@@ -344,11 +350,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
       }
     }
-    const text = resolveVariables(c.content, { contact: visitorName || 'vous', agent: agentName || '' });
-    document.execCommand('insertText', false, text);
+
+    insertTextAtCursor(text);
+    saveDraft(el.innerHTML, (el.textContent ?? '').trim().length);
+    onTyping(true);
     setPickerOpen(false);
     setQuery('');
-    syncEmpty();
   }
 
   function exec(cmd: string, value?: string) {
@@ -504,40 +511,51 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   return (
     <div className="relative">
       {/* Picker réponses prédéfinies flottant */}
-      {pickerOpen && matches.length > 0 && (
+      {pickerOpen && (
         <div className="absolute bottom-full left-0 z-30 mb-2 w-88 max-w-full animate-pop-in overflow-hidden rounded-xl border border-mist-300/70 bg-white shadow-pop">
           <div className="flex items-center justify-between border-b border-mist-200 px-3 py-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
               <Icon name="canned" className="h-3.5 w-3.5 text-ink-500" />
-              Réponses prédéfinies
+              Réponses rapides
             </span>
-            <span className="text-2xs text-ink-500">↑↓ puis Entrée</span>
+            <button
+              type="button"
+              onClick={() => setPickerOpen(false)}
+              aria-label="Fermer les réponses rapides"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-ink-400 hover:bg-mist-100 hover:text-ink"
+            >
+              <Icon name="close" className="h-3.5 w-3.5" />
+            </button>
           </div>
-          <ul role="listbox" aria-label="Réponses prédéfinies" className="max-h-56 divide-y divide-mist-100 overflow-y-auto">
-            {matches.map((c, i) => (
-              <li key={c.id}>
-                <button
-                  type="button"
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    pickCanned(c);
-                  }}
-                  role="option"
-                  aria-selected={i === highlight}
-                  className={cn(
-                    'block w-full px-3 py-2 text-left transition-colors',
-                    i === highlight ? 'bg-lagoon-50' : 'hover:bg-mist-50'
-                  )}
-                >
-                  <span className="flex items-center gap-1.5 text-xs">
-                    <span className="font-mono font-medium text-lagoon-700">/{c.shortcode}</span>
-                    <span className="truncate font-medium text-ink">{c.title}</span>
-                  </span>
-                  <span className="mt-0.5 block line-clamp-1 text-xs text-ink-500">{c.content}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          {matches.length === 0 ? (
+            <p className="px-3 py-4 text-center text-xs text-ink-500">
+              Aucune réponse rapide enregistrée. Créez-en dans Support client → Réponses rapides.
+            </p>
+          ) : (
+            <ul role="listbox" aria-label="Réponses rapides" className="max-h-56 divide-y divide-mist-100 overflow-y-auto">
+              {matches.map((c, i) => (
+                <li key={c.id}>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pickCanned(c)}
+                    role="option"
+                    aria-selected={i === highlight}
+                    className={cn(
+                      'block w-full px-3 py-2.5 text-left transition-colors active:bg-lagoon-100',
+                      i === highlight ? 'bg-lagoon-50' : 'hover:bg-mist-50'
+                    )}
+                  >
+                    <span className="flex items-center gap-1.5 text-xs">
+                      <span className="font-mono font-medium text-lagoon-700">/{c.shortcode}</span>
+                      <span className="truncate font-medium text-ink">{c.title}</span>
+                    </span>
+                    <span className="mt-0.5 block line-clamp-1 text-xs text-ink-500">{c.content}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </div>
       )}
 
@@ -823,9 +841,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           />
           {empty && (
             <span className="pointer-events-none absolute inset-x-4 top-3 truncate text-sm text-ink-400">
-              {noteMode
-                ? 'Écrivez une note interne pour vos collègues… (« / » pour les modèles)'
-                : 'Écrivez votre réponse… (« / » pour un modèle rapide)'}
+              {noteMode ? 'Écrire une note interne…' : 'Écrire une réponse…'}
             </span>
           )}
         </div>

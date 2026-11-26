@@ -85,6 +85,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const cobrowseStoppedAtRef = useRef<number>(0);
   const lastScrollSentRef = useRef<number>(0);
   const [cobrowseInteractive, setCobrowseInteractive] = useState(true);
+  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   const [cobrowseMode, setCobrowseMode] = useState<'dom' | 'iframe'>('dom');
   const [cobrowseLaser, setCobrowseLaser] = useState<{ x: number; y: number } | null>(null);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
@@ -1053,57 +1054,127 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </button>
             )}
 
-            <button
-              type="button"
-              disabled={call.busy}
-              onClick={() => (call.status === 'idle' ? call.startCall() : call.hangup())}
-              aria-pressed={call.status !== 'idle' && call.mode === 'audio'}
-              title={
-                call.status === 'connected'
-                  ? 'Raccrocher'
-                  : call.status === 'ringing' || call.status === 'connecting'
-                    ? 'Annuler la demande en cours'
-                    : 'Appeler le visiteur (audio + partage d’écran à la demande)'
-              }
-              className={cn(
-                'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
-                call.status === 'connected' && call.mode === 'audio'
-                  ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                  : call.status === 'ringing' || call.status === 'connecting'
-                    ? 'border-sun-300/70 bg-sun-50 text-sun-700'
+            {/* Desktop : boutons directs Appeler, Partage écran et Co-écran */}
+            <div className="hidden items-center gap-1 sm:flex">
+              <button
+                type="button"
+                disabled={call.busy}
+                onClick={() => (call.status === 'idle' ? call.startCall() : call.hangup())}
+                aria-pressed={call.status !== 'idle' && call.mode === 'audio'}
+                title={
+                  call.status === 'connected'
+                    ? 'Raccrocher'
+                    : call.status === 'ringing' || call.status === 'connecting'
+                      ? 'Annuler la demande en cours'
+                      : 'Appeler le visiteur (audio + partage d’écran à la demande)'
+                }
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
+                  call.status === 'connected' && call.mode === 'audio'
+                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
+                    : call.status === 'ringing' || call.status === 'connecting'
+                      ? 'border-sun-300/70 bg-sun-50 text-sun-700'
+                      : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+                )}
+              >
+                <Icon name="phone" className="h-3.5 w-3.5" />
+                <span className="hidden xl:inline">
+                  {call.status === 'connected' && call.mode === 'audio'
+                    ? 'En appel'
+                    : call.status === 'ringing' && call.mode === 'audio'
+                      ? 'Appel…'
+                      : 'Appeler'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                disabled={call.busy}
+                onClick={() => (call.status === 'idle' ? call.startScreenOnly() : call.hangup())}
+                aria-pressed={call.status !== 'idle' && call.mode === 'screen_only'}
+                title="Demander au correspondant de partager son vrai écran en direct (sans appel audio)"
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
+                  call.status !== 'idle' && call.mode === 'screen_only'
+                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
                     : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-              )}
-            >
-              <Icon name="phone" className="h-3.5 w-3.5" />
-              <span className="hidden xl:inline">
-                {call.status === 'connected' && call.mode === 'audio'
-                  ? 'En appel'
-                  : call.status === 'ringing' && call.mode === 'audio'
-                    ? 'Appel…'
-                    : 'Appeler'}
-              </span>
-            </button>
+                )}
+              >
+                <Icon name="monitor" className="h-3.5 w-3.5" />
+                <span className="hidden 2xl:inline">
+                  {call.status !== 'idle' && call.mode === 'screen_only' ? 'Écran partagé' : 'Partage écran'}
+                </span>
+              </button>
 
-            <button
-              type="button"
-              disabled={call.busy}
-              onClick={() => (call.status === 'idle' ? call.startScreenOnly() : call.hangup())}
-              aria-pressed={call.status !== 'idle' && call.mode === 'screen_only'}
-              title="Demander au correspondant de partager son vrai écran en direct (sans appel audio)"
-              className={cn(
-                'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
-                call.status !== 'idle' && call.mode === 'screen_only'
-                  ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                  : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-              )}
-            >
-              <Icon name="monitor" className="h-3.5 w-3.5" />
-              <span className="hidden 2xl:inline">
-                {call.status !== 'idle' && call.mode === 'screen_only' ? 'Écran partagé' : 'Partage écran'}
-              </span>
-            </button>
+              {cobrowseButton}
+            </div>
 
-            {cobrowseButton}
+            {/* Mobile : menu unique « Assistance live » clair et libellé (zéro icône ambiguë) */}
+            <div className="relative sm:hidden">
+              <button
+                type="button"
+                onClick={() => setMobileActionsOpen((v) => !v)}
+                aria-expanded={mobileActionsOpen}
+                aria-label="Outils d’assistance en direct"
+                className={cn(
+                  'flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-bold shadow-card transition-colors',
+                  call.status !== 'idle' || cobrowseStatus === 'active'
+                    ? 'border-lagoon-300 bg-lagoon-50 text-lagoon-700'
+                    : 'border-mist-300 bg-white text-ink-700'
+                )}
+              >
+                ⋯
+              </button>
+              {mobileActionsOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setMobileActionsOpen(false)} aria-hidden />
+                  <div className="absolute right-0 top-10 z-50 w-56 animate-pop-in overflow-hidden rounded-xl border border-mist-200 bg-white p-1.5 shadow-pop">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileActionsOpen(false);
+                        if (call.status === 'idle') call.startCall();
+                        else call.hangup();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
+                    >
+                      <span>📞</span>
+                      <span>{call.status !== 'idle' && call.mode === 'audio' ? 'Raccrocher l’appel' : 'Appeler (audio)'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileActionsOpen(false);
+                        if (call.status === 'idle') call.startScreenOnly();
+                        else call.hangup();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
+                    >
+                      <span>🖥️</span>
+                      <span>
+                        {call.status !== 'idle' && call.mode === 'screen_only'
+                          ? 'Arrêter partage écran'
+                          : 'Partage d’écran (sans appel)'}
+                      </span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileActionsOpen(false);
+                        if (cobrowseStatus === 'active' || cobrowseStatus === 'requested') stopCobrowse();
+                        else requestCobrowse();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
+                    >
+                      <span>🧭</span>
+                      <span>
+                        {cobrowseStatus === 'active' ? 'Arrêter le Co-écran' : 'Co-écran (miroir de page)'}
+                      </span>
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
 
             <button
               type="button"
