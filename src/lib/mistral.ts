@@ -1,11 +1,22 @@
 /**
- * Client API Mistral (La Plateforme) — données traitées en Union Européenne.
- * - Chat : génération des réponses du bot, résumés, suggestions Copilot.
- * - Embeddings : indexation de la base de connaissances (RAG).
- * - Audio : transcription (Voxtral) pour la dictée vocale.
+ * Moteur IA unifié de Luminae (Multi-fournisseur / BYOK) :
+ * - Par défaut : Mistral AI (La Plateforme, données traitées en UE).
+ * - Configurable depuis Admin → Agent IA → Moteur IA & Clé API :
+ *   • OpenAI (GPT-4o / GPT-4.1)
+ *   • Anthropic (Claude)
+ *   • Google Gemini
+ *   • Toute API compatible OpenAI (OpenRouter, Groq, DeepSeek, Scaleway, Albert…)
+ *   • Mode « IA désactivée » (règles contextuelles + transfert conseiller uniquement)
  */
 
-const API_BASE = 'https://api.mistral.ai/v1';
+import {
+  AI_PROVIDER_PRESETS,
+  getActiveAiProviderConfig,
+  isValidProviderUrl,
+  type AiProviderConfig
+} from './ai-provider';
+
+const MISTRAL_API_BASE = 'https://api.mistral.ai/v1';
 const EMBED_MODEL = 'mistral-embed'; // 1024 dimensions
 
 export const CHAT_MODEL = process.env.MISTRAL_CHAT_MODEL || 'mistral-small-latest';
@@ -18,10 +29,54 @@ export interface ChatMessage {
   content: string;
 }
 
-function apiKey(): string {
+function resolveMistralServerKey(cfg?: AiProviderConfig): string {
+  if (cfg?.provider === 'mistral' && cfg.api_key) return cfg.api_key;
   const key = process.env.MISTRAL_API_KEY;
   if (!key) throw new Error('MISTRAL_API_KEY manquante');
   return key;
+}
+
+function resolveChatCredentials(cfg: AiProviderConfig): {
+  provider: AiProviderConfig['provider'];
+  label: string;
+  baseUrl: string;
+  apiKey: string;
+  model: string;
+} {
+  const preset = AI_PROVIDER_PRESETS[cfg.provider];
+  if (cfg.provider === 'disabled') {
+    throw new Error('AI_DISABLED : le moteur IA est désactivé dans les réglages.');
+  }
+
+  if (cfg.provider === 'mistral') {
+    const key = cfg.api_key || process.env.MISTRAL_API_KEY || '';
+    if (!key) throw new Error('Clé API Mistral manquante');
+    return {
+      provider: 'mistral',
+      label: preset.shortLabel,
+      baseUrl: MISTRAL_API_BASE,
+      apiKey: key,
+      model: cfg.model || CHAT_MODEL
+    };
+  }
+
+  const key = cfg.api_key;
+  if (!key) {
+    throw new Error(`Clé API ${preset.shortLabel} manquante (configurez-la dans Admin → Agent IA → Moteur IA).`);
+  }
+
+  const baseUrl = (cfg.base_url || preset.defaultBaseUrl).replace(/\/+$/, '');
+  if (!isValidProviderUrl(baseUrl)) {
+    throw new Error(`URL de base invalide pour ${preset.shortLabel} (HTTPS public requis).`);
+  }
+
+  return {
+    provider: cfg.provider,
+    label: preset.shortLabel,
+    baseUrl,
+    apiKey: key,
+    model: cfg.model || preset.defaultModel
+  };
 }
 
 const RETRYABLE_STATUSES = new Set([429, 502, 503, 504]);
@@ -49,78 +104,159 @@ async function fetchWithRetry(
     }
     await new Promise((r) => setTimeout(r, 500 * (attempt + 1)));
   }
-  throw lastErr ?? new Error('Mistral indisponible');
+  throw lastErr ?? new Error('Service IA indisponible');
 }
 
-async function call(endpoint: string, body: unknown, timeoutMs = 15_000): Promise<any> {
+function splitAnthropicMessages(messages: ChatMessage[]): {
+  system: string;
+  turns: Array<{ role: 'user' | 'assistant'; content: string }>;
+} {
+  const systemParts: string[] = [];
+  const turns: Array<{ role: 'user' | 'assistant'; content: string }> = [];
+  for (const m of messages) {
+    if (m.role === 'system') {
+      if (m.content.trim()) systemParts.push(m.content.trim());
+    } else {
+      const role = m.role === 'assistant' ? 'assistant' : 'user';
+      // Anthropic interdit deux tours consécutifs du même rôle : on les fusionne proprement
+      const last = turns[turns.length - 1];
+      if (last && last.role === role) {
+        last.content = `${last.content}\n\n${m.content}`;
+      } else {
+        turns.push({ role, content: m.content });
+      }
+    }
+  }
+  if (turns.length === 0 || turns[0].role !== 'user') {
+    turns.unshift({ role: 'user', content: 'Bonjour.' });
+  }
+  return { system: systemParts.join('\n\n'), turns };
+}
+
+/** Génération de texte (multi-fournisseur). Retourne le contenu de la réponse. */
+export async function chatCompletion(
+  messages: ChatMessage[],
+  opts: { temperature?: number; maxTokens?: number; overrideConfig?: AiProviderConfig } = {}
+): Promise<string> {
+  const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig());
+  const creds = resolveChatCredentials(cfg);
+
+  if (creds.provider === 'anthropic') {
+    const { system, turns } = splitAnthropicMessages(messages);
+    const res = await fetchWithRetry(
+      `${creds.baseUrl}/messages`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-api-key': creds.apiKey,
+          'anthropic-version': '2023-06-01'
+        },
+        body: JSON.stringify({
+          model: creds.model,
+          max_tokens: opts.maxTokens ?? 700,
+          temperature: opts.temperature ?? 0.4,
+          ...(system ? { system } : {}),
+          messages: turns
+        })
+      },
+      { timeoutMs: 20_000, retries: 1 }
+    );
+    if (!res.ok) {
+      const text = await res.text().catch(() => '');
+      throw new Error(`Claude API ${res.status} : ${text.slice(0, 300)}`);
+    }
+    const data = await res.json();
+    const parts = Array.isArray(data?.content)
+      ? data.content.filter((c: any) => c?.type === 'text' && typeof c?.text === 'string').map((c: any) => c.text)
+      : [];
+    return parts.join('').trim();
+  }
+
+  // Mistral, OpenAI, Gemini (endpoint OpenAI-compatible) et API personnalisée
   const res = await fetchWithRetry(
-    `${API_BASE}${endpoint}`,
+    `${creds.baseUrl}/chat/completions`,
     {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey()}`
+        Authorization: `Bearer ${creds.apiKey}`
       },
-      body: JSON.stringify(body)
+      body: JSON.stringify({
+        model: creds.model,
+        messages,
+        temperature: opts.temperature ?? 0.4,
+        max_tokens: opts.maxTokens ?? 700
+      })
     },
-    { timeoutMs, retries: 1 }
+    { timeoutMs: 20_000, retries: 1 }
   );
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Mistral API ${res.status} : ${text.slice(0, 300)}`);
+    throw new Error(`${creds.label} API ${res.status} : ${text.slice(0, 300)}`);
   }
-  return res.json();
-}
-
-/** Génération de texte. Retourne le contenu de la réponse. */
-export async function chatCompletion(
-  messages: ChatMessage[],
-  opts: { temperature?: number; maxTokens?: number } = {}
-): Promise<string> {
-  const data = await call('/chat/completions', {
-    model: CHAT_MODEL,
-    messages,
-    temperature: opts.temperature ?? 0.4,
-    max_tokens: opts.maxTokens ?? 700
-  });
+  const data = await res.json();
   return data?.choices?.[0]?.message?.content?.trim() ?? '';
 }
 
 /**
- * Génération de texte en flux continu (Server-Sent Events Mistral `stream: true`).
- * Invoque `onProgress(partialText, delta)` au fil de la génération pour afficher
- * les tokens en temps réel côté widget ou conseiller.
+ * Génération de texte en flux continu (Server-Sent Events `stream: true`).
+ * Compatible Mistral, OpenAI, Gemini, API personnalisée et Anthropic Claude.
  */
 export async function chatCompletionStream(
   messages: ChatMessage[],
   opts: {
     temperature?: number;
     maxTokens?: number;
+    overrideConfig?: AiProviderConfig;
     onProgress?: (partialText: string, delta: string) => void | Promise<void>;
   } = {}
 ): Promise<string> {
-  const res = await fetchWithRetry(
-    `${API_BASE}/chat/completions`,
-    {
-      method: 'POST',
-      headers: {
+  const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig());
+  const creds = resolveChatCredentials(cfg);
+
+  const isAnthropic = creds.provider === 'anthropic';
+  const url = isAnthropic ? `${creds.baseUrl}/messages` : `${creds.baseUrl}/chat/completions`;
+  const headers: Record<string, string> = isAnthropic
+    ? {
         'Content-Type': 'application/json',
-        Authorization: `Bearer ${apiKey()}`
-      },
-      body: JSON.stringify({
-        model: CHAT_MODEL,
+        'x-api-key': creds.apiKey,
+        'anthropic-version': '2023-06-01'
+      }
+    : {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${creds.apiKey}`
+      };
+
+  const payload = isAnthropic
+    ? (() => {
+        const { system, turns } = splitAnthropicMessages(messages);
+        return {
+          model: creds.model,
+          max_tokens: opts.maxTokens ?? 700,
+          temperature: opts.temperature ?? 0.4,
+          ...(system ? { system } : {}),
+          messages: turns,
+          stream: true
+        };
+      })()
+    : {
+        model: creds.model,
         messages,
         temperature: opts.temperature ?? 0.4,
         max_tokens: opts.maxTokens ?? 700,
         stream: true
-      })
-    },
+      };
+
+  const res = await fetchWithRetry(
+    url,
+    { method: 'POST', headers, body: JSON.stringify(payload) },
     { timeoutMs: 30_000, retries: 1 }
   );
 
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Mistral API ${res.status} : ${text.slice(0, 300)}`);
+    throw new Error(`${creds.label} API ${res.status} : ${text.slice(0, 300)}`);
   }
 
   if (!res.body) {
@@ -147,7 +283,11 @@ export async function chatCompletionStream(
         if (!dataStr || dataStr === '[DONE]') continue;
         try {
           const parsed = JSON.parse(dataStr);
-          const delta: string = parsed?.choices?.[0]?.delta?.content ?? '';
+          const delta: string = isAnthropic
+            ? parsed?.type === 'content_block_delta' && typeof parsed?.delta?.text === 'string'
+              ? parsed.delta.text
+              : ''
+            : parsed?.choices?.[0]?.delta?.content ?? '';
           if (delta) {
             fullText += delta;
             if (opts.onProgress) {
@@ -169,41 +309,59 @@ export async function chatCompletionStream(
 }
 
 /**
- * Transcription audio → texte (Voxtral, batch). `audio` provient de
- * l'enregistrement navigateur (webm/opus, ou mp4/aac selon le navigateur).
- * Multipart/form-data : ce n'est pas du JSON, d'où un appel réseau dédié.
- * L'audio n'est ni journalisé ni conservé côté Luminae.
+ * Transcription audio → texte (Voxtral Mistral ou Whisper OpenAI selon le fournisseur actif).
  */
 export async function transcribeAudio(audio: Blob, filename = 'dictee.webm'): Promise<string> {
+  const cfg = await getActiveAiProviderConfig();
+  const useOpenAi = cfg.provider === 'openai' && Boolean(cfg.api_key);
+  const url = useOpenAi
+    ? 'https://api.openai.com/v1/audio/transcriptions'
+    : `${MISTRAL_API_BASE}/audio/transcriptions`;
+  const key = useOpenAi ? cfg.api_key : resolveMistralServerKey(cfg);
+  const model = useOpenAi ? 'whisper-1' : TRANSCRIBE_MODEL;
+
   const form = new FormData();
-  form.append('model', TRANSCRIBE_MODEL);
+  form.append('model', model);
   form.append('file', audio, filename);
 
   const res = await fetchWithRetry(
-    `${API_BASE}/audio/transcriptions`,
+    url,
     {
       method: 'POST',
-      // Pas de Content-Type manuel : fetch pose lui-même la frontière multipart.
-      headers: { Authorization: `Bearer ${apiKey()}` },
+      headers: { Authorization: `Bearer ${key}` },
       body: form
     },
     { timeoutMs: 25_000, retries: 1 }
   );
   if (!res.ok) {
     const text = await res.text().catch(() => '');
-    throw new Error(`Mistral transcriptions ${res.status} : ${text.slice(0, 300)}`);
+    throw new Error(`Transcriptions ${res.status} : ${text.slice(0, 300)}`);
   }
   const data = await res.json().catch(() => null);
   return (data?.text ?? '').toString().trim();
 }
 
-/** Génération d'un embedding (1024 dimensions) pour un texte. */
+/** Génération d'un embedding (1024 dimensions) via Mistral (désactivable si Mistral est coupé). */
 export async function embedText(text: string): Promise<number[]> {
-  const data = await call('/embeddings', {
-    model: EMBED_MODEL,
-    input: [text.slice(0, 8000)],
-    encoding_format: 'float'
-  });
+  const cfg = await getActiveAiProviderConfig();
+  if (cfg.disable_mistral) {
+    throw new Error('MISTRAL_EMBEDDINGS_DISABLED');
+  }
+  const key = resolveMistralServerKey(cfg);
+  const res = await fetchWithRetry(
+    `${MISTRAL_API_BASE}/embeddings`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({ model: EMBED_MODEL, input: [text.slice(0, 8000)], encoding_format: 'float' })
+    },
+    { timeoutMs: 15_000, retries: 1 }
+  );
+  if (!res.ok) {
+    const t = await res.text().catch(() => '');
+    throw new Error(`Mistral Embeddings ${res.status} : ${t.slice(0, 300)}`);
+  }
+  const data = await res.json();
   const vec = data?.data?.[0]?.embedding;
   if (!Array.isArray(vec)) throw new Error('Réponse embeddings Mistral invalide');
   return vec;
@@ -212,33 +370,55 @@ export async function embedText(text: string): Promise<number[]> {
 /** Génération d'embeddings par lot pour plusieurs segments de texte. */
 export async function embedTexts(texts: string[]): Promise<number[][]> {
   if (texts.length === 0) return [];
-  const data = await call('/embeddings', {
-    model: EMBED_MODEL,
-    input: texts.map((t) => t.slice(0, 8000)),
-    encoding_format: 'float'
-  });
+  const cfg = await getActiveAiProviderConfig();
+  if (cfg.disable_mistral) {
+    throw new Error('MISTRAL_EMBEDDINGS_DISABLED');
+  }
+  const key = resolveMistralServerKey(cfg);
+  const res = await fetchWithRetry(
+    `${MISTRAL_API_BASE}/embeddings`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+      body: JSON.stringify({
+        model: EMBED_MODEL,
+        input: texts.map((t) => t.slice(0, 8000)),
+        encoding_format: 'float'
+      })
+    },
+    { timeoutMs: 20_000, retries: 1 }
+  );
+  if (!res.ok) {
+    const t = await res.text().catch(() => '');
+    throw new Error(`Mistral Embeddings ${res.status} : ${t.slice(0, 300)}`);
+  }
+  const data = await res.json();
   if (!Array.isArray(data?.data)) throw new Error('Réponse embeddings Mistral invalide');
   return data.data.map((d: any) => d.embedding as number[]);
 }
 
-/**
- * Message compréhensible pour une erreur Mistral, et statut HTTP à renvoyer.
- * Sans cela, toutes les pannes de l'IA (quota épuisé, clé refusée, service
- * indisponible) ressortaient en « La suggestion n'a pas pu être générée », et
- * personne ne savait qu'il fallait regarder le compte Mistral.
- */
+/** Message compréhensible pour une erreur IA (tous fournisseurs confondus). */
 export function describeAiError(err: unknown): { status: number; message: string } {
   const text = err instanceof Error ? err.message : String(err ?? '');
-  const code = Number(/Mistral[^0-9]*?(\d{3})/.exec(text)?.[1]);
-  if (code === 429 || /rate.?limit/i.test(text)) {
+  if (/AI_DISABLED/.test(text)) {
     return {
       status: 503,
-      message: 'Le service d’IA (Mistral) refuse les requêtes : limite ou quota atteint. Vérifiez le compte Mistral.'
+      message: 'Le moteur IA est actuellement désactivé dans Admin → Agent IA → Moteur IA & Clé API.'
     };
   }
-  if (code === 401 || code === 403 || /MISTRAL_API_KEY manquante/.test(text)) {
-    return { status: 503, message: 'La clé du service d’IA (Mistral) est absente ou refusée.' };
+  const code = Number(/(?:API|Mistral|OpenAI|Claude|Gemini)[^0-9]*?(\d{3})/i.exec(text)?.[1]);
+  if (code === 429 || /rate.?limit|quota/i.test(text)) {
+    return {
+      status: 503,
+      message: 'Le fournisseur IA refuse les requêtes : limite ou quota atteint. Vérifiez votre compte API.'
+    };
   }
-  if (code >= 500) return { status: 503, message: 'Le service d’IA (Mistral) est momentanément indisponible.' };
-  return { status: 500, message: 'La suggestion n’a pas pu être générée.' };
+  if (code === 401 || code === 403 || /manquante/i.test(text)) {
+    return {
+      status: 503,
+      message: 'La clé API du fournisseur IA est absente ou refusée. Vérifiez Admin → Agent IA → Moteur IA & Clé API.'
+    };
+  }
+  if (code >= 500) return { status: 503, message: 'Le fournisseur IA est momentanément indisponible.' };
+  return { status: 500, message: text ? `Erreur IA : ${text.slice(0, 180)}` : 'La réponse IA n’a pas pu être générée.' };
 }

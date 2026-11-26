@@ -255,7 +255,7 @@ export function ProfileStudio() {
     setSaveNotice(null);
     try {
       const res = await fetch('/api/admin/advanced-settings', {
-        method: 'PATCH',
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ section: 'profiles', data: profiles })
       });

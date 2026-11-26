@@ -16,6 +16,7 @@ import { BotOrb } from '@/components/widget/parts';
 import { cn } from '@/lib/utils';
 import { usePageChrome } from './page-chrome';
 import { ProfileStudio } from './profile-studio';
+import { AiProviderPanel } from './ai-provider-panel';
 import type { BotSettings } from '@/lib/types';
 
 type AgentSettings = BotSettings & { updated_at?: string };
@@ -94,7 +95,7 @@ function suggestionList(value: unknown, fallback: string[] = []): string[] {
 }
 
 export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void }) {
-  const [studioMode, setStudioMode] = useState<'profiles' | 'general'>('profiles');
+  const [studioMode, setStudioMode] = useState<'profiles' | 'general' | 'provider'>('profiles');
   const inWorkspace = usePageChrome();
   const [saved, setSaved] = useState<AgentSettings | null>(null);
   const [draft, setDraft] = useState<AgentSettings | null>(null);
@@ -327,6 +328,16 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
         >
           Identité &amp; Paramètres généraux
         </button>
+        <button
+          type="button"
+          onClick={() => setStudioMode('provider')}
+          className={cn(
+            'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+            studioMode === 'provider' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
+          )}
+        >
+          🔑 Moteur IA &amp; Clé API
+        </button>
       </div>
     </div>
   );
@@ -336,6 +347,15 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
       <div>
         {modeSwitcher}
         <ProfileStudio />
+      </div>
+    );
+  }
+
+  if (studioMode === 'provider') {
+    return (
+      <div>
+        {modeSwitcher}
+        <AiProviderPanel />
       </div>
     );
   }

@@ -3,6 +3,7 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { chatCompletion, CHAT_MODEL } from '@/lib/mistral';
+import { getActiveAiProviderConfig } from '@/lib/ai-provider';
 import { normalizeBotSettings } from '@/lib/bot-settings';
 import { retrieveContext } from '@/lib/rag';
 import { buildBotMessages, NO_ANSWER, smallTalkKind } from '@/lib/ai-prompts';
@@ -222,7 +223,20 @@ export async function POST(req: Request) {
       });
     }
 
-    if (!process.env.MISTRAL_API_KEY) {
+    const aiProviderCfg = await getActiveAiProviderConfig();
+    if (aiProviderCfg.provider === 'disabled') {
+      return NextResponse.json({
+        ...base,
+        ok: true,
+        decision: 'escalate',
+        reason: 'ai_disabled',
+        answer: null,
+        visitorMessage: settings.fallback_message,
+        sources: [],
+        latencyMs: Date.now() - startedAt
+      });
+    }
+    if (aiProviderCfg.provider === 'mistral' && !aiProviderCfg.api_key && !process.env.MISTRAL_API_KEY) {
       return NextResponse.json(
         {
           ...base,

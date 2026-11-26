@@ -176,3 +176,5 @@ export async function PUT(request: Request) {
     visualWorkflows: body.visualWorkflows ?? currentStore.visualWorkflows ?? null
   });
 }
+
+export const PATCH = PUT;
