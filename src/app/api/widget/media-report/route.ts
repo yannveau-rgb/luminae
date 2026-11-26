@@ -21,7 +21,7 @@ function cleanList(raw: unknown): string[] {
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, report } = body as {
+    const { token, conversationId, report, speedTest } = body as {
       token?: string;
       conversationId?: string;
       report?: {
@@ -35,10 +35,18 @@ export async function POST(req: Request) {
         error?: string;
         browser?: string;
       };
+      speedTest?: {
+        pingMs?: number;
+        jitterMs?: number;
+        downloadMbps?: number;
+        uploadMbps?: number;
+        connectionType?: string;
+        verdict?: string;
+      };
     };
 
-    if (!isUuid(token) || !isUuid(conversationId) || !report || typeof report !== 'object') {
-      return NextResponse.json({ error: 'Rapport média invalide.' }, { status: 400 });
+    if (!isUuid(token) || !isUuid(conversationId) || (!report && !speedTest)) {
+      return NextResponse.json({ error: 'Rapport invalide.' }, { status: 400 });
     }
 
     const limited = await enforce(WIDGET_RULES.cobrowse, req, token);
@@ -54,30 +62,50 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
 
-    const mics = cleanList(report.mics);
-    const cams = cleanList(report.cams);
-    const permLabel = (p?: string) =>
-      p === 'granted' ? 'Autorisé' : p === 'denied' ? 'Bloqué' : p === 'prompt' ? 'À demander' : 'Inconnu';
+    const lines: string[] = [];
 
-    const lines: string[] = ['🎙️ Rapport Test Micro & Caméra :'];
-    lines.push(
-      `• Micro : ${permLabel(report.micPermission)} (${mics.length} détecté${mics.length > 1 ? 's' : ''})${
-        report.activeMic ? ` · Sélectionné : ${String(report.activeMic).slice(0, 80)}` : ''
-      }${report.audioDetected ? ' · Signal vocal capté ✓' : ''}`
-    );
-    if (mics.length > 0) {
-      lines.push(`  Liste micros : ${mics.join(' | ')}`);
-    }
-    lines.push(
-      `• Caméra : ${permLabel(report.camPermission)} (${cams.length} détectée${cams.length > 1 ? 's' : ''})${
-        report.activeCam ? ` · Sélectionnée : ${String(report.activeCam).slice(0, 80)}` : ''
-      }`
-    );
-    if (cams.length > 0) {
-      lines.push(`  Liste caméras : ${cams.join(' | ')}`);
-    }
-    if (typeof report.error === 'string' && report.error.trim()) {
-      lines.push(`• Erreur navigateur : ${report.error.trim().slice(0, 180)}`);
+    if (speedTest && typeof speedTest === 'object') {
+      const ping = typeof speedTest.pingMs === 'number' && Number.isFinite(speedTest.pingMs) ? Math.round(speedTest.pingMs) : null;
+      const jitter = typeof speedTest.jitterMs === 'number' && Number.isFinite(speedTest.jitterMs) ? Math.round(speedTest.jitterMs) : null;
+      const down = typeof speedTest.downloadMbps === 'number' && Number.isFinite(speedTest.downloadMbps) ? Number(speedTest.downloadMbps.toFixed(1)) : null;
+      const up = typeof speedTest.uploadMbps === 'number' && Number.isFinite(speedTest.uploadMbps) ? Number(speedTest.uploadMbps.toFixed(1)) : null;
+      const verdict = typeof speedTest.verdict === 'string' ? speedTest.verdict.slice(0, 40) : '';
+      const connType = typeof speedTest.connectionType === 'string' ? speedTest.connectionType.slice(0, 24) : '';
+
+      lines.push('📶 Rapport Test de débit internet :');
+      if (verdict) lines.push(`• Qualité audio/visio : ${verdict}`);
+      lines.push(
+        `• Débit descendant : ${down !== null ? `${down} Mbps` : 'N/A'} · Montant : ${up !== null ? `${up} Mbps` : 'N/A'}`
+      );
+      lines.push(
+        `• Latence (ping) : ${ping !== null ? `${ping} ms` : 'N/A'}${jitter !== null ? ` · Gigue : ${jitter} ms` : ''}${connType ? ` · Réseau : ${connType}` : ''}`
+      );
+    } else if (report) {
+      const mics = cleanList(report.mics);
+      const cams = cleanList(report.cams);
+      const permLabel = (p?: string) =>
+        p === 'granted' ? 'Autorisé' : p === 'denied' ? 'Bloqué' : p === 'prompt' ? 'À demander' : 'Inconnu';
+
+      lines.push('🎙️ Rapport Test Micro & Caméra :');
+      lines.push(
+        `• Micro : ${permLabel(report.micPermission)} (${mics.length} détecté${mics.length > 1 ? 's' : ''})${
+          report.activeMic ? ` · Sélectionné : ${String(report.activeMic).slice(0, 80)}` : ''
+        }${report.audioDetected ? ' · Signal vocal capté ✓' : ''}`
+      );
+      if (mics.length > 0) {
+        lines.push(`  Liste micros : ${mics.join(' | ')}`);
+      }
+      lines.push(
+        `• Caméra : ${permLabel(report.camPermission)} (${cams.length} détectée${cams.length > 1 ? 's' : ''})${
+          report.activeCam ? ` · Sélectionnée : ${String(report.activeCam).slice(0, 80)}` : ''
+        }`
+      );
+      if (cams.length > 0) {
+        lines.push(`  Liste caméras : ${cams.join(' | ')}`);
+      }
+      if (typeof report.error === 'string' && report.error.trim()) {
+        lines.push(`• Erreur navigateur : ${report.error.trim().slice(0, 180)}`);
+      }
     }
 
     const { data: sysMsg } = await db

@@ -63,6 +63,9 @@ export function MediaAssistOverlay({
   mediaTestOpen,
   mediaAgentName,
   onCloseMediaTest,
+  speedTestOpen,
+  speedAgentName,
+  onCloseSpeedTest,
   quickAssist,
   onCloseQuickAssist
 }: {
@@ -71,6 +74,9 @@ export function MediaAssistOverlay({
   mediaTestOpen: boolean;
   mediaAgentName: string;
   onCloseMediaTest: () => void;
+  speedTestOpen: boolean;
+  speedAgentName: string;
+  onCloseSpeedTest: () => void;
   quickAssist: { agentName: string; code: string } | null;
   onCloseQuickAssist: () => void;
 }) {
@@ -87,6 +93,118 @@ export function MediaAssistOverlay({
   const [reportSent, setReportSent] = useState(false);
   const [sendingReport, setSendingReport] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+
+  // Test de débit internet intégré (Ping + Descendant + Montant)
+  const [speedRunning, setSpeedRunning] = useState(false);
+  const [speedStep, setSpeedStep] = useState<string>('');
+  const [speedProgress, setSpeedProgress] = useState(0);
+  const [speedResult, setSpeedResult] = useState<{
+    pingMs: number;
+    jitterMs: number;
+    downloadMbps: number;
+    uploadMbps: number;
+    connectionType: string;
+    verdict: string;
+  } | null>(null);
+  const [speedError, setSpeedError] = useState<string | null>(null);
+  const [speedSent, setSpeedSent] = useState(false);
+
+  const runSpeedTest = useCallback(async () => {
+    if (speedRunning) return;
+    setSpeedRunning(true);
+    setSpeedError(null);
+    setSpeedSent(false);
+    setSpeedResult(null);
+    setSpeedProgress(8);
+
+    try {
+      // 1. Latence (Ping + gigue) : 4 mesures, on écarte la 1re (échauffement TLS)
+      setSpeedStep('Mesure de la latence (ping)…');
+      const rtts: number[] = [];
+      for (let i = 0; i < 4; i++) {
+        const t0 = performance.now();
+        const res = await fetch(`/api/widget/speedtest?mode=ping&r=${Date.now()}-${i}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error('ping');
+        await res.text();
+        const dt = performance.now() - t0;
+        if (i > 0) rtts.push(dt);
+        setSpeedProgress(12 + i * 6);
+      }
+      const pingMs = Math.round(rtts.reduce((a, b) => a + b, 0) / Math.max(1, rtts.length));
+      const jitterMs =
+        rtts.length > 1
+          ? Math.round(
+              rtts.slice(1).reduce((acc, v, idx) => acc + Math.abs(v - rtts[idx]), 0) / (rtts.length - 1)
+            )
+          : 0;
+
+      // 2. Débit descendant (1 Mo incompressible)
+      setSpeedStep('Mesure du débit descendant…');
+      setSpeedProgress(45);
+      const dlStart = performance.now();
+      const dlRes = await fetch(`/api/widget/speedtest?mode=download&kb=1024&r=${Date.now()}`, { cache: 'no-store' });
+      if (!dlRes.ok) throw new Error('download');
+      const dlBuf = await dlRes.arrayBuffer();
+      const dlSec = Math.max(0.02, (performance.now() - dlStart) / 1000);
+      const downloadMbps = Number(((dlBuf.byteLength * 8) / dlSec / 1_000_000).toFixed(1));
+      setSpeedProgress(72);
+
+      // 3. Débit montant (384 Ko)
+      setSpeedStep('Mesure du débit montant…');
+      const upSize = 384 * 1024;
+      const upPayload = new Uint8Array(upSize);
+      for (let i = 0; i < upSize; i += 257) upPayload[i] = i & 255;
+      const ulStart = performance.now();
+      const ulRes = await fetch('/api/widget/speedtest', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: upPayload
+      });
+      if (!ulRes.ok) throw new Error('upload');
+      await ulRes.json().catch(() => {});
+      const ulSec = Math.max(0.02, (performance.now() - ulStart) / 1000);
+      const uploadMbps = Number(((upSize * 8) / ulSec / 1_000_000).toFixed(1));
+      setSpeedProgress(95);
+
+      const navConn = (navigator as unknown as { connection?: { effectiveType?: string } }).connection;
+      const connectionType = navConn?.effectiveType ? String(navConn.effectiveType).toUpperCase() : '';
+
+      const verdict =
+        downloadMbps >= 15 && uploadMbps >= 5 && pingMs < 80
+          ? 'Excellente ✓'
+          : downloadMbps >= 5 && uploadMbps >= 1.5 && pingMs < 150
+            ? 'Correcte'
+            : 'Faible / Instable';
+
+      const result = { pingMs, jitterMs, downloadMbps, uploadMbps, connectionType, verdict };
+      setSpeedResult(result);
+      setSpeedProgress(100);
+      setSpeedStep('Terminé');
+
+      if (conversationId) {
+        const rep = await fetch('/api/widget/media-report', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: tokenRef.current,
+            conversationId,
+            speedTest: result
+          })
+        });
+        if (rep.ok) setSpeedSent(true);
+      }
+    } catch {
+      setSpeedError('Impossible de terminer le test de débit. Vérifiez votre connexion.');
+    } finally {
+      setSpeedRunning(false);
+    }
+  }, [conversationId, speedRunning, tokenRef]);
+
+  useEffect(() => {
+    if (speedTestOpen && !speedRunning && !speedResult) {
+      runSpeedTest().catch(() => {});
+    }
+  }, [speedTestOpen, speedRunning, speedResult, runSpeedTest]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -487,6 +605,134 @@ export function MediaAssistOverlay({
                 className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
               >
                 Envoyer le bilan
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Modale Test de débit internet ─────────────────────────────────── */}
+      {speedTestOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="speed-test-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/55 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 id="speed-test-title" className="font-display text-sm font-bold text-ink">
+                  Test de débit internet
+                </h3>
+                <p className="text-[11px] text-ink-400">
+                  Demandé par {speedAgentName} · Envoi automatique du résultat
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setSpeedResult(null);
+                  setSpeedError(null);
+                  setSpeedSent(false);
+                  onCloseSpeedTest();
+                }}
+                aria-label="Fermer"
+                className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-400 hover:bg-mist hover:text-ink"
+              >
+                ✕
+              </button>
+            </div>
+
+            {speedRunning && (
+              <div className="mt-4 space-y-2">
+                <div className="flex items-center justify-between text-xs text-ink-600">
+                  <span>{speedStep || 'Mesure en cours…'}</span>
+                  <span className="font-mono font-semibold tabular-nums text-lagoon-700">{speedProgress} %</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-mist-200">
+                  <div
+                    className="h-full rounded-full bg-lagoon-600 transition-all duration-300"
+                    style={{ width: `${speedProgress}%` }}
+                  />
+                </div>
+              </div>
+            )}
+
+            {speedResult && (
+              <div className="mt-4 space-y-3">
+                <div
+                  className={cn(
+                    'flex items-center justify-between rounded-xl border px-3 py-2 text-xs font-semibold',
+                    speedResult.verdict.startsWith('Excellente')
+                      ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
+                      : speedResult.verdict === 'Correcte'
+                        ? 'border-sun-300/60 bg-sun-50 text-sun-700'
+                        : 'border-coral-300 bg-coral-50 text-coral-600'
+                  )}
+                >
+                  <span>Qualité audio / visio</span>
+                  <span>{speedResult.verdict}</span>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2 text-center">
+                  <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5">
+                    <span className="block text-[10px] text-ink-400">Descendant</span>
+                    <span className="mt-0.5 block font-mono text-sm font-bold tabular-nums text-ink">
+                      {speedResult.downloadMbps}
+                    </span>
+                    <span className="text-[10px] text-ink-500">Mbps</span>
+                  </div>
+                  <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5">
+                    <span className="block text-[10px] text-ink-400">Montant</span>
+                    <span className="mt-0.5 block font-mono text-sm font-bold tabular-nums text-ink">
+                      {speedResult.uploadMbps}
+                    </span>
+                    <span className="text-[10px] text-ink-500">Mbps</span>
+                  </div>
+                  <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5">
+                    <span className="block text-[10px] text-ink-400">Ping</span>
+                    <span className="mt-0.5 block font-mono text-sm font-bold tabular-nums text-ink">
+                      {speedResult.pingMs}
+                    </span>
+                    <span className="text-[10px] text-ink-500">ms</span>
+                  </div>
+                </div>
+
+                {speedSent && (
+                  <p className="text-[11px] font-medium text-lagoon-700">
+                    ✓ Résultat transmis instantanément à {speedAgentName}.
+                  </p>
+                )}
+              </div>
+            )}
+
+            {speedError && (
+              <p role="alert" className="mt-3 rounded-lg bg-coral-50 px-3 py-2 text-[11px] font-medium text-coral-600">
+                {speedError}
+              </p>
+            )}
+
+            <div className="mt-4 flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={speedRunning}
+                onClick={() => runSpeedTest()}
+                className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
+              >
+                Relancer
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSpeedResult(null);
+                  setSpeedError(null);
+                  setSpeedSent(false);
+                  onCloseSpeedTest();
+                }}
+                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white hover:bg-lagoon-500"
+              >
+                Fermer
               </button>
             </div>
           </div>

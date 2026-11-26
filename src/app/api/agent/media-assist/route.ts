@@ -21,7 +21,7 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const { conversationId, action, code } = body as {
       conversationId?: string;
-      action?: 'request_media_test' | 'send_quick_assist';
+      action?: 'request_media_test' | 'request_speed_test' | 'send_quick_assist';
       code?: string;
     };
 
@@ -43,6 +43,24 @@ export async function POST(req: Request) {
           conversation_id: conversationId,
           sender: 'system',
           content: `Test interactif Micro & Caméra envoyé au visiteur par ${actorName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'request_speed_test') {
+      await broadcast(`conv:${conversationId}`, 'assist:speed_test', {
+        agent_name: publicAgentName
+      });
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Test de débit internet envoyé au visiteur par ${actorName}.`,
           internal_note: true
         })
         .select('*')

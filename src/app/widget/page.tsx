@@ -201,6 +201,8 @@ export default function WidgetPage() {
   const [diagBusy, setDiagBusy] = useState(false);
   const [mediaTestOpen, setMediaTestOpen] = useState(false);
   const [mediaAgentName, setMediaAgentName] = useState('Votre conseiller');
+  const [speedTestOpen, setSpeedTestOpen] = useState(false);
+  const [speedAgentName, setSpeedAgentName] = useState('Votre conseiller');
   const [quickAssist, setQuickAssist] = useState<{ agentName: string; code: string } | null>(null);
   // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
   const lastCobrowseSyncRef = useRef(0);
@@ -705,6 +707,11 @@ export default function WidgetPage() {
         .on('broadcast', { event: 'assist:media_test' }, ({ payload }: { payload: any }) => {
           setMediaAgentName(payload?.agent_name || 'Votre conseiller');
           setMediaTestOpen(true);
+          postToParent({ type: 'luminae:open' });
+        })
+        .on('broadcast', { event: 'assist:speed_test' }, ({ payload }: { payload: any }) => {
+          setSpeedAgentName(payload?.agent_name || 'Votre conseiller');
+          setSpeedTestOpen(true);
           postToParent({ type: 'luminae:open' });
         })
         .on('broadcast', { event: 'assist:quick_assist' }, ({ payload }: { payload: any }) => {
@@ -1696,6 +1703,9 @@ export default function WidgetPage() {
         mediaTestOpen={mediaTestOpen}
         mediaAgentName={mediaAgentName}
         onCloseMediaTest={() => setMediaTestOpen(false)}
+        speedTestOpen={speedTestOpen}
+        speedAgentName={speedAgentName}
+        onCloseSpeedTest={() => setSpeedTestOpen(false)}
         quickAssist={quickAssist}
         onCloseQuickAssist={() => setQuickAssist(null)}
       />
