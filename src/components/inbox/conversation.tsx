@@ -99,22 +99,69 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
   const AUTO_TRANSLATE_LANGS = useMemo(
     () => [
-      { code: 'en', label: '🇬🇧 Anglais' },
-      { code: 'es', label: '🇪🇸 Espagnol' },
-      { code: 'de', label: '🇩🇪 Allemand' },
-      { code: 'it', label: '🇮🇹 Italien' },
-      { code: 'pt', label: '🇵🇹 Portugais' },
-      { code: 'nl', label: '🇳🇱 Néerlandais' },
-      { code: 'ar', label: '🇲🇦 Arabe' },
-      { code: 'zh', label: '🇨🇳 Chinois' },
-      { code: 'ja', label: '🇯🇵 Japonais' },
-      { code: 'uk', label: '🇺🇦 Ukrainien' },
-      { code: 'ru', label: '🇷🇺 Russe' },
-      { code: 'pl', label: '🇵🇱 Polonais' },
-      { code: 'tr', label: '🇹🇷 Turc' }
+      { code: 'en', label: 'Anglais' },
+      { code: 'es', label: 'Espagnol' },
+      { code: 'de', label: 'Allemand' },
+      { code: 'it', label: 'Italien' },
+      { code: 'pt', label: 'Portugais' },
+      { code: 'nl', label: 'Néerlandais' },
+      { code: 'ar', label: 'Arabe' },
+      { code: 'zh', label: 'Chinois' },
+      { code: 'ja', label: 'Japonais' },
+      { code: 'uk', label: 'Ukrainien' },
+      { code: 'ru', label: 'Russe' },
+      { code: 'pl', label: 'Polonais' },
+      { code: 'tr', label: 'Turc' }
     ],
     []
   );
+
+  // Détection automatique de langue étrangère (navigateur du visiteur OU texte des messages reçus)
+  const detectedForeignLang = useMemo<{ code: string; label: string } | null>(() => {
+    const vLang = ((visitor as { language?: string | null } | null)?.language ?? '').trim().toLowerCase();
+    if (vLang && !vLang.startsWith('fr')) {
+      const hit = AUTO_TRANSLATE_LANGS.find((l) => vLang.startsWith(l.code));
+      if (hit) return hit;
+    }
+
+    const visitorText = messages
+      .filter((m) => m.sender === 'visitor' && !m.internal_note)
+      .slice(-5)
+      .map((m) => m.content || '')
+      .join(' ')
+      .trim();
+
+    if (visitorText.length < 4) return null;
+    if (/[\u0600-\u06FF]/.test(visitorText)) return { code: 'ar', label: 'Arabe' };
+    if (/[\u4E00-\u9FFF]/.test(visitorText)) return { code: 'zh', label: 'Chinois' };
+    if (/[\u3040-\u30FF]/.test(visitorText)) return { code: 'ja', label: 'Japonais' };
+    if (/[\u0400-\u04FF]/.test(visitorText)) return { code: 'uk', label: 'Ukrainien / Russe' };
+
+    const lower = ` ${visitorText.toLowerCase()} `;
+    // Si des marqueurs français nets sont présents, on ne propose pas de traduction
+    if (/\b(bonjour|salut|merci|problème|probleme|micro|caméra|camera|examen|épreuve|aide|pouvez|besoin|comment|je suis|j'ai|s'il vous)\b/.test(lower)) {
+      return null;
+    }
+    if (/\b(hello|hi|please|help|exam|microphone|camera|cannot|can't|working|problem|issue|thanks|thank you|need|how do i|doesn't)\b/.test(lower)) {
+      return { code: 'en', label: 'Anglais' };
+    }
+    if (/\b(hola|ayuda|gracias|problema|examen|puedo|buenos|micrófono|cámara|funciona)\b/.test(lower)) {
+      return { code: 'es', label: 'Espagnol' };
+    }
+    if (/\b(hallo|hilfe|danke|bitte|prüfung|mikrofon|kamera|funktioniert|nicht)\b/.test(lower)) {
+      return { code: 'de', label: 'Allemand' };
+    }
+    if (/\b(ciao|aiuto|grazie|esame|microfono|fotocamera|funziona|posso)\b/.test(lower)) {
+      return { code: 'it', label: 'Italien' };
+    }
+    if (/\b(olá|ola|ajuda|obrigado|exame|microfone|câmera|funciona)\b/.test(lower)) {
+      return { code: 'pt', label: 'Portugais' };
+    }
+    if (/\b(hallo|hulp|bedankt|microfoon|werkt niet)\b/.test(lower)) {
+      return { code: 'nl', label: 'Néerlandais' };
+    }
+    return null;
+  }, [visitor, messages, AUTO_TRANSLATE_LANGS]);
 
   // Traduction automatique de tous les messages du correspondant vers le français
   useEffect(() => {
@@ -1606,48 +1653,34 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </span>
             </div>
           )}
-          {!resolved && (
-            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
-              <div className="flex items-center gap-1.5">
-                <label className="inline-flex items-center gap-1.5 rounded-lg border border-mist-200 bg-mist-50 px-2 py-1 text-ink-700">
-                  <span>🌐</span>
-                  <span className="font-medium">Traduction auto :</span>
-                  <select
-                    value={autoTranslateLang}
-                    onChange={(e) => setAutoTranslateLang(e.target.value)}
-                    aria-label="Langue de traduction automatique"
-                    className="bg-transparent font-semibold text-ink outline-none"
+          {!resolved && (detectedForeignLang || autoTranslateLang !== 'off') && (
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lagoon-200 bg-lagoon-50/70 px-3 py-1.5 text-xs">
+              {autoTranslateLang === 'off' && detectedForeignLang ? (
+                <>
+                  <span className="font-medium text-ink">
+                    🌐 Langue détectée : <strong>{detectedForeignLang.label}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAutoTranslateLang(detectedForeignLang.code)}
+                    className="rounded-lg bg-lagoon-600 px-3 py-1 text-[11px] font-semibold text-white shadow-card transition hover:bg-lagoon-500"
                   >
-                    <option value="off">Désactivée</option>
-                    {AUTO_TRANSLATE_LANGS.map((l) => (
-                      <option key={l.code} value={l.code}>
-                        {l.label} ⇄ 🇫🇷 Français
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {(() => {
-                  const vLang = (visitor as { language?: string | null } | null)?.language ?? '';
-                  if (autoTranslateLang !== 'off' || !vLang || vLang.toLowerCase().startsWith('fr')) return null;
-                  const hit = AUTO_TRANSLATE_LANGS.find((l) => vLang.toLowerCase().startsWith(l.code));
-                  if (!hit) return null;
-                  return (
-                    <button
-                      type="button"
-                      onClick={() => setAutoTranslateLang(hit.code)}
-                      className="rounded-lg border border-lagoon-200 bg-lagoon-50 px-2 py-1 font-semibold text-lagoon-700 hover:bg-lagoon-100"
-                    >
-                      Activer ({hit.code.toUpperCase()} ⇄ FR)
-                    </button>
-                  );
-                })()}
-              </div>
-              {autoTranslateLang !== 'off' && (
-                <span className="text-[10.5px] font-medium text-lagoon-700">
-                  Vous lisez en français · vos réponses partent en{' '}
-                  {AUTO_TRANSLATE_LANGS.find((l) => l.code === autoTranslateLang)?.label.replace(/^[^\s]+\s+/, '') ??
-                    autoTranslateLang.toUpperCase()}
-                </span>
+                    Activer la traduction auto
+                  </button>
+                </>
+              ) : (
+                <>
+                  <span className="font-medium text-lagoon-700">
+                    🌐 Traduction auto active ({detectedForeignLang?.label || autoTranslateLang.toUpperCase()} ⇄ Français)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setAutoTranslateLang('off')}
+                    className="rounded-lg border border-lagoon-300 bg-white px-2.5 py-0.5 text-[11px] font-semibold text-lagoon-700 hover:bg-lagoon-100"
+                  >
+                    Désactiver
+                  </button>
+                </>
               )}
             </div>
           )}

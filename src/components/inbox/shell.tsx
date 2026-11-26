@@ -167,6 +167,7 @@ export function InboxShell({
   const [loading, setLoading] = useState(true);
   const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all');
   const [quickView, setQuickView] = useState<'all' | 'urgent' | 'email' | 'snoozed'>('all');
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const [savedViews, setSavedViews] = useState<
     Array<{ id: string; name: string; segment: FilterSegment; profile: ProfileFilter; quickView: 'all' | 'urgent' | 'email' | 'snoozed'; q: string }>
   >(() => {
@@ -742,9 +743,39 @@ export function InboxShell({
                 </div>
               </header>
 
-              {/* Recherche, état, filtres */}
-              <div className="space-y-2.5 border-b border-mist-200 p-3">
-                <SearchField ref={searchRef} value={searchQuery} onChange={setSearchQuery} />
+              {/* Recherche, état, filtres essentiels (secondaires repliés par défaut) */}
+              <div className="space-y-2 border-b border-mist-200 p-3">
+                <div className="flex items-center gap-1.5">
+                  <div className="min-w-0 flex-1">
+                    <SearchField ref={searchRef} value={searchQuery} onChange={setSearchQuery} />
+                  </div>
+                  {(() => {
+                    const activeExtraCount = (profileFilter !== 'all' ? 1 : 0) + (quickView !== 'all' ? 1 : 0);
+                    return (
+                      <button
+                        type="button"
+                        onClick={() => setFiltersOpen((o) => !o)}
+                        aria-expanded={filtersOpen}
+                        title="Filtres avancés (Profils & Vues)"
+                        className={cn(
+                          'flex h-9 shrink-0 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition',
+                          filtersOpen || activeExtraCount > 0
+                            ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700'
+                            : 'border-mist-300/80 bg-white text-ink-600 hover:border-mist-400 hover:text-ink'
+                        )}
+                      >
+                        <Icon name="menu" className="h-3.5 w-3.5" />
+                        <span>Filtres</span>
+                        {activeExtraCount > 0 && (
+                          <span className="rounded-full bg-lagoon-600 px-1.5 text-[10px] font-bold text-white">
+                            {activeExtraCount}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })()}
+                </div>
+
                 <ListTabs
                   tab={tab}
                   onChange={(t) => {
@@ -753,68 +784,100 @@ export function InboxShell({
                   }}
                 />
                 {tab === 'open' && <SegmentFilters segment={segment} counts={counts} onChange={setSegment} />}
-                <ProfileFilterPills value={profileFilter} onChange={setProfileFilter} />
 
-                {/* Vues rapides & Vues personnalisées sauvegardées */}
-                <div className="flex flex-wrap items-center gap-1 pt-0.5">
-                  {(
-                    [
-                      ['all', 'Vue : Toutes'],
-                      ['urgent', '🔥 Urgences P1'],
-                      ['email', '✉️ E-mails'],
-                      ['snoozed', '😴 En pause']
-                    ] as const
-                  ).map(([vk, lbl]) => (
-                    <button
-                      key={vk}
-                      type="button"
-                      onClick={() => setQuickView(vk)}
-                      className={cn(
-                        'rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition',
-                        quickView === vk
-                          ? 'border-ink-900 bg-ink-900 text-white'
-                          : 'border-mist-200 bg-white text-ink-600 hover:border-mist-300'
-                      )}
-                    >
-                      {lbl}
-                    </button>
-                  ))}
-                  {savedViews.map((sv) => (
-                    <span
-                      key={sv.id}
-                      className="inline-flex items-center gap-0.5 rounded-md border border-lagoon-200 bg-lagoon-50 px-1.5 py-0.5 text-[10px] font-semibold text-lagoon-700"
-                    >
+                {/* Résumé discret si un filtre secondaire est actif alors que le tiroir est replié */}
+                {!filtersOpen && (profileFilter !== 'all' || quickView !== 'all') && (
+                  <div className="flex flex-wrap items-center gap-1">
+                    {profileFilter !== 'all' && (
                       <button
                         type="button"
-                        onClick={() => {
-                          setSegment(sv.segment);
-                          setProfileFilter(sv.profile);
-                          setQuickView(sv.quickView);
-                          setSearchQuery(sv.q);
-                        }}
-                        className="hover:underline"
+                        onClick={() => setProfileFilter('all')}
+                        className="inline-flex items-center gap-1 rounded-full bg-lagoon-50 px-2 py-0.5 text-[10px] font-semibold text-lagoon-700 hover:bg-lagoon-100"
                       >
-                        ★ {sv.name}
+                        <span>Profil : {profileFilter}</span>
+                        <span>×</span>
                       </button>
+                    )}
+                    {quickView !== 'all' && (
                       <button
                         type="button"
-                        onClick={() => deleteSavedView(sv.id)}
-                        aria-label={`Supprimer la vue ${sv.name}`}
-                        className="ml-0.5 text-lagoon-600 hover:text-coral-600"
+                        onClick={() => setQuickView('all')}
+                        className="inline-flex items-center gap-1 rounded-full bg-ink-900 px-2 py-0.5 text-[10px] font-semibold text-white"
                       >
-                        ×
+                        <span>
+                          {quickView === 'urgent' ? '🔥 Urgences P1' : quickView === 'email' ? '✉️ E-mails' : '😴 En pause'}
+                        </span>
+                        <span>×</span>
                       </button>
-                    </span>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={saveCurrentView}
-                    title="Enregistrer les filtres actuels comme vue personnalisée"
-                    className="rounded-md border border-dashed border-mist-300 px-1.5 py-0.5 text-[10px] font-medium text-ink-500 hover:border-lagoon-400 hover:text-lagoon-700"
-                  >
-                    + Vue
-                  </button>
-                </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Tiroir repliable : Profils & Vues personnalisées */}
+                {filtersOpen && (
+                  <div className="space-y-2 rounded-xl border border-mist-200 bg-mist-50/70 p-2">
+                    <ProfileFilterPills value={profileFilter} onChange={setProfileFilter} />
+                    <div className="flex flex-wrap items-center gap-1">
+                      {(
+                        [
+                          ['all', 'Toutes vues'],
+                          ['urgent', '🔥 Urgences P1'],
+                          ['email', '✉️ E-mails'],
+                          ['snoozed', '😴 En pause']
+                        ] as const
+                      ).map(([vk, lbl]) => (
+                        <button
+                          key={vk}
+                          type="button"
+                          onClick={() => setQuickView(vk)}
+                          className={cn(
+                            'rounded-md border px-2 py-1 text-[10px] font-medium transition',
+                            quickView === vk
+                              ? 'border-ink-900 bg-ink-900 text-white'
+                              : 'border-mist-200 bg-white text-ink-600 hover:border-mist-300'
+                          )}
+                        >
+                          {lbl}
+                        </button>
+                      ))}
+                      {savedViews.map((sv) => (
+                        <span
+                          key={sv.id}
+                          className="inline-flex items-center gap-0.5 rounded-md border border-lagoon-200 bg-lagoon-50 px-2 py-1 text-[10px] font-semibold text-lagoon-700"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSegment(sv.segment);
+                              setProfileFilter(sv.profile);
+                              setQuickView(sv.quickView);
+                              setSearchQuery(sv.q);
+                            }}
+                            className="hover:underline"
+                          >
+                            ★ {sv.name}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => deleteSavedView(sv.id)}
+                            aria-label={`Supprimer la vue ${sv.name}`}
+                            className="ml-0.5 text-lagoon-600 hover:text-coral-600"
+                          >
+                            ×
+                          </button>
+                        </span>
+                      ))}
+                      <button
+                        type="button"
+                        onClick={saveCurrentView}
+                        title="Enregistrer les filtres actuels comme vue personnalisée"
+                        className="rounded-md border border-dashed border-mist-300 bg-white px-2 py-1 text-[10px] font-medium text-ink-500 hover:border-lagoon-400 hover:text-lagoon-700"
+                      >
+                        + Sauver vue
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {filteredItems.length > 0 && (
