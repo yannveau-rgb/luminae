@@ -51,7 +51,8 @@ export function MessageRow({
   onDelete,
   busy = false,
   groupedWithPrev = false,
-  groupedWithNext = false
+  groupedWithNext = false,
+  readByVisitor = false
 }: {
   m: Message;
   feedback?: string;
@@ -67,6 +68,8 @@ export function MessageRow({
   busy?: boolean;
   groupedWithPrev?: boolean;
   groupedWithNext?: boolean;
+  /** Confirmation de lecture côté correspondant (visible uniquement côté agent). */
+  readByVisitor?: boolean;
 }) {
   const [translatedText, setTranslatedText] = useState<string | null>(null);
   const [detectedLang, setDetectedLang] = useState<string>('Auto');
@@ -442,6 +445,21 @@ export function MessageRow({
         <div className={cn('mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-2xs text-ink-500', isAgent && 'justify-end')}>
           {isAgent && m.agent_name && <span>{m.agent_name}</span>}
           <span className="tabular-nums">{formatTime(m.created_at)}</span>
+          {isAgent && (
+            <span
+              className={cn(
+                'inline-flex items-center gap-0.5 font-semibold',
+                readByVisitor ? 'text-lagoon-700' : 'text-ink-400'
+              )}
+              title={
+                readByVisitor
+                  ? 'Lu par le correspondant (visible uniquement par vous)'
+                  : 'Envoyé au correspondant'
+              }
+            >
+              {readByVisitor ? '✓✓ Lu' : '✓ Envoyé'}
+            </span>
+          )}
           {isAgent && m.edited_at && (
             <span className="italic" title={`Modifié le ${new Date(m.edited_at).toLocaleString('fr-FR')}`}>
               modifié

@@ -647,6 +647,11 @@ export default function WidgetPage() {
           if (msg.sender === 'bot') {
             setStreamingBotText('');
           }
+          if (msg.sender === 'agent' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            try {
+              channel?.send({ type: 'broadcast', event: 'visitor:read', payload: { at: new Date().toISOString() } });
+            } catch {}
+          }
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
             if (msg.sender === 'visitor') {
@@ -763,6 +768,11 @@ export default function WidgetPage() {
         })
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
+          if (st === 'SUBSCRIBED' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+            try {
+              channel?.send({ type: 'broadcast', event: 'visitor:read', payload: { at: new Date().toISOString() } });
+            } catch {}
+          }
         });
     })();
 
@@ -1129,12 +1139,12 @@ export default function WidgetPage() {
 
   const statusLine =
     status === 'bot'
-      ? 'Assistant IA · Réponse instantanée'
+      ? 'En ligne'
       : status === 'waiting'
-        ? 'Conseiller notifié · En attente'
+        ? 'Conseiller notifié'
         : status === 'assigned'
           ? 'Conseiller en ligne'
-          : 'Conversation terminée';
+          : 'Terminée';
 
   if (phase === 'loading') {
     return (
@@ -1192,34 +1202,37 @@ export default function WidgetPage() {
     <div className={cn('flex min-h-[100dvh] w-full items-center justify-center bg-mist-100', isEmbedded ? 'p-0' : 'p-0 sm:p-4 md:p-6')}>
       <main
         className={cn(
-          'flex h-[100dvh] w-full flex-col overflow-hidden bg-gradient-to-b from-white via-mist-50 to-mist font-sans text-ink',
+          'flex h-[100dvh] w-full flex-col overflow-hidden bg-mist-100 font-sans text-ink',
           !isEmbedded && 'sm:h-[700px] sm:max-w-[420px] sm:rounded-3xl sm:border sm:border-mist-300/80 sm:shadow-2xl sm:ring-1 sm:ring-black/5'
         )}
         style={{ '--accent': accent, '--focus-color': accent } as React.CSSProperties}
       >
-      {/* ── En-tête haut de gamme en verre dépoli ────────────────────────────── */}
-      <header className="relative z-10 flex shrink-0 items-center justify-between border-b border-mist-300/80 bg-white/90 px-4 py-3.5 backdrop-blur-md shadow-sm">
-        <div className="flex min-w-0 items-center gap-3">
+      {/* ── En-tête de chat coloré et contrasté ──────────────────────────────── */}
+      <header
+        className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-4 py-3 text-white shadow-sm"
+        style={{ background: `linear-gradient(135deg, ${accent} 0%, #091E28 165%)` }}
+      >
+        <div className="flex min-w-0 items-center gap-2.5">
           {status === 'bot' ? (
-            <BotOrb size={38} accent={accent} glow speed={typingFrom === 'bot' ? 1.8 : 1} />
+            <BotOrb size={36} accent={accent} glow speed={typingFrom === 'bot' ? 1.8 : 1} />
           ) : (
             <AgentAvatar name={botName} size={36} />
           )}
           <div className="min-w-0">
-            <h1 className="truncate font-display text-sm font-bold tracking-tight text-ink">{botName}</h1>
-            <p className="flex items-center gap-1.5 text-[11px] text-ink-500 font-medium">
+            <h1 className="truncate font-display text-sm font-bold tracking-tight text-white">{botName}</h1>
+            <p className="flex items-center gap-1.5 truncate text-[11px] font-medium text-white/85">
               <span
-                className={`h-2 w-2 rounded-full ${
-                  status === 'bot' ? 'bg-aurora-500 animate-pulse' : 'bg-lagoon-500'
+                className={`h-2 w-2 shrink-0 rounded-full ${
+                  status === 'bot' ? 'bg-aurora-400 animate-pulse' : 'bg-white'
                 }`}
                 aria-hidden
               />
-              {statusLine}
+              <span className="truncate">{statusLine}</span>
             </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1">
           {telephony?.enabled && callHref && telephony.widget_display !== 'action_card' && (
             <a
               href={callHref}
@@ -1227,7 +1240,7 @@ export default function WidgetPage() {
               rel="noopener noreferrer"
               aria-label="Appeler notre équipe"
               title={`Appeler notre équipe : ${telephony.phone_number || ''}`}
-              className="flex items-center gap-1.5 rounded-xl border border-lagoon-200 bg-lagoon-50/90 px-2.5 py-1.5 text-xs font-semibold text-lagoon-700 shadow-sm transition hover:border-lagoon-300 hover:bg-lagoon-100"
+              className="flex items-center gap-1.5 rounded-full bg-white/15 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-xs transition hover:bg-white/25"
             >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                 <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z" />
@@ -1240,11 +1253,11 @@ export default function WidgetPage() {
             <button
               onClick={askHuman}
               aria-label="Parler à un conseiller humain"
-              title="Demander un conseiller humain"
-              className="flex items-center gap-1.5 rounded-xl border border-mist-300 bg-white/90 px-3 py-1.5 text-xs font-semibold text-ink-700 shadow-sm transition hover:border-lagoon-300 hover:bg-lagoon-50 hover:text-lagoon-700"
+              title="Parler à un conseiller"
+              className="flex items-center gap-1.5 rounded-full border border-white/25 bg-white/15 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-xs transition hover:bg-white/25"
             >
-              <HumanIcon className="h-3.5 w-3.5 text-lagoon-600" />
-              <span>Humain</span>
+              <HumanIcon className="h-3.5 w-3.5 text-white" />
+              <span>Conseiller</span>
             </button>
           )}
 
@@ -1252,7 +1265,7 @@ export default function WidgetPage() {
             onClick={() => setSoundMuted((m) => !m)}
             aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}
             title={soundMuted ? 'Activer le son' : 'Couper le son'}
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-400 transition hover:bg-mist hover:text-ink"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white"
           >
             {soundMuted ? (
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1269,7 +1282,7 @@ export default function WidgetPage() {
             onClick={restartConversation}
             aria-label="Nouvelle conversation"
             title="Nouvelle conversation"
-            className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-400 transition hover:bg-mist hover:text-ink"
+            className="flex h-8 w-8 items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
@@ -1281,7 +1294,7 @@ export default function WidgetPage() {
               onClick={() => postToParent({ type: 'luminae:close' })}
               aria-label="Fermer le chat"
               title="Fermer"
-              className="flex h-8 w-8 items-center justify-center rounded-xl text-ink-400 transition hover:bg-mist hover:text-ink"
+              className="flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition hover:bg-white/15 hover:text-white"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <path d="M18 6L6 18M6 6l12 12" />
@@ -1310,44 +1323,30 @@ export default function WidgetPage() {
       {/* ── Fil de messages & Accueil ────────────────────────────────────────── */}
       <div className="flex-1 overflow-y-auto px-4 py-4" aria-live="polite">
         <div className="space-y-3.5">
-          {/* Carte d'accueil engageante si premier contact */}
+          {/* Premier message d'accueil façon vrai chat (bulle entrante directe) */}
           {!hasVisitorMessage && settings && (
-            <div className="animate-fade-in my-2 rounded-2xl border border-aurora-300/80 bg-white p-4 shadow-sm text-center">
-              <h2 className="font-display text-sm font-bold text-ink">Bienvenue sur notre support en direct</h2>
-              <p className="mt-1 text-xs text-ink-600 leading-relaxed max-w-xs mx-auto">
-                {settings.welcome_message}
-              </p>
-              <div className="mt-2.5 inline-flex items-center gap-1 rounded-full bg-lagoon-50 px-2.5 py-0.5 text-[10.5px] font-semibold text-lagoon-700">
-                <span className={`h-1.5 w-1.5 rounded-full ${isTeamOffline ? 'bg-sun-500' : 'bg-lagoon-500 animate-pulse'}`} />
-                <span>
-                  {isTeamOffline
-                    ? 'Assistant IA disponible 24/7 · Équipe hors horaires'
-                    : 'Assistant IA instantané · Conseillers disponibles'}
-                </span>
+            <div className="animate-fade-in flex items-end gap-2 pt-1">
+              <div className="shrink-0">
+                <BotOrb size={28} accent={accent} />
               </div>
+              <div className="max-w-[84%] space-y-2">
+                <div className="rounded-2xl rounded-bl-sm border border-mist-200/80 bg-white px-3.5 py-2.5 text-[13px] leading-relaxed text-ink shadow-card">
+                  {settings.welcome_message}
+                </div>
 
-              {/* Bouton d'appel téléphonique rapide si activé */}
-              {telephony?.enabled && callHref && telephony.widget_display !== 'header' && (
-                <div className="mt-3.5 flex items-center justify-between rounded-xl border border-lagoon-200 bg-lagoon-50/60 p-2.5 text-left">
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lagoon-100 text-sm text-lagoon-700">
-                      📞
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate text-xs font-bold text-ink">{telephony.button_label || 'Appeler notre équipe'}</p>
-                      <p className="truncate text-[11px] text-ink-500 font-medium">{telephony.phone_number}</p>
-                    </div>
-                  </div>
+                {telephony?.enabled && callHref && telephony.widget_display !== 'header' && (
                   <a
                     href={callHref}
                     target={quicktalkSafe ? '_blank' : undefined}
                     rel="noopener noreferrer"
-                    className="shrink-0 rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-lagoon-700"
+                    className="inline-flex items-center gap-2 rounded-xl border border-lagoon-200 bg-white px-3 py-2 text-xs font-semibold text-lagoon-700 shadow-card transition hover:bg-lagoon-50"
                   >
-                    Appeler
+                    <span>📞</span>
+                    <span>{telephony.button_label || 'Appeler notre équipe'}</span>
+                    {telephony.phone_number && <span className="font-mono text-[11px] text-ink-500">{telephony.phone_number}</span>}
                   </a>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           )}
 
@@ -1465,20 +1464,19 @@ export default function WidgetPage() {
             </form>
           )}
 
-          {/* Suggestions de questions rapides */}
+          {/* Réponses rapides compactes façon chat natif */}
           {!hasVisitorMessage && settings && settings.suggestions.length > 0 && (
-            <div className="space-y-1.5 pt-1">
-              <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-400 px-1">Questions fréquentes :</p>
-              <div className="flex flex-col gap-2">
-                {settings.suggestions.map((s, idx) => (
-                  <SuggestionChip
-                    key={s}
-                    label={s}
-                    icon={idx === 0 ? '✨' : idx === 1 ? '💳' : '⚡'}
-                    onPick={(label) => send(label)}
-                  />
-                ))}
-              </div>
+            <div className="flex flex-wrap gap-1.5 pl-9">
+              {settings.suggestions.slice(0, 4).map((s) => (
+                <button
+                  key={s}
+                  type="button"
+                  onClick={() => send(s)}
+                  className="rounded-full border border-lagoon-200 bg-white px-3 py-1.5 text-left text-xs font-medium text-lagoon-700 shadow-card transition hover:border-lagoon-400 hover:bg-lagoon-50 active:scale-[0.98]"
+                >
+                  {s}
+                </button>
+              ))}
             </div>
           )}
 
@@ -2041,55 +2039,44 @@ export default function WidgetPage() {
               uploadingFile
             }
             aria-label="Envoyer le message"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-bubble transition hover:opacity-90 disabled:opacity-40"
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow-bubble transition hover:opacity-90 disabled:opacity-40"
             style={{ background: accent }}
           >
             <SendIcon className="h-4 w-4" />
           </button>
         </div>
-
-        <p className="mt-1 text-center text-[10px] text-ink-400 font-medium">
-          Entrée pour envoyer · Maj+Entrée pour retour ligne
-        </p>
       </footer>
 
-      {/* ── Pied de page légal et droit à l'effacement ──────────────────────── */}
-      <div className="bg-white px-3 pb-2 text-center text-[10px] text-ink-400 border-t border-mist-200/60">
-        <p>
-          Propulsé par <span className="font-display font-bold text-ink-700">Luminae</span> · IA souveraine Mistral (UE)
-        </p>
-        <p className="mt-0.5">
+      {/* ── Lien discret confidentialité / RGPD uniquement si pertinent ──────── */}
+      {((settings?.privacy_url && safeHref(settings.privacy_url)) || (visitorName && visitorName.trim().length > 0)) && (
+        <div className="bg-white px-3 pb-2 text-center text-[10px] text-ink-400">
           {settings?.privacy_url && safeHref(settings.privacy_url) && (
-            <>
-              <a
-                href={safeHref(settings.privacy_url)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="underline underline-offset-2 hover:text-ink font-medium"
-              >
-                Confidentialité
-              </a>
-              <span aria-hidden> · </span>
-            </>
+            <a
+              href={safeHref(settings.privacy_url)}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="underline underline-offset-2 hover:text-ink"
+            >
+              Confidentialité
+            </a>
           )}
-          {visitorName && visitorName.trim().length > 0 ? (
+          {settings?.privacy_url && safeHref(settings.privacy_url) && visitorName && visitorName.trim().length > 0 && (
+            <span aria-hidden> · </span>
+          )}
+          {visitorName && visitorName.trim().length > 0 && (
             <button
               type="button"
               onClick={() => {
                 setRgpdSent(false);
                 setRgpdModalOpen(true);
               }}
-              className="underline underline-offset-2 hover:text-ink font-medium"
+              className="underline underline-offset-2 hover:text-ink"
             >
-              Supprimer mes données (RGPD)
+              Supprimer mes données
             </button>
-          ) : (
-            <span className="text-[10.5px] text-ink-400">
-              Session anonyme
-            </span>
           )}
-        </p>
-      </div>
+        </div>
+      )}
 
       {/* ── Modale de Demande d'Effacement RGPD Supervisée ───────────────────── */}
       {rgpdModalOpen && (

@@ -86,6 +86,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const lastScrollSentRef = useRef<number>(0);
   const [cobrowseInteractive, setCobrowseInteractive] = useState(true);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
+  /** Horodatage ISO de la dernière lecture confirmée côté correspondant (visible uniquement côté agent). */
+  const [visitorReadAt, setVisitorReadAt] = useState<string | null>(null);
   const [cobrowseMode, setCobrowseMode] = useState<'dom' | 'iframe'>('dom');
   const [cobrowseLaser, setCobrowseLaser] = useState<{ x: number; y: number } | null>(null);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
@@ -290,6 +292,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           cobrowseStatusRef.current = 'rejected';
           setCobrowseStatus('rejected');
           setCobrowseNotice('Le visiteur a refusé le co-écran.');
+        })
+        .on('broadcast', { event: 'visitor:read' }, ({ payload }: { payload: any }) => {
+          const at = typeof payload?.at === 'string' ? payload.at : new Date().toISOString();
+          setVisitorReadAt(at);
         })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
           cobrowseStoppedAtRef.current = Date.now();
@@ -1296,6 +1302,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               Math.abs(new Date(next.created_at).getTime() - new Date(m.created_at).getTime()) < 120_000;
 
             const stableKey = clientKeys[m.id] ?? m.id;
+            const effectiveReadIso = visitorReadAt || visitor?.last_seen_at || null;
+            const readByVisitor =
+              m.sender === 'agent' &&
+              !m.internal_note &&
+              Boolean(effectiveReadIso) &&
+              new Date(effectiveReadIso!).getTime() >= new Date(m.created_at).getTime();
             return (
               <div key={stableKey} className="animate-msg-in">
                 {newDay && m.created_at && <DayDivider iso={m.created_at} />}
@@ -1314,6 +1326,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   busy={busyMessageId === m.id}
                   groupedWithPrev={groupedWithPrev}
                   groupedWithNext={groupedWithNext}
+                  readByVisitor={readByVisitor}
                 />
               </div>
             );
