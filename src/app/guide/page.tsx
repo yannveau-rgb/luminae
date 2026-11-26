@@ -50,11 +50,12 @@ const CHANGELOG = [
   {
     date: 'Dernière mise à jour',
     items: [
-      'Traduction automatique bidirectionnelle en direct (Anglais, Espagnol, Allemand, Italien, Portugais, Arabe, Chinois, Japonais, Ukrainien, Russe, Polonais, Turc, Néerlandais ⇄ Français) : lisez tout en français, vos réponses partent dans la langue du correspondant.',
-      'Confirmation de lecture (« ✓✓ Lu » / « ✓ Envoyé ») visible uniquement côté agent (invisible pour le correspondant).',
-      'Refonte du chat correspondant (en-tête coloré, bulles contrastées, réponses rapides compactes, sans bouton Conseiller pour laisser l’IA traiter un maximum de demandes).',
-      'Vue mobile Conversation clarifiée (menu « ⋯ Assistance live ») et correction de l’insertion des réponses rapides (⚡).',
-      'Cartes visuelles riches pour les rapports Micro/Caméra et Test de débit internet, partage d’écran sans appel audio, Co-écran interactif (scroll + clic + synchro arrêt) et Assistance rapide Windows corrigée.'
+      'Boîte e-mail entrante (Admin → Intégrations & Hotline → Boîte e-mail entrante) : recevez vos e-mails clients directement en tickets Inbox (#email) avec simulation 1-clic.',
+      'Détection de collision temps réel entre agents : alerte instantanée au-dessus du composeur si un collègue est déjà en train de rédiger une réponse.',
+      'Vues rapides & Vues personnalisées sauvegardées dans la Boîte de réception (🔥 Urgences P1, ✉️ E-mails, 😴 En pause + bouton « + Vue »).',
+      'Coach IA (Admin → Studio Lumi → 🧠 Coach IA) : analyse les conversations des 30 derniers jours, rédige automatiquement les articles manquants prêts à publier en 1 clic dans la base de connaissances et suggère des règles.',
+      'Annuaire CRM complet des contacts (Support client → Contacts CRM) : recherche, filtres par profil, fiche 360° éditable et historique complet des tickets.',
+      'Traduction automatique bidirectionnelle (13 langues ⇄ Français) et confirmation de lecture visible uniquement côté agent (« ✓✓ Lu »).'
     ]
   },
   {

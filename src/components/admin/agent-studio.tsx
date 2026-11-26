@@ -18,6 +18,7 @@ import { usePageChrome } from './page-chrome';
 import { ProfileStudio } from './profile-studio';
 import { AiProviderPanel } from './ai-provider-panel';
 import { WorkflowsPanel } from './workflows';
+import { AiCoachPanel } from './ai-coach-panel';
 import type { BotSettings } from '@/lib/types';
 
 type AgentSettings = BotSettings & { updated_at?: string };
@@ -100,9 +101,9 @@ export function AgentStudio({
   initialMode = 'profiles'
 }: {
   onNavigate: (tab: string) => void;
-  initialMode?: 'profiles' | 'general' | 'provider' | 'workflows';
+  initialMode?: 'profiles' | 'coach' | 'general' | 'provider' | 'workflows';
 }) {
-  const [studioMode, setStudioMode] = useState<'profiles' | 'general' | 'provider' | 'workflows'>(initialMode);
+  const [studioMode, setStudioMode] = useState<'profiles' | 'coach' | 'general' | 'provider' | 'workflows'>(initialMode);
   const [profilesDirty, setProfilesDirty] = useState(false);
   const inWorkspace = usePageChrome();
   const [saved, setSaved] = useState<AgentSettings | null>(null);
@@ -313,7 +314,7 @@ export function AgentStudio({
 
   const presetsActive = TONE_PRESETS.find((p) => p.vibe === draft.brand_vibe);
 
-  function switchStudioMode(next: 'profiles' | 'general' | 'provider' | 'workflows') {
+  function switchStudioMode(next: 'profiles' | 'coach' | 'general' | 'provider' | 'workflows') {
     if (next === studioMode) return;
     if (studioMode === 'profiles' && profilesDirty) {
       const ok = window.confirm(
@@ -337,6 +338,16 @@ export function AgentStudio({
           )}
         >
           Profils, Règles &amp; Test en direct{profilesDirty ? ' •' : ''}
+        </button>
+        <button
+          type="button"
+          onClick={() => switchStudioMode('coach')}
+          className={cn(
+            'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+            studioMode === 'coach' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
+          )}
+        >
+          🧠 Coach IA
         </button>
         <button
           type="button"
@@ -377,6 +388,15 @@ export function AgentStudio({
       <div>
         {modeSwitcher}
         <ProfileStudio onDirtyChange={setProfilesDirty} />
+      </div>
+    );
+  }
+
+  if (studioMode === 'coach') {
+    return (
+      <div>
+        {modeSwitcher}
+        <AiCoachPanel />
       </div>
     );
   }

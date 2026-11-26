@@ -20,7 +20,8 @@ const ALLOWED_SECTIONS = new Set([
   'workflows',
   'visualWorkflows',
   'incident',
-  'profiles'
+  'profiles',
+  'inbound_email'
 ]);
 
 function normalizeStore(raw: unknown): Record<string, unknown> {
@@ -64,7 +65,8 @@ export async function GET(request: Request) {
       slack: store.slack ?? null,
       shopify: store.shopify ?? null,
       stripe: store.stripe ?? null,
-      integrations: store.integrations ?? null
+      integrations: store.integrations ?? null,
+      inbound_email: store.inbound_email ?? null
     });
   }
 

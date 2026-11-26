@@ -61,6 +61,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [visitorTyping, setVisitorTyping] = useState(false);
   const [realtimeDown, setRealtimeDown] = useState(false);
   const [peersViewing, setPeersViewing] = useState<string[]>([]);
+  /** Détection de collision : collègues actuellement en train de rédiger une réponse publique. */
+  const [peersTyping, setPeersTyping] = useState<Record<string, string>>({});
+  const internalChRef = useRef<ReturnType<typeof supabase.channel> | null>(null);
+  const peerTypingTimersRef = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
   const [noteMode, setNoteMode] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -434,6 +438,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       internalCh = supabase.channel(`conv:internal:${conversationId}`, {
         config: { private: true, presence: { key: agent.id } }
       });
+      internalChRef.current = internalCh;
       internalCh
         .on('presence', { event: 'sync' }, () => {
           const state = internalCh?.presenceState() ?? {};
@@ -444,6 +449,31 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             if (first?.name) others.push(first.name);
           }
           setPeersViewing(others);
+        })
+        .on('broadcast', { event: 'peer:typing' }, ({ payload }: { payload: { agentId?: string; name?: string; on?: boolean } }) => {
+          if (!payload?.agentId || payload.agentId === agent.id) return;
+          const aid = payload.agentId;
+          if (peerTypingTimersRef.current[aid]) {
+            clearTimeout(peerTypingTimersRef.current[aid]);
+            delete peerTypingTimersRef.current[aid];
+          }
+          if (payload.on) {
+            setPeersTyping((prev) => ({ ...prev, [aid]: payload.name || 'Un collègue' }));
+            peerTypingTimersRef.current[aid] = setTimeout(() => {
+              setPeersTyping((prev) => {
+                const copy = { ...prev };
+                delete copy[aid];
+                return copy;
+              });
+            }, 4000);
+          } else {
+            setPeersTyping((prev) => {
+              if (!(aid in prev)) return prev;
+              const copy = { ...prev };
+              delete copy[aid];
+              return copy;
+            });
+          }
         })
         .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
         .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
@@ -575,6 +605,14 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ conversationId, on })
     }).catch(() => {});
+    // Diffusion interne anti-collision vers les collègues sur la même conversation
+    try {
+      internalChRef.current?.send({
+        type: 'broadcast',
+        event: 'peer:typing',
+        payload: { agentId: agent.id, name: agent.full_name ?? agent.email, on }
+      });
+    } catch {}
   }
 
   function onTyping(on: boolean) {
@@ -1555,6 +1593,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           )}
         >
           <div className="mx-auto max-w-3xl">
+          {/* Alerte anti-collision temps réel : un collègue rédige déjà une réponse */}
+          {Object.keys(peersTyping).length > 0 && !noteMode && (
+            <div
+              role="alert"
+              className="mb-2 flex items-center gap-2 rounded-xl border border-sun-300 bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-700 animate-fade-in"
+            >
+              <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sun-500" />
+              <span>
+                ⚠️ {Object.values(peersTyping).join(', ')}{' '}
+                {Object.keys(peersTyping).length > 1 ? 'sont' : 'est'} en train de rédiger une réponse à ce correspondant…
+              </span>
+            </div>
+          )}
           {!resolved && (
             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
               <div className="flex items-center gap-1.5">

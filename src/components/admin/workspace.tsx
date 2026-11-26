@@ -15,6 +15,7 @@ import { WidgetHub } from './widget-hub';
 import { IntegrationsPanel } from './integrations';
 import { SecurityPanel } from './security';
 import { StatsPanel } from './stats';
+import { ContactsPanel } from './contacts';
 import { CannedPanel } from '@/components/inbox/canned-panel';
 import { groupOf, tabMeta, WIDE_TABS, type AdminTabKey } from '@/lib/navigation';
 import type { Agent } from '@/lib/types';
@@ -70,6 +71,8 @@ function Panel({
       return <ArticlesPanel />;
     case 'canned':
       return <CannedPanel agent={agent} variant="inline" />;
+    case 'contacts':
+      return <ContactsPanel />;
     case 'install':
       return <WidgetHub initialTab="install" />;
     case 'prechat':

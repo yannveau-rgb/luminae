@@ -11,6 +11,7 @@ export type AdminTabKey =
   | 'bot'
   | 'kb'
   | 'canned'
+  | 'contacts'
   | 'install'
   | 'integrations'
   | 'team'
@@ -50,6 +51,7 @@ export const WIDE_TABS = new Set<NavKey>([
   'install',
   'stats',
   'team',
+  'contacts',
   'workflows',
   'agent-test',
   'health'
@@ -72,6 +74,12 @@ export const NAV_GROUPS: NavGroup[] = [
         description: 'Toutes les conversations en cours, en attente et résolues.',
         icon: 'inbox',
         href: '/inbox'
+      },
+      {
+        key: 'contacts',
+        label: 'Contacts CRM',
+        description: 'Annuaire complet des correspondants, profils, notes permanentes et historique des tickets.',
+        icon: 'user'
       },
       {
         key: 'canned',

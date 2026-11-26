@@ -50,14 +50,30 @@ const DEFAULT_SLACK: SlackIntegrationSettings = {
   notify_on_new_conversation: false
 };
 
-export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: 'telephony' | 'slack' | 'webhooks' } = {}) {
+export interface InboundEmailSettings {
+  enabled: boolean;
+  support_address: string;
+  provider: 'resend' | 'postmark' | 'mailgun' | 'brevo' | 'generic';
+  webhook_secret: string;
+}
+
+const DEFAULT_INBOUND_EMAIL: InboundEmailSettings = {
+  enabled: false,
+  support_address: 'support@votre-domaine.fr',
+  provider: 'resend',
+  webhook_secret: ''
+};
+
+export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: 'telephony' | 'email' | 'slack' | 'webhooks' } = {}) {
   const [loading, setLoading] = useState(true);
-  const [activeSubTab, setActiveSubTab] = useState<'telephony' | 'slack' | 'webhooks'>(initialTab);
+  const [activeSubTab, setActiveSubTab] = useState<'telephony' | 'email' | 'slack' | 'webhooks'>(initialTab);
   const [telephony, setTelephony] = useState<TelephonySettings>(DEFAULT_TELEPHONY);
+  const [inboundEmail, setInboundEmail] = useState<InboundEmailSettings>(DEFAULT_INBOUND_EMAIL);
   const [slack, setSlack] = useState<SlackIntegrationSettings>(DEFAULT_SLACK);
 
   const [busy, setBusy] = useState(false);
   const [simulatingCall, setSimulatingCall] = useState(false);
+  const [simulatingEmail, setSimulatingEmail] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
@@ -65,6 +81,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
         if (j.telephony) setTelephony(j.telephony);
+        if (j.inbound_email) setInboundEmail({ ...DEFAULT_INBOUND_EMAIL, ...j.inbound_email });
         if (j.slack) setSlack(j.slack);
       })
       .catch(() => {})
@@ -141,6 +158,66 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
     }
   }
 
+  async function submitInboundEmail(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setNotice(null);
+    const res = await fetch('/api/admin/advanced-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ section: 'inbound_email', data: inboundEmail })
+    });
+    if (res.ok) {
+      setNotice({ kind: 'ok', text: 'Configuration de la boîte e-mail entrante enregistrée.' });
+    } else {
+      setNotice({ kind: 'error', text: 'Impossible d’enregistrer la boîte e-mail.' });
+    }
+    setBusy(false);
+  }
+
+  function generateEmailSecret() {
+    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
+    let out = 'lum_mail_';
+    for (let i = 0; i < 24; i++) out += chars[Math.floor(Math.random() * chars.length)];
+    setInboundEmail((prev) => ({ ...prev, webhook_secret: out }));
+  }
+
+  async function simulateInboundEmail() {
+    if (!inboundEmail.webhook_secret.trim()) {
+      setNotice({ kind: 'error', text: 'Générez d’abord un secret et cliquez sur Enregistrer avant de simuler un e-mail.' });
+      return;
+    }
+    setSimulatingEmail(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/webhooks/inbound-email', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Email-Secret': inboundEmail.webhook_secret.trim()
+        },
+        body: JSON.stringify({
+          from: 'Camille Martin <camille.martin@exemple.fr>',
+          subject: 'Question sur ma convocation d’examen',
+          text: 'Bonjour, je n’arrive pas à télécharger ma convocation pour l’épreuve de demain matin. Pouvez-vous m’aider ?'
+        })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.ok) {
+        setNotice({
+          kind: 'ok',
+          text: 'E-mail entrant simulé ! Un nouveau ticket #email est arrivé dans votre Boîte de réception.'
+        });
+      } else {
+        setNotice({ kind: 'error', text: j.error || 'Échec de la simulation.' });
+      }
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau lors du test e-mail.' });
+    } finally {
+      setSimulatingEmail(false);
+    }
+  }
+
   async function submitSlack(e: React.FormEvent) {
     e.preventDefault();
     setBusy(true);
@@ -196,6 +273,24 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
           <Icon name="phone" className="h-3.5 w-3.5" />
           <span>Téléphonie &amp; Appel</span>
           {telephony.enabled && (
+            <span className="rounded-full bg-white/20 px-1.5 text-2xs">Actif</span>
+          )}
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'email'}
+          onClick={() => setActiveSubTab('email')}
+          className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            activeSubTab === 'email'
+              ? 'bg-lagoon-600 text-white'
+              : 'border border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
+          }`}
+        >
+          <span>✉️</span>
+          <span>Boîte e-mail entrante</span>
+          {inboundEmail.enabled && (
             <span className="rounded-full bg-white/20 px-1.5 text-2xs">Actif</span>
           )}
         </button>
@@ -429,6 +524,123 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
                 {'{ "direction": "inbound", "status": "answered|missed", "caller_number": "+336...", "agent_email": "alice@ecole.fr", "agent_name": "Alice", "duration_seconds": 180, "wait_seconds": 14 }'}
               </code>
             </div>
+          </Card>
+
+          <div className="flex justify-end pt-2">
+            <SaveButton busy={busy} />
+          </div>
+        </form>
+      )}
+
+      {/* ── 1b. Onglet Boîte e-mail entrante ──────────────────────────────── */}
+      {activeSubTab === 'email' && (
+        <form onSubmit={submitInboundEmail} className="space-y-4">
+          <Card className="space-y-4 p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h4 className="text-sm font-bold text-ink">✉️ Boîte e-mail entrante (E-mails → Tickets Inbox)</h4>
+                <p className="mt-0.5 text-xs text-ink-500">
+                  Recevez vos e-mails clients (ex. <code>support@votre-domaine.fr</code>) directement dans la Boîte de
+                  réception Luminae. Quand un conseiller répond, la réponse repart automatiquement par e-mail.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={simulatingEmail}
+                onClick={simulateInboundEmail}
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-lagoon-300 bg-lagoon-50 px-3 text-xs font-semibold text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-50"
+              >
+                <Icon name="play" className="h-3.5 w-3.5" />
+                <span>{simulatingEmail ? 'Envoi…' : 'Simuler un e-mail entrant'}</span>
+              </button>
+            </div>
+
+            <Switch
+              checked={inboundEmail.enabled}
+              onChange={(v) => setInboundEmail({ ...inboundEmail, enabled: v })}
+              label="Activer la réception d’e-mails dans l’Inbox"
+              description="Crée ou rattache automatiquement chaque e-mail entrant au contact correspondant avec le tag #email."
+            />
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Adresse de support affichée" hint="Ex. support@votre-ecole.fr">
+                <input
+                  type="email"
+                  value={inboundEmail.support_address}
+                  onChange={(e) => setInboundEmail({ ...inboundEmail, support_address: e.target.value })}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Passerelle e-mail entrante">
+                <select
+                  value={inboundEmail.provider}
+                  onChange={(e) =>
+                    setInboundEmail({ ...inboundEmail, provider: e.target.value as InboundEmailSettings['provider'] })
+                  }
+                  className={inputCls}
+                >
+                  <option value="resend">Resend Inbound</option>
+                  <option value="postmark">Postmark Inbound</option>
+                  <option value="mailgun">Mailgun Routes</option>
+                  <option value="brevo">Brevo Inbound</option>
+                  <option value="generic">Zapier / Make / Webhook JSON</option>
+                </select>
+              </Field>
+            </div>
+
+            <Field
+              label="URL de réception Webhook (à configurer chez votre fournisseur e-mail)"
+              hint="Méthode POST — accepte JSON, multipart ou form-urlencoded"
+            >
+              <div className="flex gap-1.5">
+                <input
+                  type="text"
+                  readOnly
+                  value={
+                    typeof window !== 'undefined'
+                      ? `${window.location.origin}/api/webhooks/inbound-email`
+                      : 'https://luminae.vercel.app/api/webhooks/inbound-email'
+                  }
+                  className={`${inputCls} font-mono text-2xs`}
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    const url =
+                      typeof window !== 'undefined'
+                        ? `${window.location.origin}/api/webhooks/inbound-email`
+                        : 'https://luminae.vercel.app/api/webhooks/inbound-email';
+                    navigator.clipboard?.writeText(url).catch(() => {});
+                    setNotice({ kind: 'ok', text: 'URL du webhook e-mail copiée.' });
+                  }}
+                  className="shrink-0 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 hover:bg-mist-50"
+                >
+                  Copier
+                </button>
+              </div>
+            </Field>
+
+            <Field
+              label="Secret d’authentification (en-tête X-Email-Secret ou ?secret=…)"
+              hint="Cliquez sur « Enregistrer » ci-dessous après avoir généré le secret."
+            >
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={inboundEmail.webhook_secret}
+                  onChange={(e) => setInboundEmail({ ...inboundEmail, webhook_secret: e.target.value })}
+                  placeholder="lum_mail_..."
+                  className={`${inputCls} font-mono text-xs`}
+                />
+                <button
+                  type="button"
+                  onClick={generateEmailSecret}
+                  className="shrink-0 rounded-lg border border-mist-300 bg-mist-50 px-3 text-xs font-semibold text-ink-700 hover:bg-mist-100"
+                >
+                  Générer
+                </button>
+              </div>
+            </Field>
           </Card>
 
           <div className="flex justify-end pt-2">

@@ -48,6 +48,8 @@ export interface InboxItem {
   visitor_id: string;
   visitor_name: string | null;
   visitor_profile?: string | null;
+  source_url?: string | null;
+  tags?: string[] | null;
   assigned_agent_id: string | null;
   assigned_name: string | null;
   unread_count: number;
@@ -164,6 +166,39 @@ export function InboxShell({
   const [items, setItems] = useState<InboxItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all');
+  const [quickView, setQuickView] = useState<'all' | 'urgent' | 'email' | 'snoozed'>('all');
+  const [savedViews, setSavedViews] = useState<
+    Array<{ id: string; name: string; segment: FilterSegment; profile: ProfileFilter; quickView: 'all' | 'urgent' | 'email' | 'snoozed'; q: string }>
+  >(() => {
+    if (typeof window === 'undefined') return [];
+    try {
+      const raw = localStorage.getItem('luminae:inbox-views');
+      return raw ? JSON.parse(raw) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  function saveCurrentView() {
+    const name = window.prompt('Nom de cette vue personnalisée (ex. « Candidats urgents ») :');
+    if (!name || !name.trim()) return;
+    const next = [
+      ...savedViews,
+      { id: `v_${Date.now()}`, name: name.trim().slice(0, 28), segment, profile: profileFilter, quickView, q: searchQuery }
+    ].slice(-6);
+    setSavedViews(next);
+    try {
+      localStorage.setItem('luminae:inbox-views', JSON.stringify(next));
+    } catch {}
+  }
+
+  function deleteSavedView(id: string) {
+    const next = savedViews.filter((v) => v.id !== id);
+    setSavedViews(next);
+    try {
+      localStorage.setItem('luminae:inbox-views', JSON.stringify(next));
+    } catch {}
+  }
   const [notifs, setNotifs] = useState<AppNotification[]>([]);
   const [notifOpen, setNotifOpen] = useState(false);
   const [cannedOpen, setCannedOpen] = useState(false);
@@ -442,8 +477,21 @@ export function InboxShell({
       list = list.filter((c) => normalizeProfileKey(c.visitor_profile) === profileFilter);
     }
 
+    if (quickView === 'urgent') {
+      list = list.filter((c) => c.priority === 'urgent');
+    } else if (quickView === 'email') {
+      list = list.filter(
+        (c) =>
+          (c.source_url ?? '').startsWith('email://') ||
+          (Array.isArray(c.tags) && c.tags.includes('email'))
+      );
+    } else if (quickView === 'snoozed') {
+      const nowMs = Date.now();
+      list = list.filter((c) => Boolean(c.snoozed_until && new Date(c.snoozed_until).getTime() > nowMs));
+    }
+
     return list;
-  }, [items, tab, segment, searchQuery, agent.id, profileFilter]);
+  }, [items, tab, segment, searchQuery, agent.id, profileFilter, quickView]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -706,6 +754,67 @@ export function InboxShell({
                 />
                 {tab === 'open' && <SegmentFilters segment={segment} counts={counts} onChange={setSegment} />}
                 <ProfileFilterPills value={profileFilter} onChange={setProfileFilter} />
+
+                {/* Vues rapides & Vues personnalisées sauvegardées */}
+                <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                  {(
+                    [
+                      ['all', 'Vue : Toutes'],
+                      ['urgent', '🔥 Urgences P1'],
+                      ['email', '✉️ E-mails'],
+                      ['snoozed', '😴 En pause']
+                    ] as const
+                  ).map(([vk, lbl]) => (
+                    <button
+                      key={vk}
+                      type="button"
+                      onClick={() => setQuickView(vk)}
+                      className={cn(
+                        'rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition',
+                        quickView === vk
+                          ? 'border-ink-900 bg-ink-900 text-white'
+                          : 'border-mist-200 bg-white text-ink-600 hover:border-mist-300'
+                      )}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                  {savedViews.map((sv) => (
+                    <span
+                      key={sv.id}
+                      className="inline-flex items-center gap-0.5 rounded-md border border-lagoon-200 bg-lagoon-50 px-1.5 py-0.5 text-[10px] font-semibold text-lagoon-700"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSegment(sv.segment);
+                          setProfileFilter(sv.profile);
+                          setQuickView(sv.quickView);
+                          setSearchQuery(sv.q);
+                        }}
+                        className="hover:underline"
+                      >
+                        ★ {sv.name}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => deleteSavedView(sv.id)}
+                        aria-label={`Supprimer la vue ${sv.name}`}
+                        className="ml-0.5 text-lagoon-600 hover:text-coral-600"
+                      >
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                  <button
+                    type="button"
+                    onClick={saveCurrentView}
+                    title="Enregistrer les filtres actuels comme vue personnalisée"
+                    className="rounded-md border border-dashed border-mist-300 px-1.5 py-0.5 text-[10px] font-medium text-ink-500 hover:border-lagoon-400 hover:text-lagoon-700"
+                  >
+                    + Vue
+                  </button>
+                </div>
               </div>
 
               {filteredItems.length > 0 && (
