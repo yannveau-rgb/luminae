@@ -576,6 +576,34 @@ export default function WidgetPage() {
               setDiagModalOpen(false);
             });
         }
+      } else if (e.data.type === 'luminae:identify' && e.data.identity && typeof e.data.identity === 'object') {
+        const idObj = e.data.identity as Record<string, unknown>;
+        fetch('/api/widget/identify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            token: tokenRef.current,
+            conversationId: conversationId ?? undefined,
+            ...idObj
+          })
+        })
+          .then((r) => (r.ok ? r.json() : null))
+          .then((j) => {
+            if (!j) return;
+            if (j.visitorName) setVisitorName(j.visitorName);
+            if (j.profileWelcome || Array.isArray(j.profileSuggestions)) {
+              setSettings((prev) =>
+                prev
+                  ? {
+                      ...prev,
+                      ...(j.profileWelcome ? { welcome_message: j.profileWelcome } : {}),
+                      ...(Array.isArray(j.profileSuggestions) ? { suggestions: j.profileSuggestions } : {})
+                    }
+                  : prev
+              );
+            }
+          })
+          .catch(() => {});
       } else if (e.data.type === 'luminae:proactive_open') {
         const promptHint = typeof e.data.suggestedPrompt === 'string' ? e.data.suggestedPrompt.trim() : '';
         if (promptHint) {

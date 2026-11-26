@@ -19,7 +19,8 @@ const ALLOWED_SECTIONS = new Set([
   'integrations',
   'workflows',
   'visualWorkflows',
-  'incident'
+  'incident',
+  'profiles'
 ]);
 
 function normalizeStore(raw: unknown): Record<string, unknown> {

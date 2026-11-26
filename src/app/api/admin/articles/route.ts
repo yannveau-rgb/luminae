@@ -10,12 +10,25 @@ export async function GET() {
   try {
     await requireAgent('admin');
     const db = supabaseAdmin();
-    const [{ data: articles }, { data: indexed }] = await Promise.all([
-      db.from('articles').select('id, title, category, tags, created_at, updated_at').order('updated_at', { ascending: false }),
-      db.from('articles').select('id').not('embedding', 'is', null)
-    ]);
+    const withAud = await db
+      .from('articles')
+      .select('id, title, category, tags, audiences, created_at, updated_at')
+      .order('updated_at', { ascending: false });
+    const articles = withAud.error
+      ? (
+          await db
+            .from('articles')
+            .select('id, title, category, tags, created_at, updated_at')
+            .order('updated_at', { ascending: false })
+        ).data
+      : withAud.data;
+    const { data: indexed } = await db.from('articles').select('id').not('embedding', 'is', null);
     const indexedIds = new Set((indexed ?? []).map((r) => r.id));
-    const items = (articles ?? []).map((a) => ({ ...a, indexed: indexedIds.has(a.id) }));
+    const items = (articles ?? []).map((a: any) => ({
+      ...a,
+      audiences: Array.isArray(a.audiences) && a.audiences.length > 0 ? a.audiences : ['all'],
+      indexed: indexedIds.has(a.id)
+    }));
     return NextResponse.json({ articles: items });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
@@ -28,12 +41,20 @@ export async function POST(req: Request) {
   try {
     const admin = await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
-    const { title, content, category, tags } = body as {
+    const { title, content, category, tags, audiences } = body as {
       title?: string;
       content?: string;
       category?: string;
       tags?: unknown;
+      audiences?: unknown;
     };
+    const audienceList = Array.isArray(audiences)
+      ? audiences
+          .filter((x): x is string => typeof x === 'string')
+          .map((x) => x.trim().toLowerCase())
+          .filter((x) => ['all', 'visiteur', 'candidat', 'intervenant', 'gestionnaire'].includes(x))
+      : ['all'];
+    const cleanAudiences = audienceList.length > 0 ? Array.from(new Set(audienceList)) : ['all'];
 
     const t = (title ?? '').toString().trim().slice(0, 160);
     const c = (content ?? '').toString().trim().slice(0, 12000);
@@ -58,14 +79,29 @@ export async function POST(req: Request) {
       indexError = e instanceof Error ? e.message : 'Erreur d’indexation.';
     }
 
-    const { data: article, error } = await supabaseAdmin()
+    const basePayload = {
+      title: t,
+      content: c,
+      category: (category ?? '').toString().trim().slice(0, 60),
+      tags: tagList,
+      embedding,
+      created_by: admin.id
+    };
+    let res = await supabaseAdmin()
       .from('articles')
-      .insert({ title: t, content: c, category: (category ?? '').toString().trim().slice(0, 60), tags: tagList, embedding, created_by: admin.id })
-      .select('id, title, category, tags, created_at, updated_at')
+      .insert({ ...basePayload, audiences: cleanAudiences } as any)
+      .select('id, title, category, tags, audiences, created_at, updated_at')
       .single();
-    if (error) throw new Error(error.message);
+    if (res.error && /column|audiences|schema cache/i.test(res.error.message)) {
+      res = await supabaseAdmin()
+        .from('articles')
+        .insert(basePayload)
+        .select('id, title, category, tags, created_at, updated_at')
+        .single();
+    }
+    if (res.error) throw new Error(res.error.message);
 
-    return NextResponse.json({ article: { ...article, indexed: !!embedding }, indexError });
+    return NextResponse.json({ article: { ...(res.data as any), indexed: !!embedding }, indexError });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[admin/articles]', err);

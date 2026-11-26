@@ -15,6 +15,7 @@ import { Badge, Button, Card, Field, InfoHint, Input, Notice, Section, Select, S
 import { BotOrb } from '@/components/widget/parts';
 import { cn } from '@/lib/utils';
 import { usePageChrome } from './page-chrome';
+import { ProfileStudio } from './profile-studio';
 import type { BotSettings } from '@/lib/types';
 
 type AgentSettings = BotSettings & { updated_at?: string };
@@ -93,6 +94,7 @@ function suggestionList(value: unknown, fallback: string[] = []): string[] {
 }
 
 export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void }) {
+  const [studioMode, setStudioMode] = useState<'profiles' | 'general'>('profiles');
   const inWorkspace = usePageChrome();
   const [saved, setSaved] = useState<AgentSettings | null>(null);
   const [draft, setDraft] = useState<AgentSettings | null>(null);
@@ -302,7 +304,45 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
 
   const presetsActive = TONE_PRESETS.find((p) => p.vibe === draft.brand_vibe);
 
+  const modeSwitcher = (
+    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+      <div className="inline-flex rounded-xl border border-mist-200 bg-white p-1 shadow-card">
+        <button
+          type="button"
+          onClick={() => setStudioMode('profiles')}
+          className={cn(
+            'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+            studioMode === 'profiles' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
+          )}
+        >
+          Profils, Règles &amp; Test en direct
+        </button>
+        <button
+          type="button"
+          onClick={() => setStudioMode('general')}
+          className={cn(
+            'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+            studioMode === 'general' ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
+          )}
+        >
+          Identité &amp; Paramètres généraux
+        </button>
+      </div>
+    </div>
+  );
+
+  if (studioMode === 'profiles') {
+    return (
+      <div>
+        {modeSwitcher}
+        <ProfileStudio />
+      </div>
+    );
+  }
+
   return (
+    <div>
+      {modeSwitcher}
     <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_300px]">
       <div className="min-w-0 space-y-4">
         {!inWorkspace && <h1 className="font-display text-title font-semibold text-ink">Agent IA</h1>}
@@ -754,6 +794,7 @@ export function AgentStudio({ onNavigate }: { onNavigate: (tab: string) => void 
           </Button>
         </Card>
       </aside>
+    </div>
     </div>
   );
 }

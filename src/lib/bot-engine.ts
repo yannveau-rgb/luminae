@@ -8,6 +8,13 @@ import { teamAvailability } from './business-hours';
 import { notifyAgents } from './notify';
 import { safeFetch } from './ssrf';
 import { createHmac } from 'crypto';
+import {
+  evaluateProfileRules,
+  interpolateProfileText,
+  normalizeProfileKey,
+  PROFILE_META,
+  resolveProfilesMap
+} from './profiles';
 import type { BotSettings, Conversation, Message, VisitorContext } from './types';
 
 /**
@@ -34,6 +41,108 @@ export async function runBotPipeline(conversationId: string, visitorText: string
     custom_instructions: companyInfo.custom_instructions ?? (settings as Record<string, unknown>)?.custom_instructions as string ?? null
   };
 
+  // 0) Profil visiteur & règles rapides (« Lumi Studio par Profils »)
+  const { data: visitorRow } = await db
+    .from('visitors')
+    .select('display_name')
+    .eq('id', conv.visitor_id)
+    .maybeSingle();
+  const convRecord = conv as Record<string, unknown>;
+  const profileKey = normalizeProfileKey(convRecord.visitor_profile);
+  const customContext =
+    convRecord.custom_context && typeof convRecord.custom_context === 'object'
+      ? (convRecord.custom_context as Record<string, unknown>)
+      : null;
+  const profilesMap = resolveProfilesMap(rawStore);
+  const profileConfig = profilesMap[profileKey];
+  const profileMeta = PROFILE_META[profileKey];
+
+  const deviceCtx = {
+    os: conv.os ?? null,
+    browser: conv.browser ?? null,
+    device: conv.device_type ?? null,
+    pageUrl: conv.source_url ?? null,
+    language: (convRecord.visitor_lang as string | null) ?? null
+  };
+
+  // 0a) Routage direct vers un conseiller humain (ex. profil Gestionnaire)
+  if (profileConfig.routing === 'direct_human') {
+    await db
+      .from('conversations')
+      .update({ priority: profileConfig.directHumanPriority } as any)
+      .eq('id', conversationId);
+    const customMsg = interpolateProfileText(profileConfig.directHumanMessage, {
+      name: visitorRow?.display_name,
+      metadata: customContext,
+      deviceContext: deviceCtx
+    });
+    if (customMsg) {
+      await insertBotMessage(conversationId, customMsg);
+    }
+    await escalateConversation(conv as Conversation, botSettings, 'explicit');
+    return;
+  }
+
+  // 0b) Règles rapides contextuelles « SI… ALORS… » (OS, navigateur, appareil, URL, données perso, message)
+  const ruleMatch = evaluateProfileRules(profileConfig, {
+    message: visitorText,
+    os: deviceCtx.os,
+    browser: deviceCtx.browser,
+    device: deviceCtx.device,
+    pageUrl: deviceCtx.pageUrl,
+    language: deviceCtx.language,
+    custom: customContext
+  });
+  if (ruleMatch) {
+    const { rule } = ruleMatch;
+    if (rule.priority || rule.autoTag) {
+      const existingTags = Array.isArray(convRecord.tags) ? (convRecord.tags as string[]) : [];
+      const nextTags = rule.autoTag && !existingTags.includes(rule.autoTag) ? [...existingTags, rule.autoTag] : existingTags;
+      await db
+        .from('conversations')
+        .update({
+          ...(rule.priority ? { priority: rule.priority } : {}),
+          ...(rule.autoTag ? { tags: nextTags } : {})
+        } as any)
+        .eq('id', conversationId);
+    }
+
+    const msgText = interpolateProfileText(rule.replyMessage || '', {
+      name: visitorRow?.display_name,
+      metadata: customContext,
+      deviceContext: deviceCtx
+    });
+
+    if (rule.actionType === 'transfer_human') {
+      if (msgText) await insertBotMessage(conversationId, msgText);
+      await escalateConversation(conv as Conversation, botSettings, 'explicit');
+      return;
+    }
+
+    if (rule.actionType === 'trigger_media_test') {
+      await broadcast(`conv:${conversationId}`, 'assist:media_test', { agent_name: botSettings.bot_name || 'Lumi' });
+      await insertBotMessage(
+        conversationId,
+        msgText || 'Je viens d’ouvrir le testeur Micro & Caméra pour vous aider à sélectionner le bon périphérique.'
+      );
+      return;
+    }
+
+    if (rule.actionType === 'trigger_speed_test') {
+      await broadcast(`conv:${conversationId}`, 'assist:speed_test', { agent_name: botSettings.bot_name || 'Lumi' });
+      await insertBotMessage(
+        conversationId,
+        msgText || 'Je lance un test rapide de votre débit internet dans cette fenêtre.'
+      );
+      return;
+    }
+
+    if (rule.actionType === 'reply_fixed' && msgText) {
+      await insertBotMessage(conversationId, msgText);
+      return;
+    }
+  }
+
   // 1) Demande explicite d'humain → escalade immédiate.
   if (wantsHumanAgent(visitorText)) {
     await escalateConversation(conv as Conversation, botSettings, 'explicit');
@@ -46,14 +155,14 @@ export async function runBotPipeline(conversationId: string, visitorText: string
     const reply =
       talk === 'greeting'
         ? botSettings.small_talk_enabled
-          ? `Bonjour ! Ravi de vous lire 😊 Posez-moi votre question, je fais de mon mieux pour vous aider immédiatement.`
-          : `Bonjour ! Comment puis-je vous aider ?`
+          ? `Bonjour${visitorRow?.display_name ? ` ${visitorRow.display_name}` : ''} ! Ravi de vous lire 😊 Posez-moi votre question, je fais de mon mieux pour vous aider immédiatement.`
+          : `Bonjour${visitorRow?.display_name ? ` ${visitorRow.display_name}` : ''} ! Comment puis-je vous aider ?`
         : `Avec plaisir ! Si vous avez une autre question, je suis là.`;
     await insertBotMessage(conversationId, reply);
     return;
   }
 
-  // 3) RAG — récupération du contexte pertinent.
+  // 3) RAG cloisonné par profil — récupération du contexte pertinent.
   const context: VisitorContext | null = {
     url: conv.source_url ?? '',
     os: conv.os ?? '',
@@ -64,7 +173,12 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   await broadcast(`conv:${conversationId}`, 'typing', { from: 'bot', on: true });
 
   let aiDown = false;
-  const articles = await retrieveContext(visitorText, context, botSettings).catch((err) => {
+  const articles = await retrieveContext(
+    visitorText,
+    context,
+    botSettings,
+    profileConfig.allowedAudiences
+  ).catch((err) => {
     console.error('[bot] RAG indisponible', err);
     aiDown = true;
     return [];
@@ -93,11 +207,15 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   try {
     answer = await chatCompletionStream(
       buildBotMessages({
-        settings: botSettings,
+        settings: { ...botSettings, tone: profileConfig.tone },
         articles,
         history: history as Pick<Message, 'sender' | 'content'>[],
         question: visitorText,
-        context
+        context,
+        profileLabel: profileMeta.label,
+        profileInstructions: profileConfig.customInstructions,
+        visitorName: visitorRow?.display_name,
+        customContext
       }),
       {
         temperature: 0.35,

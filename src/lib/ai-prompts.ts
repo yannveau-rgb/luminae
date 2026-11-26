@@ -91,20 +91,45 @@ export function buildBotMessages(params: {
   history: Pick<Message, 'sender' | 'content'>[];
   question: string;
   context: VisitorContext | null;
+  profileLabel?: string;
+  profileInstructions?: string;
+  visitorName?: string | null;
+  customContext?: Record<string, unknown> | null;
 }): ChatMessage[] {
-  const { settings, articles, history, question, context } = params;
+  const { settings, articles, history, question, context, profileLabel, profileInstructions, visitorName, customContext } =
+    params;
+
+  const mergedSettings: BotSettings = profileInstructions?.trim()
+    ? {
+        ...settings,
+        custom_instructions: [settings.custom_instructions, `Consignes spécifiques au profil (${profileLabel ?? 'visiteur'}) : ${profileInstructions.trim()}`]
+          .filter(Boolean)
+          .join('\n')
+      }
+    : settings;
 
   const articleBlock = articles
     .map((a, i) => `[Article ${i + 1}] ${a.title} (catégorie : ${a.category})\n${a.content}`)
     .join('\n\n');
 
-  const ctx = context
-    ? `Page visitée : ${context.url || 'inconnue'} — appareil : ${context.device_type || 'standard'}`
-    : '';
+  const ctxParts: string[] = [];
+  if (profileLabel) ctxParts.push(`Profil : ${profileLabel}`);
+  if (visitorName) ctxParts.push(`Nom : ${visitorName}`);
+  if (context) {
+    ctxParts.push(`Page visitée : ${context.url || 'inconnue'} — appareil : ${context.device_type || 'standard'}`);
+  }
+  if (customContext && typeof customContext === 'object') {
+    const entries = Object.entries(customContext)
+      .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+      .slice(0, 10)
+      .map(([k, v]) => `${k}: ${String(v)}`);
+    if (entries.length > 0) ctxParts.push(`Informations personnalisées : ${entries.join(' | ')}`);
+  }
+  const ctx = ctxParts.join('\n');
 
   const systemMessage: ChatMessage = {
     role: 'system',
-    content: botSystemPrompt(settings, articleBlock, ctx)
+    content: botSystemPrompt(mergedSettings, articleBlock, ctx)
   };
 
   const messages: ChatMessage[] = [systemMessage];

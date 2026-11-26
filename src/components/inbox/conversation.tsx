@@ -17,6 +17,7 @@ import { CobrowseStage, type CobrowseViewport } from './cobrowse';
 import { AgentCallPanel, useAgentCall } from './call-panel';
 import { SupportDrawerTools } from './support-drawer-tools';
 import { formatTicketRef } from '@/lib/support-helpers';
+import { normalizeProfileKey, PROFILE_META } from '@/lib/profiles';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
 import { playAgentNotificationSound } from '@/lib/browser-notify';
 
@@ -1396,6 +1397,16 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     <p className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</p>
                     <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
                       <StatusBadge status={conv.status} />
+                      {conv.visitor_profile && conv.visitor_profile !== 'visiteur' && (() => {
+                        const pk = normalizeProfileKey(conv.visitor_profile);
+                        const pm = PROFILE_META[pk];
+                        return (
+                          <span className={cn('inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold', pm.badgeClass)}>
+                            <span>{pm.emoji}</span>
+                            <span>{pm.short}</span>
+                          </span>
+                        );
+                      })()}
                       <span className="rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500">
                         {formatTicketRef(conv.ticket_number, conv.id)}
                       </span>

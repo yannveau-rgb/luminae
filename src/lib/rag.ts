@@ -28,31 +28,57 @@ const TAG_BONUS = 0.08;
 export async function retrieveContext(
   question: string,
   context: VisitorContext | null,
-  settings: Pick<BotSettings, 'rag_threshold' | 'rag_top_k'>
+  settings: Pick<BotSettings, 'rag_threshold' | 'rag_top_k'>,
+  allowedAudiences?: string[]
 ): Promise<RetrievedArticle[]> {
   const embedding = await embedText(question);
   const db = supabaseAdmin();
   const candidateLimit = Math.max(settings.rag_top_k * 3, 12);
 
   let rows: any[] | null = null;
-  const hybridRes = await db.rpc('match_articles_hybrid', {
-    query_embedding: embedding,
-    query_text: question,
-    match_count: candidateLimit
-  });
 
-  if (!hybridRes.error && Array.isArray(hybridRes.data)) {
-    rows = hybridRes.data;
-  } else {
-    const fallbackRes = await db.rpc('match_articles', {
+  // 1. Si des audiences sont spécifiées, appel SQL cloisonné `match_articles_scoped` (filtrage DUR avant LIMIT)
+  if (allowedAudiences && allowedAudiences.length > 0) {
+    const scopedRes = await (db.rpc as any)('match_articles_scoped', {
       query_embedding: embedding,
+      query_text: question,
+      allowed_audiences: allowedAudiences,
       match_count: candidateLimit
     });
-    if (fallbackRes.error) {
-      console.error('[rag] match_articles', fallbackRes.error.message);
-      return [];
+    if (!scopedRes.error && Array.isArray(scopedRes.data)) {
+      rows = scopedRes.data;
     }
-    rows = fallbackRes.data ?? [];
+  }
+
+  // 2. Repli sur `match_articles_hybrid` puis `match_articles` (rétrocompatibilité avant migration 0020)
+  if (!rows) {
+    const hybridRes = await db.rpc('match_articles_hybrid', {
+      query_embedding: embedding,
+      query_text: question,
+      match_count: candidateLimit
+    });
+
+    if (!hybridRes.error && Array.isArray(hybridRes.data)) {
+      rows = hybridRes.data;
+    } else {
+      const fallbackRes = await db.rpc('match_articles', {
+        query_embedding: embedding,
+        match_count: candidateLimit
+      });
+      if (fallbackRes.error) {
+        console.error('[rag] match_articles', fallbackRes.error.message);
+        return [];
+      }
+      rows = fallbackRes.data ?? [];
+    }
+
+    if (allowedAudiences && allowedAudiences.length > 0 && rows) {
+      const allowedSet = new Set(allowedAudiences);
+      rows = rows.filter((r) => {
+        if (!Array.isArray(r.audiences) || r.audiences.length === 0) return true;
+        return r.audiences.some((a: string) => allowedSet.has(a));
+      });
+    }
   }
 
   const wanted = context

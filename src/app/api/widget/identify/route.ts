@@ -2,6 +2,13 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
+import {
+  interpolateProfileText,
+  normalizeProfileKey,
+  resolveProfilesMap,
+  sanitizeCustomMetadata
+} from '@/lib/profiles';
+import { verifyIdentitySignature } from '@/lib/profile-hmac';
 import { isUuid } from '@/lib/utils';
 
 /**
@@ -19,13 +26,32 @@ import { isUuid } from '@/lib/utils';
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, name, email, company, phone, subject } = body as {
+    const {
+      token,
+      conversationId,
+      name,
+      email,
+      company,
+      phone,
+      subject,
+      profile,
+      external_id,
+      metadata,
+      signature,
+      issued_at
+    } = body as {
       token?: string;
+      conversationId?: string;
       name?: string;
       email?: string;
       company?: string;
       phone?: string;
       subject?: string;
+      profile?: string;
+      external_id?: string;
+      metadata?: unknown;
+      signature?: string;
+      issued_at?: number;
     };
     if (!isUuid(token)) {
       return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
@@ -48,18 +74,36 @@ export async function POST(req: Request) {
     const cleanCompany = stripCtrl(company, 60);
     const cleanPhone = stripCtrl(phone, 30);
     const cleanSubject = stripCtrl(subject, 140);
+    const cleanExternalId = stripCtrl(external_id, 80);
+    const cleanMetadata = sanitizeCustomMetadata(metadata);
+
+    // Vérification HMAC anti-usurpation de profil (si LUMINAE_IDENTITY_SECRET est configuré)
+    const requestedProfile = normalizeProfileKey(profile);
+    const sigCheck = verifyIdentitySignature({
+      externalId: cleanExternalId || null,
+      profile: requestedProfile,
+      issuedAt: typeof issued_at === 'number' ? issued_at : null,
+      signature: typeof signature === 'string' ? signature : null
+    });
+    const effectiveProfile =
+      sigCheck.strictEnforced && !sigCheck.verified ? 'visiteur' : requestedProfile;
 
     const displayName = (cleanName || 'Visiteur').slice(0, 60);
 
     const db = supabaseAdmin();
-    const contact = {
+    const contact: Record<string, unknown> = {
       ...(cleanEmail ? { email: cleanEmail } : {}),
       ...(cleanPhone ? { phone: cleanPhone } : {}),
       ...(cleanCompany ? { company: cleanCompany } : {}),
       ...(cleanSubject ? { subject: cleanSubject } : {})
     };
+    const profileFields: Record<string, unknown> = {
+      ...(profile ? { profile: effectiveProfile, profile_verified: sigCheck.verified } : {}),
+      ...(cleanExternalId ? { external_id: cleanExternalId } : {}),
+      ...(Object.keys(cleanMetadata).length > 0 ? { custom_data: cleanMetadata } : {})
+    };
 
-    async function save(withContact: boolean) {
+    async function save(mode: 'full' | 'contact' | 'minimal') {
       return db
         .from('visitors')
         .upsert(
@@ -67,25 +111,24 @@ export async function POST(req: Request) {
             token: token as string,
             display_name: displayName,
             last_seen_at: new Date().toISOString(),
-            ...(withContact ? contact : {})
-          },
+            ...(mode === 'full' ? { ...contact, ...profileFields } : mode === 'contact' ? contact : {})
+          } as any,
           { onConflict: 'token' }
         )
         .select('id, display_name')
         .single();
     }
 
-    let { data: visitor, error } = await save(true);
+    let { data: visitor, error } = await save('full');
     let contactSaved = true;
 
-    // Déploiement en avance sur la migration 0017 : les colonnes n'existent pas
-    // encore. On n'immobilise pas le visiteur pour autant — son prénom est
-    // enregistré et le widget lui dit explicitement que le reste n'a pas été
-    // conservé (plutôt qu'une perte silencieuse).
+    if (error && (error.code === 'PGRST204' || /column|schema cache/i.test(error.message))) {
+      ({ data: visitor, error } = await save('contact'));
+    }
     if (error && (error.code === 'PGRST204' || /column|schema cache/i.test(error.message))) {
       console.warn('[widget/identify] colonnes de contact absentes, repli sur le prénom :', error.message);
       contactSaved = false;
-      ({ data: visitor, error } = await save(false));
+      ({ data: visitor, error } = await save('minimal'));
     }
 
     if (error) throw new Error(error.message);
@@ -93,11 +136,43 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 404 });
     }
 
+    // Met à jour la conversation active si un profil ou des métadonnées ont été transmis
+    if (isUuid(conversationId) && (profile || Object.keys(cleanMetadata).length > 0)) {
+      await db
+        .from('conversations')
+        .update({
+          ...(profile ? { visitor_profile: effectiveProfile } : {}),
+          ...(Object.keys(cleanMetadata).length > 0 ? { custom_context: cleanMetadata } : {})
+        } as any)
+        .eq('id', conversationId)
+        .eq('visitor_id', visitor.id);
+    }
+
+    // Personnalisation immédiate de l'accueil et des suggestions selon le profil
+    let profileWelcome: string | null = null;
+    let profileSuggestions: string[] | null = null;
+    if (profile) {
+      const { data: s } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
+      const prof = resolveProfilesMap(s?.suggestions)[effectiveProfile];
+      profileWelcome = interpolateProfileText(prof.welcomeMessage, {
+        name: cleanName || visitor.display_name,
+        metadata: cleanMetadata
+      });
+      profileSuggestions = prof.suggestions;
+    }
+
     // La boîte de réception affiche le nom : elle doit se rafraîchir sans
     // attendre le message suivant.
     await broadcast('inbox:all', 'inbox:update', { visitor_id: visitor.id });
 
-    return NextResponse.json({ visitorName: visitor.display_name, contactSaved });
+    return NextResponse.json({
+      visitorName: visitor.display_name,
+      contactSaved,
+      profile: effectiveProfile,
+      profileVerified: sigCheck.verified,
+      profileWelcome,
+      profileSuggestions
+    });
   } catch (err) {
     console.error('[widget/identify]', err);
     return NextResponse.json({ error: 'Le prénom n’a pas pu être enregistré.' }, { status: 500 });

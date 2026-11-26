@@ -36,6 +36,11 @@ export interface Visitor {
   subject?: string | null;
   /** Notes internes permanentes sur la fiche client (migration 0019). */
   notes?: string | null;
+  /** Profil métier (visiteur / candidat / intervenant / gestionnaire, migration 0020). */
+  profile?: string;
+  external_id?: string | null;
+  custom_data?: Record<string, string | number | boolean> | null;
+  profile_verified?: boolean;
   first_seen_at: string;
   last_seen_at: string;
 }
@@ -62,6 +67,9 @@ export interface Conversation {
   tags?: string[];
   diagnostic?: DiagnosticSnapshot | null;
   merged_into_id?: string | null;
+  /** Profil & contexte métier figés sur la conversation (migration 0020). */
+  visitor_profile?: string;
+  custom_context?: Record<string, string | number | boolean> | null;
   assigned_agent_id: string | null;
   source_url: string | null;
   os: string | null;
@@ -111,6 +119,8 @@ export interface Article {
   content: string;
   category: string;
   tags: string[];
+  /** Audiences autorisées (all, visiteur, candidat, intervenant, gestionnaire, migration 0020). */
+  audiences?: string[];
   embedding: number[] | null;
   created_by: string | null;
   created_at: string;

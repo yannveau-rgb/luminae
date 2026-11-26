@@ -638,6 +638,32 @@
     }
   });
 
+  var pendingIdentity = null;
+
+  function sendIdentity(payload) {
+    if (!payload || typeof payload !== 'object') return;
+    pendingIdentity = payload;
+    try {
+      frame.contentWindow.postMessage({ type: 'luminae:identify', identity: payload }, expectedOrigin);
+    } catch (e) {}
+  }
+
+  // API publique sur la page hôte : window.Luminae.identify({ profile, name, email, metadata, signature, issued_at })
+  window.Luminae = {
+    open: function () {
+      if (!isOpen) toggle();
+    },
+    close: function () {
+      if (isOpen) toggle();
+    },
+    toggle: toggle,
+    identify: sendIdentity
+  };
+
+  frame.addEventListener('load', function () {
+    if (pendingIdentity) sendIdentity(pendingIdentity);
+  });
+
   function mount() {
     document.body.appendChild(frame);
     document.body.appendChild(bubble);

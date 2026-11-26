@@ -19,6 +19,7 @@ interface ArticleRow {
   title: string;
   category: string;
   tags: string[];
+  audiences?: string[];
   created_at: string;
   updated_at: string;
   indexed: boolean;
@@ -29,8 +30,17 @@ interface FormState {
   title: string;
   category: string;
   tags: string;
+  audiences: string[];
   content: string;
 }
+
+const ARTICLE_AUDIENCES = [
+  { key: 'all', label: 'Tous (commun)' },
+  { key: 'visiteur', label: 'Visiteur' },
+  { key: 'candidat', label: 'Candidat' },
+  { key: 'intervenant', label: 'Intervenant' },
+  { key: 'gestionnaire', label: 'Gestionnaire' }
+] as const;
 
 interface ImportState {
   stage: 'upload' | 'preview' | 'importing';
@@ -40,7 +50,7 @@ interface ImportState {
   articles: ParsedArticle[];
 }
 
-const EMPTY: FormState = { id: null, title: '', category: '', tags: '', content: '' };
+const EMPTY: FormState = { id: null, title: '', category: '', tags: '', audiences: ['all'], content: '' };
 
 export function ArticlesPanel() {
   const [articles, setArticles] = useState<ArticleRow[]>([]);
@@ -125,6 +135,7 @@ export function ArticlesPanel() {
           title: data.draft.title || gap.question,
           category: data.draft.category || gap.suggestedCategory,
           tags: data.draft.tags || 'faq, support',
+          audiences: ['all'],
           content: data.draft.content || ''
         });
         setPreviewTab('edit');
@@ -143,7 +154,14 @@ export function ArticlesPanel() {
     if (res.ok) {
       const j = await res.json();
       const a = j.article;
-      setForm({ id: a.id, title: a.title, category: a.category ?? '', tags: (a.tags ?? []).join(', '), content: a.content });
+      setForm({
+        id: a.id,
+        title: a.title,
+        category: a.category ?? '',
+        tags: (a.tags ?? []).join(', '),
+        audiences: Array.isArray(a.audiences) && a.audiences.length > 0 ? a.audiences : ['all'],
+        content: a.content
+      });
       setPreviewTab('edit');
       setNotice(null);
     } else {
@@ -161,6 +179,7 @@ export function ArticlesPanel() {
       title: form.title,
       category: form.category,
       tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
+      audiences: form.audiences.length > 0 ? form.audiences : ['all'],
       content: form.content
     };
     const res = await fetch(form.id ? `/api/admin/articles/${form.id}` : '/api/admin/articles', {
@@ -464,6 +483,41 @@ export function ArticlesPanel() {
                 placeholder="retour, colis, 14 jours, rib, virement"
               />
             </Field>
+          </div>
+
+          {/* Audiences autorisées (Cloisonnement RAG par profil) */}
+          <div className="rounded-lg border border-mist-200 bg-mist-50/70 p-3">
+            <p className="mb-2 text-xs font-semibold text-ink-700">
+              Profils autorisés à utiliser cet article (cloisonnement RAG)
+            </p>
+            <div className="flex flex-wrap gap-1.5">
+              {ARTICLE_AUDIENCES.map((aud) => {
+                const active = form.audiences.includes(aud.key);
+                return (
+                  <button
+                    key={aud.key}
+                    type="button"
+                    onClick={() => {
+                      const next = active
+                        ? form.audiences.filter((k) => k !== aud.key)
+                        : aud.key === 'all'
+                          ? ['all']
+                          : [...form.audiences.filter((k) => k !== 'all'), aud.key];
+                      setForm({ ...form, audiences: next.length > 0 ? next : ['all'] });
+                    }}
+                    className={cn(
+                      'rounded-full border px-2.5 py-1 text-2xs font-semibold transition',
+                      active
+                        ? 'border-lagoon-600 bg-lagoon-600 text-white'
+                        : 'border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
+                    )}
+                  >
+                    {active ? '✓ ' : '+ '}
+                    {aud.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Assistant IA Mistral pour la rédaction */}

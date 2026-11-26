@@ -9,6 +9,15 @@ import { buildBotMessages, NO_ANSWER, smallTalkKind } from '@/lib/ai-prompts';
 import { wantsHumanAgent } from '@/lib/human-intent';
 import { teamAvailability } from '@/lib/business-hours';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
+import {
+  evaluateProfileRules,
+  interpolateProfileText,
+  normalizeProfileKey,
+  PROFILE_META,
+  resolveProfilesMap,
+  sanitizeCustomMetadata,
+  type ProfileConfig
+} from '@/lib/profiles';
 import type { BotSettings, Message } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +40,11 @@ interface TestBody {
   question?: unknown;
   draft?: unknown;
   history?: unknown;
+  profileKey?: unknown;
+  draftProfile?: unknown;
+  visitorName?: unknown;
+  customContext?: unknown;
+  deviceContext?: unknown;
 }
 
 function asString(value: unknown, max: number): string | undefined {
@@ -111,12 +125,102 @@ export async function POST(req: Request) {
       : [];
 
     const startedAt = Date.now();
+    const profileKey = normalizeProfileKey(body.profileKey);
+    const savedProfiles = resolveProfilesMap((row as Record<string, unknown>).suggestions);
+    const activeProfile: ProfileConfig =
+      body.draftProfile && typeof body.draftProfile === 'object'
+        ? { ...savedProfiles[profileKey], ...(body.draftProfile as Partial<ProfileConfig>), key: profileKey }
+        : savedProfiles[profileKey];
+    const profileMeta = PROFILE_META[profileKey];
+    const visitorName = asString(body.visitorName, 60) || null;
+    const customContext = sanitizeCustomMetadata(body.customContext);
+    const rawDev =
+      body.deviceContext && typeof body.deviceContext === 'object'
+        ? (body.deviceContext as Record<string, unknown>)
+        : {};
+    const deviceCtx = {
+      os: asString(rawDev.os, 60) ?? 'Windows 11',
+      browser: asString(rawDev.browser, 60) ?? 'Chrome 131',
+      device: asString(rawDev.device, 30) ?? 'desktop',
+      pageUrl: asString(rawDev.pageUrl, 200) ?? '/examen',
+      language: asString(rawDev.language, 16) ?? 'fr'
+    };
+
     const base = {
-      used,
+      used: body.draft || body.draftProfile ? 'draft' : 'saved',
       settingsUpdatedAt: (row as { updated_at?: string }).updated_at ?? null,
       model: CHAT_MODEL,
-      historyLength: history.length
+      historyLength: history.length,
+      profile: { key: profileKey, label: profileMeta.label, emoji: profileMeta.emoji }
     };
+
+    // 0a) Routage direct vers un conseiller humain (ex. Gestionnaire)
+    if (activeProfile.routing === 'direct_human') {
+      const msg =
+        interpolateProfileText(activeProfile.directHumanMessage, {
+          name: visitorName,
+          metadata: customContext,
+          deviceContext: deviceCtx
+        }) || settings.fallback_message;
+      return NextResponse.json({
+        ...base,
+        ok: true,
+        decision: 'escalate',
+        reason: 'profile_direct_human',
+        answer: null,
+        visitorMessage: msg,
+        trace: {
+          type: 'direct_human',
+          label: `Transfert direct (${profileMeta.label}) · Priorité ${activeProfile.directHumanPriority.toUpperCase()}`
+        },
+        sources: [],
+        latencyMs: Date.now() - startedAt
+      });
+    }
+
+    // 0b) Règles rapides contextuelles « SI… ALORS… »
+    const ruleMatch = evaluateProfileRules(activeProfile, {
+      message: question,
+      os: deviceCtx.os,
+      browser: deviceCtx.browser,
+      device: deviceCtx.device,
+      pageUrl: deviceCtx.pageUrl,
+      language: deviceCtx.language,
+      custom: customContext
+    });
+    if (ruleMatch) {
+      const { rule, matchedBy } = ruleMatch;
+      const msgText = interpolateProfileText(rule.replyMessage || '', {
+        name: visitorName,
+        metadata: customContext,
+        deviceContext: deviceCtx
+      });
+      const actionLabels: Record<string, string> = {
+        transfer_human: 'Transfert conseiller',
+        reply_fixed: 'Réponse fixe certifiée',
+        trigger_media_test: 'Ouverture Test Micro & Caméra',
+        trigger_speed_test: 'Lancement Test de débit internet'
+      };
+      return NextResponse.json({
+        ...base,
+        ok: true,
+        decision: rule.actionType === 'transfer_human' ? 'escalate' : 'rule',
+        reason: `rule:${rule.actionType}`,
+        answer: rule.actionType === 'transfer_human' ? null : msgText || actionLabels[rule.actionType],
+        visitorMessage: msgText || actionLabels[rule.actionType],
+        trace: {
+          type: 'rule',
+          ruleId: rule.id,
+          ruleName: rule.name,
+          matchedBy,
+          actionLabel: actionLabels[rule.actionType] ?? rule.actionType,
+          priority: rule.priority ?? null,
+          autoTag: rule.autoTag ?? null
+        },
+        sources: [],
+        latencyMs: Date.now() - startedAt
+      });
+    }
 
     if (!process.env.MISTRAL_API_KEY) {
       return NextResponse.json(
@@ -170,10 +274,20 @@ export async function POST(req: Request) {
       });
     }
 
-    // 3) RAG — mêmes paramètres que la production.
+    // 3) RAG cloisonné par profil — mêmes paramètres que la production.
     let articles;
     try {
-      articles = await retrieveContext(question, null, settings);
+      articles = await retrieveContext(
+        question,
+        {
+          url: deviceCtx.pageUrl,
+          os: deviceCtx.os,
+          browser: deviceCtx.browser,
+          device_type: deviceCtx.device
+        },
+        settings,
+        activeProfile.allowedAudiences
+      );
     } catch (err) {
       console.error('[agent-test] RAG indisponible', err);
       const availability = await teamAvailability().catch(() => null);
@@ -223,7 +337,17 @@ export async function POST(req: Request) {
     let answer = '';
     try {
       answer = await chatCompletion(
-        buildBotMessages({ settings, articles, history, question, context: null }),
+        buildBotMessages({
+          settings: { ...settings, tone: activeProfile.tone },
+          articles,
+          history,
+          question,
+          context: null,
+          profileLabel: profileMeta.label,
+          profileInstructions: activeProfile.customInstructions,
+          visitorName,
+          customContext
+        }),
         { temperature: 0.35, maxTokens: 600 }
       );
     } catch (err) {
