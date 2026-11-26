@@ -1471,24 +1471,8 @@ export default function WidgetPage() {
           {messages.map((m) => {
             if (m.sender === 'system') {
               const nav = parseNavigationDetails(m.content);
-              if (nav) {
-                return (
-                  <div key={m.id} className="animate-fade-in flex justify-center my-2">
-                    <a
-                      href={safeHref(nav.url)}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={nav.url}
-                      className="inline-flex max-w-[92%] items-center gap-1.5 rounded-full border border-lagoon-200 bg-lagoon-50/90 px-3 py-1 text-center text-[10.5px] font-semibold text-lagoon-700 shadow-sm hover:bg-lagoon-100 hover:border-lagoon-300 transition"
-                    >
-                      <span>🧭</span>
-                      <span className="truncate">
-                        {nav.title ? `Page : ${nav.title}` : `Page consultée : ${nav.pathname || '/'}`}
-                      </span>
-                    </a>
-                  </div>
-                );
-              }
+              // Les pages consultées sont réservées au conseiller (jamais affichées au correspondant).
+              if (nav) return null;
 
               return (
                 <div key={m.id} className="animate-fade-in flex justify-center my-2">
