@@ -19,6 +19,7 @@ import { Icon } from '@/components/icons';
 import { BotOrb } from '@/components/widget/parts';
 import { cn } from '@/lib/utils';
 import {
+  COLLECT_FIELD_META,
   DEFAULT_PROFILES,
   lintProfileConfig,
   normalizeRuleConditions,
@@ -27,6 +28,7 @@ import {
   resolveProfilesMap,
   RULE_FIELD_META,
   RULE_OPERATOR_LABELS,
+  type CollectFieldKey,
   type ProfileConfig,
   type ProfileKey,
   type ProfileLintIssue,
@@ -628,6 +630,44 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                 className="w-full rounded-xl border border-mist-300 bg-mist-50/50 p-2.5 text-xs text-ink outline-none focus:border-lagoon-500 focus:bg-white"
               />
             </label>
+
+            {/* Informations à demander automatiquement par le bot (alimente le panneau Contexte & la relance e-mail) */}
+            <div className="space-y-1.5 border-t border-mist-100 pt-2.5">
+              <p className="text-2xs font-semibold text-ink-600">
+                📋 Informations à demander automatiquement si absentes (alimente le Contexte &amp; la relance e-mail)
+              </p>
+              <div className="flex flex-wrap gap-1.5">
+                {(Object.keys(COLLECT_FIELD_META) as CollectFieldKey[]).map((fk) => {
+                  const fm = COLLECT_FIELD_META[fk];
+                  const active = (profile.collectFields ?? []).includes(fk);
+                  return (
+                    <button
+                      key={fk}
+                      type="button"
+                      onClick={() => {
+                        const cur = profile.collectFields ?? [];
+                        const next = active ? cur.filter((x) => x !== fk) : [...cur, fk];
+                        updateProfile({ collectFields: next });
+                      }}
+                      className={cn(
+                        'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition',
+                        active
+                          ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700'
+                          : 'border-mist-200 bg-mist-50/70 text-ink-600 hover:bg-mist-100'
+                      )}
+                    >
+                      <span>{fm.emoji}</span>
+                      <span>{fm.label}</span>
+                      {active && <span>✓</span>}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-ink-400">
+                Si le correspondant communique son e-mail (ou s’il est transmis automatiquement) et quitte la page, la
+                réponse de votre conseiller lui est automatiquement envoyée par e-mail.
+              </p>
+            </div>
           </section>
 
           {/* BLOC 3 : Sources RAG autorisées */}

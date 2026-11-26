@@ -537,6 +537,8 @@ export function InboxShell({
     setMobileMenuOpen(false);
     if (view === 'inbox') {
       router.push(selectedId ? `/inbox/${selectedId}` : '/inbox');
+    } else if (view === 'guide') {
+      router.push('/guide');
     } else {
       router.push(`/admin?tab=${view}`);
     }

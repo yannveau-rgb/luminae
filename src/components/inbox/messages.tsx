@@ -102,6 +102,186 @@ export function MessageRow({
       );
     }
 
+    // ── Carte visuelle riche : Test de débit internet ──────────────────────
+    if (rawContent.startsWith('📶 Rapport Test de débit internet')) {
+      const verdictMatch = /Qualité audio\/visio\s*:\s*(.+)/i.exec(rawContent);
+      const downMatch = /Débit descendant\s*:\s*([0-9.,]+)\s*Mbps/i.exec(rawContent);
+      const upMatch = /Montant\s*:\s*([0-9.,]+)\s*Mbps/i.exec(rawContent);
+      const pingMatch = /Latence \(ping\)\s*:\s*([0-9.,]+)\s*ms/i.exec(rawContent);
+      const jitterMatch = /Gigue\s*:\s*([0-9.,]+)\s*ms/i.exec(rawContent);
+      const netMatch = /Réseau\s*:\s*([^\n·]+)/i.exec(rawContent);
+
+      const verdict = (verdictMatch?.[1] ?? 'Mesuré').trim();
+      const down = downMatch ? Number(downMatch[1].replace(',', '.')) : null;
+      const up = upMatch ? Number(upMatch[1].replace(',', '.')) : null;
+      const ping = pingMatch ? Number(pingMatch[1].replace(',', '.')) : null;
+      const isGood = /excellente|bonne|fluide|stable/i.test(verdict);
+      const isBad = /faible|instable|insuffisant|lent|mauvaise/i.test(verdict);
+
+      return (
+        <div className="my-3 flex justify-center px-2">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-mist-300/80 bg-white shadow-card">
+            <div className="flex items-center justify-between gap-2 border-b border-mist-200 bg-mist-50/80 px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-lagoon-50 text-sm">📶</span>
+                <div>
+                  <p className="text-xs font-bold text-ink">Test de débit internet</p>
+                  <p className="text-[10px] text-ink-500">
+                    {netMatch ? `Réseau ${netMatch[1].trim()} · ` : ''}
+                    {formatTime(m.created_at)}
+                  </p>
+                </div>
+              </div>
+              <span
+                className={cn(
+                  'rounded-full px-2.5 py-0.5 text-[10px] font-bold',
+                  isGood
+                    ? 'bg-lagoon-50 text-lagoon-700'
+                    : isBad
+                      ? 'bg-coral-50 text-coral-600'
+                      : 'bg-sun-50 text-sun-700'
+                )}
+              >
+                {isGood ? '● ' : isBad ? '▲ ' : '◆ '}
+                {verdict}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2 p-3">
+              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5 text-center">
+                <p className="text-[10px] font-medium text-ink-500">Descendant</p>
+                <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
+                  {down !== null ? `${down}` : '—'}
+                  <span className="ml-0.5 text-[10px] font-normal text-ink-500">Mbps</span>
+                </p>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-mist-200">
+                  <div
+                    className={cn('h-full rounded-full', (down ?? 0) >= 10 ? 'bg-lagoon-600' : (down ?? 0) >= 3 ? 'bg-sun-500' : 'bg-coral-500')}
+                    style={{ width: `${Math.min(100, Math.max(8, ((down ?? 0) / 50) * 100))}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5 text-center">
+                <p className="text-[10px] font-medium text-ink-500">Montant</p>
+                <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
+                  {up !== null ? `${up}` : '—'}
+                  <span className="ml-0.5 text-[10px] font-normal text-ink-500">Mbps</span>
+                </p>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-mist-200">
+                  <div
+                    className={cn('h-full rounded-full', (up ?? 0) >= 5 ? 'bg-lagoon-600' : (up ?? 0) >= 1.5 ? 'bg-sun-500' : 'bg-coral-500')}
+                    style={{ width: `${Math.min(100, Math.max(8, ((up ?? 0) / 25) * 100))}%` }}
+                  />
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5 text-center">
+                <p className="text-[10px] font-medium text-ink-500">Ping</p>
+                <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
+                  {ping !== null ? `${ping}` : '—'}
+                  <span className="ml-0.5 text-[10px] font-normal text-ink-500">ms</span>
+                </p>
+                <p className="mt-1 text-[10px] text-ink-400">
+                  {jitterMatch ? `Gigue ${jitterMatch[1]} ms` : ping !== null && ping <= 60 ? 'Stable' : 'Élevé'}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ── Carte visuelle riche : Test Micro & Caméra ─────────────────────────
+    if (rawContent.startsWith('🎙️ Rapport Test Micro & Caméra')) {
+      const micLine = /•\s*Micro\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
+      const camLine = /•\s*Caméra\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
+      const errLine = /•\s*Erreur navigateur\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
+      const micList = /Liste micros\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
+      const camList = /Liste caméras\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
+
+      const micOk = /Autorisé/i.test(micLine);
+      const micBlocked = /Bloqué/i.test(micLine);
+      const voiceDetected = /Signal vocal capté/i.test(micLine);
+      const camOk = /Autorisé/i.test(camLine);
+      const camBlocked = /Bloqué/i.test(camLine);
+      const activeMic = /Sélectionné\s*:\s*([^·]+)/i.exec(micLine)?.[1]?.trim();
+      const activeCam = /Sélectionnée\s*:\s*([^·]+)/i.exec(camLine)?.[1]?.trim();
+
+      return (
+        <div className="my-3 flex justify-center px-2">
+          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-mist-300/80 bg-white shadow-card">
+            <div className="flex items-center justify-between gap-2 border-b border-mist-200 bg-mist-50/80 px-3.5 py-2.5">
+              <div className="flex items-center gap-2">
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-lagoon-50 text-sm">🎙️</span>
+                <div>
+                  <p className="text-xs font-bold text-ink">Diagnostic Micro &amp; Caméra</p>
+                  <p className="text-[10px] text-ink-500">Test effectué côté correspondant · {formatTime(m.created_at)}</p>
+                </div>
+              </div>
+              <span
+                className={cn(
+                  'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                  micOk && camOk
+                    ? 'bg-lagoon-50 text-lagoon-700'
+                    : micBlocked || camBlocked
+                      ? 'bg-coral-50 text-coral-600'
+                      : 'bg-sun-50 text-sun-700'
+                )}
+              >
+                {micOk && camOk ? '✓ Matériel prêt' : micBlocked || camBlocked ? '✕ Accès bloqué' : 'À vérifier'}
+              </span>
+            </div>
+
+            <div className="grid gap-2 p-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-2xs font-bold text-ink">🎤 Microphone</span>
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.5 text-[10px] font-semibold',
+                      micOk ? 'bg-lagoon-50 text-lagoon-700' : micBlocked ? 'bg-coral-50 text-coral-600' : 'bg-sun-50 text-sun-700'
+                    )}
+                  >
+                    {micOk ? 'Autorisé' : micBlocked ? 'Bloqué' : 'À demander'}
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[11px] font-medium text-ink-700" title={activeMic || micList}>
+                  {activeMic || (micList ? micList.split('|')[0]?.trim() : 'Aucun micro détecté')}
+                </p>
+                {voiceDetected && (
+                  <p className="mt-1 text-[10px] font-semibold text-lagoon-700">✓ Voix captée pendant le test</p>
+                )}
+              </div>
+
+              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-2xs font-bold text-ink">📷 Caméra</span>
+                  <span
+                    className={cn(
+                      'rounded-full px-1.5 py-0.5 text-[10px] font-semibold',
+                      camOk ? 'bg-lagoon-50 text-lagoon-700' : camBlocked ? 'bg-coral-50 text-coral-600' : 'bg-sun-50 text-sun-700'
+                    )}
+                  >
+                    {camOk ? 'Autorisée' : camBlocked ? 'Bloquée' : 'À demander'}
+                  </span>
+                </div>
+                <p className="mt-1 truncate text-[11px] font-medium text-ink-700" title={activeCam || camList}>
+                  {activeCam || (camList ? camList.split('|')[0]?.trim() : 'Aucune caméra détectée')}
+                </p>
+              </div>
+            </div>
+
+            {errLine && (
+              <div className="border-t border-coral-300 bg-coral-50 px-3.5 py-2 text-[11px] font-medium text-coral-600">
+                Erreur navigateur : {errLine}
+              </div>
+            )}
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="my-2 flex justify-center px-4">
         <span className="max-w-full rounded-full bg-mist-200/60 px-3 py-1 text-center text-2xs text-ink-600">

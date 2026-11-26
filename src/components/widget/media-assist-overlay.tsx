@@ -790,12 +790,23 @@ export function MediaAssistOverlay({
             </div>
 
             <div className="mt-3 space-y-2">
-              <a
-                href="ms-quick-assist:"
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    if (window.self !== window.top) {
+                      window.parent.postMessage({ type: 'luminae:open_external', url: 'ms-quick-assist:' }, '*');
+                    } else {
+                      window.location.href = 'ms-quick-assist:';
+                    }
+                  } catch {
+                    window.location.href = 'ms-quick-assist:';
+                  }
+                }}
                 className="flex w-full items-center justify-center gap-2 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
               >
                 Ouvrir Assistance rapide Windows
-              </a>
+              </button>
               <p className="text-center text-[11px] text-ink-500">
                 Ou utilisez le raccourci clavier <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Ctrl</kbd> +{' '}
                 <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">⊞ Win</kbd> +{' '}

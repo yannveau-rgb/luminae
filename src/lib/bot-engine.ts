@@ -9,7 +9,9 @@ import { notifyAgents } from './notify';
 import { safeFetch } from './ssrf';
 import { createHmac } from 'crypto';
 import {
+  COLLECT_FIELD_META,
   evaluateProfileRules,
+  extractVisitorInfoFromText,
   interpolateProfileText,
   normalizeProfileKey,
   PROFILE_META,
@@ -41,18 +43,37 @@ export async function runBotPipeline(conversationId: string, visitorText: string
     custom_instructions: companyInfo.custom_instructions ?? (settings as Record<string, unknown>)?.custom_instructions as string ?? null
   };
 
-  // 0) Profil visiteur & règles rapides (« Lumi Studio par Profils »)
+  // 0) Profil visiteur, extraction auto d'infos (e-mail, tél, dossier) & règles rapides
   const { data: visitorRow } = await db
     .from('visitors')
-    .select('display_name')
+    .select('display_name, email')
     .eq('id', conv.visitor_id)
     .maybeSingle();
   const convRecord = conv as Record<string, unknown>;
   const profileKey = normalizeProfileKey(convRecord.visitor_profile);
-  const customContext =
+  let customContext: Record<string, unknown> | null =
     convRecord.custom_context && typeof convRecord.custom_context === 'object'
-      ? (convRecord.custom_context as Record<string, unknown>)
+      ? { ...(convRecord.custom_context as Record<string, unknown>) }
       : null;
+
+  // Enrichissement automatique du panneau Contexte & de la continuité e-mail si le correspondant donne son e-mail/tél/dossier
+  const extracted = extractVisitorInfoFromText(visitorText);
+  let visitorEmail = visitorRow?.email ?? null;
+  if (extracted.email && !visitorEmail) {
+    visitorEmail = extracted.email;
+    await db.from('visitors').update({ email: extracted.email }).eq('id', conv.visitor_id);
+  }
+  if (extracted.phone || extracted.dossier) {
+    customContext = {
+      ...(customContext ?? {}),
+      ...(extracted.phone ? { telephone: extracted.phone } : {}),
+      ...(extracted.dossier ? { numero_dossier: extracted.dossier } : {})
+    };
+    await db
+      .from('conversations')
+      .update({ custom_context: customContext } as any)
+      .eq('id', conversationId);
+  }
   const profilesMap = resolveProfilesMap(rawStore);
   const profileConfig = profilesMap[profileKey];
   const profileMeta = PROFILE_META[profileKey];
@@ -204,6 +225,27 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   const streamId = `stream_${Date.now()}`;
   let lastBroadcastAt = 0;
 
+  // Consigne dynamique de collecte des informations manquantes (alimente le panneau Contexte & la relance e-mail)
+  const missingCollectHints = (profileConfig.collectFields ?? [])
+    .filter((f) => {
+      if (f === 'email') return !visitorEmail;
+      if (f === 'name') return !visitorRow?.display_name;
+      if (f === 'phone') return !customContext?.telephone;
+      if (f === 'dossier') return !customContext?.numero_dossier;
+      if (f === 'examen') return !customContext?.examen_titre;
+      return false;
+    })
+    .map((f) => COLLECT_FIELD_META[f].promptHint);
+
+  const effectiveProfileInstructions = [
+    profileConfig.customInstructions,
+    missingCollectHints.length > 0
+      ? `Si l’information n’a pas encore été donnée, termine poliment en demandant au correspondant : ${missingCollectHints.join(' ; ')}.`
+      : ''
+  ]
+    .filter(Boolean)
+    .join('\n');
+
   try {
     answer = await chatCompletionStream(
       buildBotMessages({
@@ -213,7 +255,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
         question: visitorText,
         context,
         profileLabel: profileMeta.label,
-        profileInstructions: profileConfig.customInstructions,
+        profileInstructions: effectiveProfileInstructions,
         visitorName: visitorRow?.display_name,
         customContext
       }),

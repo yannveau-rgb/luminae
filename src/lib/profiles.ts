@@ -119,6 +119,20 @@ export interface ProfileRule {
   replyMessage?: string;
 }
 
+export type CollectFieldKey = 'email' | 'name' | 'phone' | 'dossier' | 'examen';
+
+export const COLLECT_FIELD_META: Record<CollectFieldKey, { label: string; emoji: string; promptHint: string }> = {
+  email: {
+    label: 'Adresse e-mail',
+    emoji: '✉️',
+    promptHint: 'son adresse e-mail (afin qu’il reçoive la réponse par e-mail même s’il quitte la page)'
+  },
+  name: { label: 'Nom & Prénom', emoji: '👤', promptHint: 'son nom et prénom' },
+  phone: { label: 'Téléphone', emoji: '📞', promptHint: 'son numéro de téléphone' },
+  dossier: { label: 'N° de dossier', emoji: '🗂️', promptHint: 'son numéro de dossier ou matricule' },
+  examen: { label: 'Épreuve / Session', emoji: '📝', promptHint: 'le nom de son épreuve ou session' }
+};
+
 export interface ProfileConfig {
   key: ProfileKey;
   enabled: boolean;
@@ -130,6 +144,8 @@ export interface ProfileConfig {
   welcomeMessage: string;
   suggestions: string[];
   customInstructions: string;
+  /** Informations à demander naturellement par le bot pour alimenter le panneau Contexte & la relance e-mail. */
+  collectFields?: CollectFieldKey[];
   /** Audiences d'articles autorisées pour ce profil (ex. ['all', 'candidat']). */
   allowedAudiences: string[];
   rules: ProfileRule[];
@@ -170,6 +186,7 @@ export const DEFAULT_PROFILES: ProfilesMap = {
     suggestions: ['Comment accéder à mon espace ?', 'Problème de connexion', 'Parler à un conseiller'],
     customInstructions:
       'Réponds de façon claire et accueillante. Si la question concerne une épreuve ou un compte privé, invite l’utilisateur à se connecter.',
+    collectFields: ['email'],
     allowedAudiences: ['all', 'visiteur'],
     rules: []
   },
@@ -186,6 +203,7 @@ export const DEFAULT_PROFILES: ProfilesMap = {
     suggestions: ['Problème de micro ou caméra', 'Connexion internet instable', 'Parler à un surveillant'],
     customInstructions:
       'Le candidat peut être stressé et chronométré : sois rassurant, concis et donne des étapes courtes (1-2-3). Ne donne JAMAIS d’aide sur le contenu académique des questions d’examen.',
+    collectFields: ['email'],
     allowedAudiences: ['all', 'candidat'],
     rules: [
       {
@@ -291,6 +309,9 @@ export function resolveProfilesMap(suggestionsStore: unknown): ProfilesMap {
       suggestions: Array.isArray(over.suggestions)
         ? over.suggestions.filter((s): s is string => typeof s === 'string' && s.trim().length > 0).slice(0, 5)
         : base.suggestions,
+      collectFields: Array.isArray(over.collectFields)
+        ? over.collectFields.filter((f): f is CollectFieldKey => f in COLLECT_FIELD_META)
+        : base.collectFields ?? [],
       rules: rawRules.map((r) => ({
         ...r,
         matchMode: r.matchMode === 'any' ? 'any' : 'all',
@@ -298,6 +319,23 @@ export function resolveProfilesMap(suggestionsStore: unknown): ProfilesMap {
       }))
     };
   }
+  return out;
+}
+
+/** Extrait automatiquement e-mail, téléphone ou numéro de dossier d'un message visiteur pour enrichir le Contexte. */
+export function extractVisitorInfoFromText(text: string): {
+  email?: string;
+  phone?: string;
+  dossier?: string;
+} {
+  const out: { email?: string; phone?: string; dossier?: string } = {};
+  if (!text) return out;
+  const emailMatch = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/.exec(text);
+  if (emailMatch) out.email = emailMatch[0].toLowerCase().slice(0, 120);
+  const phoneMatch = /(?:\+33|0)[1-9](?:[\s.-]?\d{2}){4}/.exec(text);
+  if (phoneMatch) out.phone = phoneMatch[0].trim().slice(0, 24);
+  const dossierMatch = /(?:dossier|numéro|numero|n°|matricule)\s*[:#]?\s*([A-Z0-9-]{4,18})/i.exec(text);
+  if (dossierMatch) out.dossier = dossierMatch[1].trim();
   return out;
 }
 

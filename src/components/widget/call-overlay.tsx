@@ -21,6 +21,7 @@ export type VisitorCallStatus = 'idle' | 'incoming' | 'connecting' | 'connected'
 
 export interface VisitorCallController {
   status: VisitorCallStatus;
+  callMode: 'audio' | 'screen_only';
   agentName: string;
   busy: boolean;
   muted: boolean;
@@ -51,6 +52,8 @@ export function useVisitorCall({
   postToParent: (payload: Record<string, unknown>) => void;
 }): VisitorCallController {
   const [status, setStatus] = useState<VisitorCallStatus>('idle');
+  const [callMode, setCallMode] = useState<'audio' | 'screen_only'>('audio');
+  const callModeRef = useRef<'audio' | 'screen_only'>('audio');
   const [agentName, setAgentName] = useState('Votre conseiller');
   const [busy, setBusy] = useState(false);
   const [muted, setMuted] = useState(false);
@@ -217,32 +220,69 @@ export function useVisitorCall({
 
   const acceptCall = useCallback(async () => {
     if (statusRef.current !== 'incoming' || busy) return;
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
-      setError('Votre navigateur ne prend pas en charge les appels audio.');
+    if (typeof navigator === 'undefined' || typeof RTCPeerConnection === 'undefined') {
+      setError('Votre navigateur ne prend pas en charge WebRTC.');
       return;
     }
     setBusy(true);
     setError(null);
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      localAudioRef.current = stream;
-    } catch {
-      setError('Microphone refusé ou indisponible. Autorisez l’accès au micro pour répondre.');
-      setBusy(false);
-      return;
+
+    if (callModeRef.current === 'screen_only') {
+      if (!navigator.mediaDevices?.getDisplayMedia) {
+        setError('Votre navigateur ne permet pas le partage d’écran.');
+        setBusy(false);
+        return;
+      }
+      try {
+        const screen = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+        screenStreamRef.current = screen;
+        const vTrack = screen.getVideoTracks()[0];
+        if (vTrack) {
+          vTrack.onended = () => {
+            const activeId = callIdRef.current;
+            cleanupLocal();
+            postSignal('hangup', activeId ? { callId: activeId } : {}, true).catch(() => {});
+          };
+        }
+        setIsSharingScreen(true);
+      } catch {
+        setError('Partage d’écran annulé ou refusé.');
+        setBusy(false);
+        return;
+      }
+    } else {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        setError('Votre navigateur ne prend pas en charge les appels audio.');
+        setBusy(false);
+        return;
+      }
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        localAudioRef.current = stream;
+      } catch {
+        setError('Microphone refusé ou indisponible. Autorisez l’accès au micro pour répondre.');
+        setBusy(false);
+        return;
+      }
     }
 
     const res = await postSignal('accept');
     if (!res?.ok) {
       cleanupLocal();
-      setError('Impossible de rejoindre l’appel.');
+      setError(callModeRef.current === 'screen_only' ? 'Impossible de démarrer le partage d’écran.' : 'Impossible de rejoindre l’appel.');
       setBusy(false);
       return;
     }
 
     statusRef.current = 'connecting';
     setStatus('connecting');
-    ensurePeerConnection();
+    const pc = ensurePeerConnection();
+    if (callModeRef.current === 'screen_only' && screenStreamRef.current) {
+      const vt = screenStreamRef.current.getVideoTracks()[0];
+      if (vt) {
+        screenSenderRef.current = pc.addTrack(vt, screenStreamRef.current);
+      }
+    }
     setBusy(false);
   }, [busy, cleanupLocal, ensurePeerConnection, postSignal]);
 
@@ -343,6 +383,9 @@ export function useVisitorCall({
       if (event === 'call:invite') {
         if (statusRef.current !== 'idle') return;
         callIdRef.current = typeof payload.call_id === 'string' ? payload.call_id : null;
+        const incomingMode = payload.mode === 'screen_only' ? 'screen_only' : 'audio';
+        callModeRef.current = incomingMode;
+        setCallMode(incomingMode);
         setAgentName(payload.agent_name || 'Votre conseiller');
         setError(null);
         statusRef.current = 'incoming';
@@ -447,6 +490,7 @@ export function useVisitorCall({
 
   return {
     status,
+    callMode,
     agentName,
     busy,
     muted,
@@ -556,19 +600,23 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
             <div className="flex items-center gap-2.5">
               <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lagoon-100 text-lg animate-pulse">
-                📞
+                {call.callMode === 'screen_only' ? '🖥️' : '📞'}
               </span>
               <div>
                 <h3 id="incoming-call-title" className="font-display text-sm font-bold text-ink">
-                  Appel audio entrant
+                  {call.callMode === 'screen_only' ? 'Demande de partage d’écran' : 'Appel audio entrant'}
                 </h3>
-                <p className="text-[11px] text-ink-400">Directement dans votre navigateur</p>
+                <p className="text-[11px] text-ink-400">
+                  {call.callMode === 'screen_only' ? 'Sans appel audio · Arrêtable à tout moment' : 'Directement dans votre navigateur'}
+                </p>
               </div>
             </div>
 
             <p className="mt-3 text-xs leading-relaxed text-ink-600">
-              <span className="font-semibold text-ink">{call.agentName}</span> souhaite vous appeler en audio pour vous
-              aider plus rapidement.
+              <span className="font-semibold text-ink">{call.agentName}</span>{' '}
+              {call.callMode === 'screen_only'
+                ? 'vous propose de partager votre écran pour voir votre problème en direct (sans audio).'
+                : 'souhaite vous appeler en audio pour vous aider plus rapidement.'}
             </p>
 
             {call.error && (
@@ -592,7 +640,11 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
                 onClick={call.acceptCall}
                 className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
               >
-                {call.busy ? 'Connexion…' : 'Répondre (audio)'}
+                {call.busy
+                  ? 'Connexion…'
+                  : call.callMode === 'screen_only'
+                    ? 'Partager mon écran'
+                    : 'Répondre (audio)'}
               </button>
             </div>
           </div>

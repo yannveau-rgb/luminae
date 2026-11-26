@@ -38,6 +38,9 @@ export function CobrowseStage({
   mode,
   onToggleMode,
   onPoint,
+  onScroll,
+  interactiveClick = true,
+  onToggleInteractive,
   fullscreen = false
 }: {
   viewport: CobrowseViewport | null;
@@ -45,7 +48,10 @@ export function CobrowseStage({
   laser: { x: number; y: number } | null;
   mode: 'dom' | 'iframe';
   onToggleMode: () => void;
-  onPoint: (kind: 'cursor' | 'click', x: number, y: number) => void;
+  onPoint: (kind: 'cursor' | 'click', x: number, y: number, interactive?: boolean) => void;
+  onScroll?: (deltaY: number) => void;
+  interactiveClick?: boolean;
+  onToggleInteractive?: () => void;
   fullscreen?: boolean;
 }) {
   const hasMirror = Boolean(viewport?.elementsSummary && viewport.elementsSummary.length > 0);
@@ -82,7 +88,42 @@ export function CobrowseStage({
             {viewport?.title || previewUrl || 'Page du visiteur'}
           </span>
         </span>
-        <div className="flex items-center gap-1" role="group" aria-label="Mode d’affichage">
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Contrôles co-écran">
+          {onScroll && (
+            <>
+              <button
+                type="button"
+                onClick={() => onScroll(-360)}
+                title="Faire défiler la page du correspondant vers le haut"
+                className="h-6 rounded-md border border-mist-200 bg-white px-2 font-semibold text-ink-600 hover:bg-mist-100"
+              >
+                ↑ Haut
+              </button>
+              <button
+                type="button"
+                onClick={() => onScroll(360)}
+                title="Faire défiler la page du correspondant vers le bas"
+                className="h-6 rounded-md border border-mist-200 bg-white px-2 font-semibold text-ink-600 hover:bg-mist-100"
+              >
+                ↓ Bas
+              </button>
+            </>
+          )}
+          {onToggleInteractive && (
+            <button
+              type="button"
+              onClick={onToggleInteractive}
+              title="Active ou désactive le clic direct sur les boutons non-sensibles du correspondant"
+              className={cn(
+                'h-6 rounded-md border px-2 font-medium transition-colors',
+                interactiveClick
+                  ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700'
+                  : 'border-mist-200 bg-white text-ink-600 hover:bg-mist-100'
+              )}
+            >
+              {interactiveClick ? '🖱️ Clic actif' : '👆 Pointeur seul'}
+            </button>
+          )}
           {(
             [
               ['dom', 'Miroir', 'Maquette de la page, transmise par le visiteur'],
@@ -114,13 +155,18 @@ export function CobrowseStage({
         }}
         onPointerDown={(e) => {
           const { x, y } = coords(e);
-          onPoint('click', x, y);
+          onPoint('click', x, y, interactiveClick);
+        }}
+        onWheel={(e) => {
+          if (!onScroll) return;
+          if (Math.abs(e.deltaY) < 8) return;
+          onScroll(Math.round(e.deltaY));
         }}
         className={cn(
           'relative w-full cursor-crosshair touch-none select-none overflow-hidden rounded-lg border border-mist-300 bg-white',
           fullscreen ? 'min-h-0 flex-1' : 'aspect-[16/10]'
         )}
-        aria-label="Zone de pointage : désignez un endroit de la page du visiteur"
+        aria-label="Zone de co-navigation : cliquez pour interagir ou faites défiler à la molette"
       >
         {mode === 'dom' && hasMirror ? (
           <DomWireframeMirror
@@ -176,8 +222,7 @@ export function CobrowseStage({
 
       <p className="flex items-center gap-1.5 text-2xs text-ink-500">
         <Icon name="pointer" className="h-3 w-3 shrink-0" />
-        Survolez pour montrer, cliquez pour signaler un endroit. Le visiteur voit votre pointeur ; vous ne cliquez pas à
-        sa place.
+        Molette ou boutons ↑/↓ pour faire défiler · Clic pour pointer{interactiveClick ? ' et cliquer les boutons non-sensibles' : ''}.
       </p>
     </div>
   );

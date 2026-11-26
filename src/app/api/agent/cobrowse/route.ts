@@ -23,13 +23,17 @@ export async function POST(req: Request) {
       action,
       x,
       y,
+      deltaY,
+      interactive,
       targetTag,
       targetText
     } = body as {
       conversationId?: string;
-      action?: 'request' | 'cursor' | 'click' | 'stop';
+      action?: 'request' | 'cursor' | 'click' | 'scroll' | 'stop';
       x?: number;
       y?: number;
+      deltaY?: number;
+      interactive?: boolean;
       targetTag?: string;
       targetText?: string;
     };
@@ -38,7 +42,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'ID de conversation invalide.' }, { status: 400 });
     }
 
-    if (!action || !['request', 'cursor', 'click', 'stop'].includes(action)) {
+    if (!action || !['request', 'cursor', 'click', 'scroll', 'stop'].includes(action)) {
       return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });
     }
 
@@ -68,8 +72,18 @@ export async function POST(req: Request) {
         agent_name: publicAgentName,
         x: coords.x,
         y: coords.y,
+        interactive: Boolean(interactive),
         targetTag: typeof targetTag === 'string' ? targetTag.slice(0, 30) : undefined,
         targetText: typeof targetText === 'string' ? targetText.slice(0, 100) : undefined
+      });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'scroll') {
+      const dy = Math.max(-1200, Math.min(1200, Math.round(Number(deltaY) || 0)));
+      await broadcast(`conv:${conversationId}`, 'cobrowse:scroll', {
+        agent_name: publicAgentName,
+        deltaY: dy
       });
       return NextResponse.json({ ok: true });
     }

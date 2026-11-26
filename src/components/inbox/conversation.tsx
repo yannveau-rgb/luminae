@@ -82,6 +82,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   useEffect(() => {
     cobrowseStatusRef.current = cobrowseStatus;
   }, [cobrowseStatus]);
+  const cobrowseStoppedAtRef = useRef<number>(0);
+  const lastScrollSentRef = useRef<number>(0);
+  const [cobrowseInteractive, setCobrowseInteractive] = useState(true);
   const [cobrowseMode, setCobrowseMode] = useState<'dom' | 'iframe'>('dom');
   const [cobrowseLaser, setCobrowseLaser] = useState<{ x: number; y: number } | null>(null);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
@@ -288,13 +291,18 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           setCobrowseNotice('Le visiteur a refusé le co-écran.');
         })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
+          cobrowseStoppedAtRef.current = Date.now();
           cobrowseStatusRef.current = 'idle';
           setCobrowseStatus('idle');
           setCobrowseViewport(null);
           setCobrowseLaser(null);
+          setCobrowseFullscreen(false);
+          setCobrowseNotice('Le correspondant a arrêté le partage de page.');
         })
         .on('broadcast', { event: 'cobrowse:viewport' }, ({ payload }: { payload: any }) => {
           if (!payload) return;
+          // Ignore les paquets résiduels en transit dans les 4 s suivant un arrêt explicite.
+          if (Date.now() - cobrowseStoppedAtRef.current < 4000) return;
           // Reprise automatique si le conseiller a rechargé pendant un co-écran déjà actif côté visiteur.
           if (cobrowseStatusRef.current === 'idle') {
             cobrowseStatusRef.current = 'active';
@@ -759,16 +767,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     setCobrowseBusy(false);
   }
 
-  /** Pointeur chez le visiteur : WebSocket, et API seulement si le canal manque
-   *  (les deux à la fois doublaient chaque mouvement). */
-  function sendPointer(kind: 'cursor' | 'click', x: number, y: number) {
+  /** Pointeur / clic interactif chez le visiteur : WebSocket, et API seulement si le canal manque. */
+  function sendPointer(kind: 'cursor' | 'click', x: number, y: number, interactive = false) {
     setCobrowseLaser({ x, y });
     if (kind === 'cursor') {
       const now = Date.now();
       if (now - lastCursorSentRef.current < 40) return;
       lastCursorSentRef.current = now;
     }
-    const payload = { agent_name: formatAgentPublicName(agent.full_name), x, y };
+    const payload = {
+      agent_name: formatAgentPublicName(agent.full_name),
+      x,
+      y,
+      ...(kind === 'click' ? { interactive } : {})
+    };
     if (channelRef.current) {
       try {
         channelRef.current.send({ type: 'broadcast', event: `cobrowse:${kind}`, payload });
@@ -778,7 +790,27 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     fetch('/api/agent/cobrowse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId, action: kind, x, y })
+      body: JSON.stringify({ conversationId, action: kind, x, y, interactive })
+    }).catch(() => {});
+  }
+
+  /** Défilement à distance de la page du correspondant pendant un co-écran. */
+  function sendCobrowseScroll(deltaY: number) {
+    const now = Date.now();
+    if (now - lastScrollSentRef.current < 120) return;
+    lastScrollSentRef.current = now;
+    const dy = Math.max(-1200, Math.min(1200, Math.round(deltaY)));
+    const payload = { agent_name: formatAgentPublicName(agent.full_name), deltaY: dy };
+    if (channelRef.current) {
+      try {
+        channelRef.current.send({ type: 'broadcast', event: 'cobrowse:scroll', payload });
+        return;
+      } catch {}
+    }
+    fetch('/api/agent/cobrowse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId, action: 'scroll', deltaY: dy })
     }).catch(() => {});
   }
 
@@ -1025,17 +1057,17 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               type="button"
               disabled={call.busy}
               onClick={() => (call.status === 'idle' ? call.startCall() : call.hangup())}
-              aria-pressed={call.status !== 'idle'}
+              aria-pressed={call.status !== 'idle' && call.mode === 'audio'}
               title={
                 call.status === 'connected'
-                  ? 'Raccrocher l’appel'
+                  ? 'Raccrocher'
                   : call.status === 'ringing' || call.status === 'connecting'
-                    ? 'Annuler l’appel en cours'
+                    ? 'Annuler la demande en cours'
                     : 'Appeler le visiteur (audio + partage d’écran à la demande)'
               }
               className={cn(
                 'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
-                call.status === 'connected'
+                call.status === 'connected' && call.mode === 'audio'
                   ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
                   : call.status === 'ringing' || call.status === 'connecting'
                     ? 'border-sun-300/70 bg-sun-50 text-sun-700'
@@ -1044,7 +1076,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             >
               <Icon name="phone" className="h-3.5 w-3.5" />
               <span className="hidden xl:inline">
-                {call.status === 'connected' ? 'En appel' : call.status === 'ringing' ? 'Appel…' : 'Appeler'}
+                {call.status === 'connected' && call.mode === 'audio'
+                  ? 'En appel'
+                  : call.status === 'ringing' && call.mode === 'audio'
+                    ? 'Appel…'
+                    : 'Appeler'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={call.busy}
+              onClick={() => (call.status === 'idle' ? call.startScreenOnly() : call.hangup())}
+              aria-pressed={call.status !== 'idle' && call.mode === 'screen_only'}
+              title="Demander au correspondant de partager son vrai écran en direct (sans appel audio)"
+              className={cn(
+                'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
+                call.status !== 'idle' && call.mode === 'screen_only'
+                  ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
+                  : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+              )}
+            >
+              <Icon name="monitor" className="h-3.5 w-3.5" />
+              <span className="hidden 2xl:inline">
+                {call.status !== 'idle' && call.mode === 'screen_only' ? 'Écran partagé' : 'Partage écran'}
               </span>
             </button>
 
@@ -1918,6 +1973,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               mode={cobrowseMode}
               onToggleMode={() => setCobrowseMode((m) => (m === 'dom' ? 'iframe' : 'dom'))}
               onPoint={sendPointer}
+              onScroll={sendCobrowseScroll}
+              interactiveClick={cobrowseInteractive}
+              onToggleInteractive={() => setCobrowseInteractive((v) => !v)}
             />
           </div>
         </div>

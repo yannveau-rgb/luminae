@@ -19,6 +19,7 @@ export type CallStatus = 'idle' | 'ringing' | 'connecting' | 'connected';
 
 export interface AgentCallController {
   status: CallStatus;
+  mode: 'audio' | 'screen_only';
   busy: boolean;
   muted: boolean;
   durationSec: number;
@@ -28,6 +29,7 @@ export interface AgentCallController {
   notice: string | null;
   clearNotice: () => void;
   startCall: () => Promise<void>;
+  startScreenOnly: () => Promise<void>;
   hangup: () => Promise<void>;
   toggleMute: () => void;
   requestScreenShare: () => Promise<void>;
@@ -36,6 +38,8 @@ export interface AgentCallController {
 
 export function useAgentCall(conversationId: string): AgentCallController {
   const [status, setStatus] = useState<CallStatus>('idle');
+  const [mode, setMode] = useState<'audio' | 'screen_only'>('audio');
+  const modeRef = useRef<'audio' | 'screen_only'>('audio');
   const [busy, setBusy] = useState(false);
   const [muted, setMuted] = useState(false);
   const [durationSec, setDurationSec] = useState(0);
@@ -105,6 +109,8 @@ export function useAgentCall(conversationId: string): AgentCallController {
     }
     callIdRef.current = null;
     statusRef.current = 'idle';
+    modeRef.current = 'audio';
+    setMode('audio');
     setStatus('idle');
     setMuted(false);
     setDurationSec(0);
@@ -218,6 +224,8 @@ export function useAgentCall(conversationId: string): AgentCallController {
     }
 
     callIdRef.current = data.callId;
+    modeRef.current = 'audio';
+    setMode('audio');
     statusRef.current = 'ringing';
     setStatus('ringing');
     setBusy(false);
@@ -228,6 +236,38 @@ export function useAgentCall(conversationId: string): AgentCallController {
         hangup().catch(() => {});
       }
     }, 45000);
+  }, [busy, cleanupLocal, hangup, postSignal]);
+
+  /** Demande au correspondant de partager son écran en direct SANS appel audio. */
+  const startScreenOnly = useCallback(async () => {
+    if (statusRef.current !== 'idle' || busy) return;
+    if (typeof RTCPeerConnection === 'undefined') {
+      setNotice('Votre navigateur ne prend pas en charge WebRTC.');
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    const res = await postSignal('invite', { mode: 'screen_only' });
+    const data = res ? await res.json().catch(() => ({})) : null;
+    if (!res?.ok || !data?.callId) {
+      cleanupLocal();
+      setNotice('Impossible d’envoyer la demande de partage d’écran.');
+      setBusy(false);
+      return;
+    }
+    callIdRef.current = data.callId;
+    modeRef.current = 'screen_only';
+    setMode('screen_only');
+    statusRef.current = 'ringing';
+    setStatus('ringing');
+    setBusy(false);
+
+    ringTimerRef.current = setTimeout(() => {
+      if (statusRef.current === 'ringing') {
+        setNotice('Le visiteur n’a pas répondu à la demande de partage d’écran.');
+        hangup().catch(() => {});
+      }
+    }, 60000);
   }, [busy, cleanupLocal, hangup, postSignal]);
 
   const toggleMute = useCallback(() => {
@@ -265,7 +305,13 @@ export function useAgentCall(conversationId: string): AgentCallController {
         setStatus('connecting');
         try {
           const pc = createPeerConnection();
-          const offer = await pc.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: true });
+          if (modeRef.current === 'screen_only') {
+            pc.addTransceiver('video', { direction: 'recvonly' });
+          }
+          const offer = await pc.createOffer({
+            offerToReceiveAudio: modeRef.current !== 'screen_only',
+            offerToReceiveVideo: true
+          });
           await pc.setLocalDescription(offer);
           await postSignal('offer', { sdp: { type: offer.type, sdp: offer.sdp } });
         } catch {
@@ -371,6 +417,7 @@ export function useAgentCall(conversationId: string): AgentCallController {
 
   return {
     status,
+    mode,
     busy,
     muted,
     durationSec,
@@ -380,6 +427,7 @@ export function useAgentCall(conversationId: string): AgentCallController {
     notice,
     clearNotice: () => setNotice(null),
     startCall,
+    startScreenOnly,
     hangup,
     toggleMute,
     requestScreenShare,

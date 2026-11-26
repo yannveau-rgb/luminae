@@ -40,12 +40,14 @@ export async function POST(req: Request) {
     const resolvedCallId = typeof callId === 'string' && isUuid(callId) ? callId : randomUUID();
 
     if (action === 'invite') {
+      const mode = body.mode === 'screen_only' ? 'screen_only' : 'audio';
       await broadcast(`conv:${conversationId}`, 'call:invite', {
         call_id: resolvedCallId,
         agent_id: agent.id,
-        agent_name: publicAgentName
+        agent_name: publicAgentName,
+        mode
       });
-      return NextResponse.json({ ok: true, callId: resolvedCallId });
+      return NextResponse.json({ ok: true, callId: resolvedCallId, mode });
     }
 
     if (action === 'offer') {

@@ -566,6 +566,48 @@
     } else if (e.data.type === 'luminae:open') {
       // Demande de co-navigation, d'appel ou de diagnostic alors que le widget est replié.
       if (!isOpen) toggle();
+    } else if (e.data.type === 'luminae:branding') {
+      // Personnalisation dynamique de la bulle flottante (couleur + logo personnel)
+      if (typeof e.data.accent_color === 'string' && /^#[0-9a-fA-F]{3,8}$/.test(e.data.accent_color)) {
+        launcher.style.background = e.data.accent_color;
+      }
+      if (typeof e.data.avatar_url === 'string' && /^(https:\/\/|\/)/i.test(e.data.avatar_url.trim())) {
+        var logoUrl = e.data.avatar_url.trim();
+        var existingImg = launcher.querySelector('#luminae-custom-logo');
+        if (!existingImg) {
+          existingImg = document.createElement('img');
+          existingImg.id = 'luminae-custom-logo';
+          existingImg.alt = '';
+          existingImg.style.cssText = 'width:100%;height:100%;object-fit:cover;border-radius:9999px;display:block;pointer-events:none;';
+          var firstIcon = launcher.querySelector('svg');
+          if (firstIcon) firstIcon.style.display = 'none';
+          launcher.insertBefore(existingImg, launcher.firstChild);
+        }
+        existingImg.src = logoUrl;
+      }
+    } else if (e.data.type === 'luminae:open_external') {
+      // Ouverture au niveau top-level d'un protocole autorisé (évite le blocage iframe Chrome/Edge).
+      if (e.data.url === 'ms-quick-assist:') {
+        try {
+          var aExt = document.createElement('a');
+          aExt.href = 'ms-quick-assist:';
+          aExt.style.display = 'none';
+          document.body.appendChild(aExt);
+          aExt.click();
+          setTimeout(function () {
+            if (aExt.parentNode) aExt.parentNode.removeChild(aExt);
+          }, 500);
+        } catch (err) {}
+      }
+    } else if (e.data.type === 'luminae:cobrowse_scroll') {
+      if (!isCobrowsing) return;
+      var dy = Math.max(-1200, Math.min(1200, Number(e.data.deltaY) || 0));
+      if (dy !== 0) {
+        try {
+          window.scrollBy({ top: dy, behavior: 'smooth' });
+          setTimeout(sendViewportSync, 260);
+        } catch (err) {}
+      }
     } else if (e.data.type === 'luminae:diagnostic_capture') {
       try {
         frame.contentWindow.postMessage(
@@ -635,6 +677,29 @@
       setTimeout(function () {
         if (pulse.parentNode) pulse.parentNode.removeChild(pulse);
       }, 450);
+
+      // Si le conseiller est en mode clic interactif, déclenche un clic sûr sur l'élément non-sensible visé
+      if (e.data.interactive) {
+        try {
+          var prevPtr = cobrowseFrame.style.pointerEvents;
+          cobrowseFrame.style.pointerEvents = 'none';
+          var targetEl = document.elementFromPoint(clickX, clickY);
+          cobrowseFrame.style.pointerEvents = prevPtr;
+          if (
+            targetEl &&
+            !targetEl.closest('#luminae-widget-frame') &&
+            !targetEl.closest('#luminae-widget-launcher') &&
+            !targetEl.closest('#luminae-cobrowse-bar') &&
+            !isSensitiveDomField(targetEl)
+          ) {
+            var clickable = targetEl.closest('button, a, summary, [role="button"], label, input:not([type="password"])') || targetEl;
+            if (clickable && typeof clickable.click === 'function' && !isSensitiveDomField(clickable)) {
+              clickable.click();
+              setTimeout(sendViewportSync, 280);
+            }
+          }
+        } catch (err) {}
+      }
     }
   });
 

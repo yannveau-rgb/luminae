@@ -456,6 +456,13 @@ export default function WidgetPage() {
         if (!res.ok) throw new Error(data.error ?? 'Session impossible');
         if (cancelled) return;
         setSettings(data.settings);
+      if (data.settings) {
+        postToParent({
+          type: 'luminae:branding',
+          accent_color: data.settings.accent_color || '',
+          avatar_url: data.settings.avatar_url || ''
+        });
+      }
         if (data.telephony) setTelephony(data.telephony);
         if (data.prechat) setPrechat(data.prechat);
         if (data.availability) setAvailability(data.availability);
@@ -702,6 +709,9 @@ export default function WidgetPage() {
         })
         .on('broadcast', { event: 'cobrowse:click' }, ({ payload }: { payload: any }) => {
           postToParent({ type: 'luminae:cobrowse_click', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:scroll' }, ({ payload }: { payload: any }) => {
+          postToParent({ type: 'luminae:cobrowse_scroll', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
           isCobrowsingRef.current = false;

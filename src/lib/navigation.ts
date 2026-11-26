@@ -28,7 +28,7 @@ export type AdminTabKey =
   | 'health';
 
 /** Clé de navigation : onglet d'administration, ou route dédiée des conversations. */
-export type NavKey = AdminTabKey | 'inbox';
+export type NavKey = AdminTabKey | 'inbox' | 'guide';
 
 export interface NavItem {
   key: NavKey;
@@ -138,6 +138,13 @@ export const NAV_GROUPS: NavGroup[] = [
         label: 'Sécurité & RGPD',
         description: 'Domaines autorisés, rétention des données et registre droit à l’oubli.',
         icon: 'shield'
+      },
+      {
+        key: 'guide',
+        label: 'Guide & Nouveautés',
+        description: 'Mode d’emploi complet de Luminae et journal des mises à jour.',
+        icon: 'knowledge',
+        href: '/guide'
       }
     ]
   }
@@ -180,12 +187,12 @@ export function tabMeta(key: AdminTabKey): NavItem {
 }
 
 export function groupOf(key: NavKey): NavGroup | null {
-  const resolved = key === 'inbox' ? 'inbox' : (LEGACY_TAB_ALIASES[key] ?? key);
+  const resolved = key === 'inbox' || key === 'guide' ? key : (LEGACY_TAB_ALIASES[key] ?? key);
   return NAV_GROUPS.find((g) => g.items.some((i) => i.key === resolved)) ?? null;
 }
 
 export function hrefForTab(key: NavKey): string {
-  const resolved = key === 'inbox' ? 'inbox' : (LEGACY_TAB_ALIASES[key] ?? key);
+  const resolved = key === 'inbox' || key === 'guide' ? key : (LEGACY_TAB_ALIASES[key] ?? key);
   const item = NAV_GROUPS.flatMap((g) => g.items).find((t) => t.key === resolved);
   return item?.href ?? `/admin?tab=${resolved}`;
 }
