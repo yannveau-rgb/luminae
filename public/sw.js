@@ -1,7 +1,7 @@
 /**
- * Luminae — Service Worker pour Notifications Web Push & Bureau persistantes (Agent Inbox).
- * Permet d'alerter les conseillers d'une escalade ou d'un nouveau message client
- * même lorsque l'onglet de l'application est en arrière-plan ou réduit.
+ * Luminae — Service Worker PWA + Notifications mobiles & bureau persistantes.
+ * Permet l'installation de l'application sur iOS/Android/Desktop et la réception
+ * fluide des notifications support avec ouverture directe de la conversation.
  */
 
 self.addEventListener('install', () => {
@@ -12,10 +12,15 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(self.clients.claim());
 });
 
+// Gestionnaire fetch léger (network-first) requis pour l'installabilité PWA Android/Chrome
+self.addEventListener('fetch', () => {
+  // Laisse le navigateur gérer le réseau nativement sans casser le temps réel Supabase
+});
+
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Luminae · Nouveau message',
-    body: 'Un visiteur attend votre réponse dans la boîte de réception.',
+    body: 'Un correspondant attend votre réponse dans la boîte de réception.',
     url: '/inbox',
     tag: 'luminae-push'
   };
@@ -37,6 +42,9 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      vibrate: [150, 80, 150],
       tag: payload.tag,
       renotify: true,
       data: { url: payload.url }
@@ -56,6 +64,9 @@ self.addEventListener('message', (event) => {
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      vibrate: [150, 80, 150],
       tag,
       renotify: true,
       data: { url }

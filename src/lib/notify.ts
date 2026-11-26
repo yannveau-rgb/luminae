@@ -4,7 +4,8 @@ import type { Notification } from './types';
 
 /**
  * Crée des notifications en base et les pousse en temps réel vers chaque
- * agent concerné (respect des préférences individuelles et du mode silencieux).
+ * agent concerné (respect des préférences individuelles, du mode silencieux
+ * et du statut En ligne / Hors ligne).
  */
 export async function notifyAgents(params: {
   type: Notification['type'];
@@ -17,18 +18,40 @@ export async function notifyAgents(params: {
   onlyAgentId?: string;
 }): Promise<void> {
   const db = supabaseAdmin();
-  const { data: agents } = await db
+
+  let agents: Array<{
+    id: string;
+    notification_prefs?: Record<string, boolean> | null;
+    silent_mode?: boolean | null;
+    is_online?: boolean | null;
+  }> = [];
+
+  const withPresence = await db
     .from('agents')
-    .select('id, notification_prefs, silent_mode');
-  if (!agents || agents.length === 0) return;
+    .select('id, notification_prefs, silent_mode, is_online');
+
+  if (!withPresence.error && Array.isArray(withPresence.data)) {
+    agents = withPresence.data as any;
+  } else {
+    const fallback = await db.from('agents').select('id, notification_prefs, silent_mode');
+    agents = (fallback.data as any) ?? [];
+  }
+
+  if (agents.length === 0) return;
 
   const rows = [];
   for (const agent of agents) {
     if (params.exceptAgentId && agent.id === params.exceptAgentId) continue;
     if (params.onlyAgentId && agent.id !== params.onlyAgentId) continue;
     if (agent.silent_mode) continue;
+
     const prefs = (agent.notification_prefs ?? {}) as Record<string, boolean>;
+    // Par défaut : si l'agent est Hors ligne, il ne reçoit aucune notification (sauf s'il a désactivé mute_when_offline)
+    const muteWhenOffline = prefs.mute_when_offline !== false;
+    if (muteWhenOffline && agent.is_online === false) continue;
+
     if (prefs[params.type] === false) continue;
+
     rows.push({
       agent_id: agent.id,
       type: params.type,

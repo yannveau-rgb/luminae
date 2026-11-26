@@ -26,6 +26,7 @@ import { CannedPanel } from './canned-panel';
 import { AdminWorkspace } from '@/components/admin/workspace';
 import { WorkspaceSidebar } from '@/components/workspace-sidebar';
 import { CommandBar } from '@/components/command-bar';
+import { PwaInstallBanner } from '@/components/pwa-install-banner';
 import { Icon } from '@/components/icons';
 import { resolveTab, type AdminTabKey, type NavKey } from '@/lib/navigation';
 import {
@@ -167,6 +168,51 @@ export function InboxShell({
   const [notifOpen, setNotifOpen] = useState(false);
   const [cannedOpen, setCannedOpen] = useState(false);
   const [browserPermission, setBrowserPermission] = useState<NotificationPermission | null>(null);
+  const agentNotifPrefsRef = useRef<{
+    is_online: boolean;
+    silent_mode: boolean;
+    browser: boolean;
+    sound: boolean;
+    mute_when_offline: boolean;
+  }>({
+    is_online: true,
+    silent_mode: false,
+    browser: true,
+    sound: true,
+    mute_when_offline: true
+  });
+
+  useEffect(() => {
+    fetch('/api/agent/me', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!j?.agent) return;
+        const p = j.agent.notification_prefs ?? {};
+        agentNotifPrefsRef.current = {
+          is_online: j.agent.is_online !== false,
+          silent_mode: Boolean(j.agent.silent_mode),
+          browser: p.browser !== false,
+          sound: p.sound !== false,
+          mute_when_offline: p.mute_when_offline !== false
+        };
+      })
+      .catch(() => {});
+
+    const onPrefsEvent = (e: Event) => {
+      const detail = (e as CustomEvent).detail ?? {};
+      const cur = agentNotifPrefsRef.current;
+      const np = detail.notification_prefs ?? {};
+      agentNotifPrefsRef.current = {
+        is_online: typeof detail.is_online === 'boolean' ? detail.is_online : cur.is_online,
+        silent_mode: typeof detail.silent_mode === 'boolean' ? detail.silent_mode : cur.silent_mode,
+        browser: typeof np.browser === 'boolean' ? np.browser : cur.browser,
+        sound: typeof np.sound === 'boolean' ? np.sound : cur.sound,
+        mute_when_offline: typeof np.mute_when_offline === 'boolean' ? np.mute_when_offline : cur.mute_when_offline
+      };
+    };
+    window.addEventListener('luminae:agent-prefs', onPrefsEvent);
+    return () => window.removeEventListener('luminae:agent-prefs', onPrefsEvent);
+  }, []);
 
   // Multi-sélection et actions groupées (résolution par lot)
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -280,20 +326,25 @@ export function InboxShell({
       perso
         .on('broadcast', { event: 'notification:new' }, ({ payload }: { payload: AppNotification }) => {
           setNotifs((n) => [payload, ...n.filter((x) => x.id !== payload.id)]);
+          const prefs = agentNotifPrefsRef.current;
+          if (prefs.silent_mode) return;
+          if (prefs.mute_when_offline && !prefs.is_online) return;
           const now = Date.now();
           if (now - lastNotifAlertAt >= 5000) {
             lastNotifAlertAt = now;
-            playNotificationSound();
-            showBrowserNotification({
-              title: payload.title,
-              body: payload.body,
-              url: payload.conversation_id ? `/inbox/${payload.conversation_id}` : '/inbox',
-              onClick: () => {
-                if (payload.conversation_id) {
-                  router.push(`/inbox/${payload.conversation_id}`);
+            if (prefs.sound) playNotificationSound();
+            if (prefs.browser) {
+              showBrowserNotification({
+                title: payload.title,
+                body: payload.body,
+                url: payload.conversation_id ? `/inbox/${payload.conversation_id}` : '/inbox',
+                onClick: () => {
+                  if (payload.conversation_id) {
+                    router.push(`/inbox/${payload.conversation_id}`);
+                  }
                 }
-              }
-            });
+              });
+            }
           }
         })
         .subscribe();
@@ -539,6 +590,9 @@ export function InboxShell({
                 selectedId ? 'hidden md:flex' : 'flex'
               )}
             >
+              {/* Bandeau d'installation App Mobile (PWA Android / iOS) */}
+              <PwaInstallBanner />
+
               {/* En-tête : titre, réponses rapides, notifications */}
               <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 px-3">
                 <div className="flex min-w-0 items-center gap-1.5">

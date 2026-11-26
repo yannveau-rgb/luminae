@@ -3,9 +3,30 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
+const DEFAULT_NOTIFICATION_PREFS = {
+  mute_when_offline: true,
+  browser: true,
+  sound: true,
+  escalation: true,
+  visitor_message: true,
+  assigned: true
+};
+
+function normalizeNotificationPrefs(raw: unknown): typeof DEFAULT_NOTIFICATION_PREFS {
+  const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  return {
+    mute_when_offline: typeof obj.mute_when_offline === 'boolean' ? obj.mute_when_offline : DEFAULT_NOTIFICATION_PREFS.mute_when_offline,
+    browser: typeof obj.browser === 'boolean' ? obj.browser : DEFAULT_NOTIFICATION_PREFS.browser,
+    sound: typeof obj.sound === 'boolean' ? obj.sound : DEFAULT_NOTIFICATION_PREFS.sound,
+    escalation: typeof obj.escalation === 'boolean' ? obj.escalation : DEFAULT_NOTIFICATION_PREFS.escalation,
+    visitor_message: typeof obj.visitor_message === 'boolean' ? obj.visitor_message : DEFAULT_NOTIFICATION_PREFS.visitor_message,
+    assigned: typeof obj.assigned === 'boolean' ? obj.assigned : DEFAULT_NOTIFICATION_PREFS.assigned
+  };
+}
+
 /**
  * GET /api/agent/me
- * Profil de l'agent connecté (avec statut en ligne/hors ligne) + liste de l'équipe.
+ * Profil de l'agent connecté (statut en ligne/hors ligne + préférences de notifications) + liste de l'équipe.
  */
 export async function GET() {
   try {
@@ -13,11 +34,32 @@ export async function GET() {
     const db = supabaseAdmin();
 
     const [selfRes, teamRes] = await Promise.all([
-      db.from('agents').select('id, is_online').eq('id', agent.id).maybeSingle(),
+      db.from('agents').select('id, is_online, silent_mode, notification_prefs').eq('id', agent.id).maybeSingle(),
       db.from('agents').select('id, full_name, role, is_online').order('full_name')
     ]);
 
-    const isOnline = selfRes.error ? true : (selfRes.data as any)?.is_online !== false;
+    let isOnline = true;
+    let silentMode = false;
+    let notificationPrefs = { ...DEFAULT_NOTIFICATION_PREFS };
+
+    if (!selfRes.error && selfRes.data) {
+      const d = selfRes.data as any;
+      isOnline = d.is_online !== false;
+      silentMode = Boolean(d.silent_mode);
+      notificationPrefs = normalizeNotificationPrefs(d.notification_prefs);
+    } else {
+      const fbSelf = await db
+        .from('agents')
+        .select('id, silent_mode, notification_prefs')
+        .eq('id', agent.id)
+        .maybeSingle();
+      if (fbSelf.data) {
+        const d = fbSelf.data as any;
+        silentMode = Boolean(d.silent_mode);
+        notificationPrefs = normalizeNotificationPrefs(d.notification_prefs);
+      }
+    }
+
     let team: any[] = teamRes.data ?? [];
     if (teamRes.error) {
       const fb = await db.from('agents').select('id, full_name, role').order('full_name');
@@ -25,7 +67,12 @@ export async function GET() {
     }
 
     return NextResponse.json({
-      agent: { ...agent, is_online: isOnline },
+      agent: {
+        ...agent,
+        is_online: isOnline,
+        silent_mode: silentMode,
+        notification_prefs: notificationPrefs
+      },
       team
     });
   } catch (err) {
@@ -40,7 +87,8 @@ export async function GET() {
 /**
  * PATCH /api/agent/me
  * Permet à tout conseiller (agent ou admin) de :
- *  - basculer son statut `is_online` (En ligne / Hors ligne — impacte le routage & la hotline)
+ *  - basculer son statut `is_online` (En ligne / Hors ligne)
+ *  - configurer ses préférences de notifications (`notification_prefs`, `silent_mode`)
  *  - modifier son nom affiché (`full_name`)
  *  - modifier son propre mot de passe (`password`)
  */
@@ -63,6 +111,14 @@ export async function PATCH(req: Request) {
       updates.status_updated_at = new Date().toISOString();
     }
 
+    if (typeof body.silent_mode === 'boolean') {
+      updates.silent_mode = body.silent_mode;
+    }
+
+    if (body.notification_prefs && typeof body.notification_prefs === 'object') {
+      updates.notification_prefs = normalizeNotificationPrefs(body.notification_prefs);
+    }
+
     if (typeof body.full_name === 'string') {
       const cleanName = body.full_name.trim().slice(0, 80);
       if (cleanName.length < 2) {
@@ -74,11 +130,13 @@ export async function PATCH(req: Request) {
     if (Object.keys(updates).length > 0) {
       const { error } = await db.from('agents').update(updates as any).eq('id', agent.id);
       if (error) {
-        // Repli si la migration 0021 (is_online) n'est pas encore exécutée
-        if ('full_name' in updates && Object.keys(updates).length > 1) {
-          await db.from('agents').update({ full_name: updates.full_name as string }).eq('id', agent.id);
-        } else if (!('is_online' in updates)) {
-          return NextResponse.json({ error: error.message }, { status: 500 });
+        // Repli gracieux si la migration 0021 (`is_online`) n'est pas encore exécutée
+        const fallbackUpdates = { ...updates };
+        delete fallbackUpdates.is_online;
+        delete fallbackUpdates.status_updated_at;
+        if (Object.keys(fallbackUpdates).length > 0) {
+          const { error: fbErr } = await db.from('agents').update(fallbackUpdates as any).eq('id', agent.id);
+          if (fbErr) return NextResponse.json({ error: fbErr.message }, { status: 500 });
         }
       }
     }
@@ -102,6 +160,8 @@ export async function PATCH(req: Request) {
     return NextResponse.json({
       ok: true,
       is_online: typeof body.is_online === 'boolean' ? body.is_online : undefined,
+      silent_mode: typeof body.silent_mode === 'boolean' ? body.silent_mode : undefined,
+      notification_prefs: updates.notification_prefs ?? undefined,
       full_name: typeof updates.full_name === 'string' ? updates.full_name : undefined,
       password_updated: passwordUpdated
     });

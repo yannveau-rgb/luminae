@@ -180,3 +180,16 @@ html.dark select {
   color: #eef4fa;
   border-color: rgba(159, 180, 200, 0.22);
 }
+
+/* ── Mode App Mobile installée (PWA iOS / Android) : zones sûres et toucher fluide ── */
+@media (display-mode: standalone) {
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+  }
+}
+
+button,
+a {
+  -webkit-tap-highlight-color: transparent;
+}

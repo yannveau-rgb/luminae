@@ -914,7 +914,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
         </div>
 
         {/* COLONNE DROITE : FENÊTRE DE TEST EN DIRECT (TOUJOURS VISIBLE) */}
-        <aside className="sticky top-4 flex h-[680px] flex-col overflow-hidden rounded-2xl border border-mist-300 bg-white shadow-panel">
+        <aside className="flex h-[520px] flex-col overflow-hidden rounded-2xl border border-mist-300 bg-white shadow-panel xl:sticky xl:top-4 xl:h-[680px]">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-mist-200 bg-mist-50/90 px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               <BotOrb size={28} glow />

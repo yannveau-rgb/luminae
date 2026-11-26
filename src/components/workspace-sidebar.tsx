@@ -101,6 +101,7 @@ export function WorkspaceSidebar({
 
   async function toggleOnlineStatus(next: boolean) {
     setIsOnline(next);
+    window.dispatchEvent(new CustomEvent('luminae:agent-prefs', { detail: { is_online: next } }));
     try {
       await fetch('/api/agent/me', {
         method: 'PATCH',
