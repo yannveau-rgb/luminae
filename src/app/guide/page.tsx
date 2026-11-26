@@ -50,12 +50,11 @@ const CHANGELOG = [
   {
     date: 'Dernière mise à jour',
     items: [
-      'Cartes visuelles riches pour les rapports Micro/Caméra et Test de débit internet dans la conversation.',
-      'Partage d’écran en direct SANS appel audio.',
-      'Co-écran : ajout du défilement à distance (molette + boutons ↑/↓), du mode Clic interactif et correction de la fermeture immédiate côté agent.',
-      'Assistance rapide Windows corrigée dans l’iframe (ouverture top-level sans erreur « Ce contenu est bloqué »).',
-      'Collecte automatique d’informations par le bot (e-mail, téléphone, dossier) alimentant le panneau Contexte & la relance e-mail.',
-      'Personnalisation de la bulle flottante (couleur + logo personnalisé) et création de cette page /guide.'
+      'Traduction automatique bidirectionnelle en direct (Anglais, Espagnol, Allemand, Italien, Portugais, Arabe, Chinois, Japonais, Ukrainien, Russe, Polonais, Turc, Néerlandais ⇄ Français) : lisez tout en français, vos réponses partent dans la langue du correspondant.',
+      'Confirmation de lecture (« ✓✓ Lu » / « ✓ Envoyé ») visible uniquement côté agent (invisible pour le correspondant).',
+      'Refonte du chat correspondant (en-tête coloré, bulles contrastées, réponses rapides compactes, sans bouton Conseiller pour laisser l’IA traiter un maximum de demandes).',
+      'Vue mobile Conversation clarifiée (menu « ⋯ Assistance live ») et correction de l’insertion des réponses rapides (⚡).',
+      'Cartes visuelles riches pour les rapports Micro/Caméra et Test de débit internet, partage d’écran sans appel audio, Co-écran interactif (scroll + clic + synchro arrêt) et Assistance rapide Windows corrigée.'
     ]
   },
   {

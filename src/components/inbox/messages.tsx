@@ -52,7 +52,8 @@ export function MessageRow({
   busy = false,
   groupedWithPrev = false,
   groupedWithNext = false,
-  readByVisitor = false
+  readByVisitor = false,
+  autoTranslated = null
 }: {
   m: Message;
   feedback?: string;
@@ -70,6 +71,8 @@ export function MessageRow({
   groupedWithNext?: boolean;
   /** Confirmation de lecture côté correspondant (visible uniquement côté agent). */
   readByVisitor?: boolean;
+  /** Traduction automatique en français (quand le mode Traduction auto est actif). */
+  autoTranslated?: { text: string; lang?: string } | null;
 }) {
   const [translatedText, setTranslatedText] = useState<string | null>(null);
   const [detectedLang, setDetectedLang] = useState<string>('Auto');
@@ -420,23 +423,27 @@ export function MessageRow({
         >
           {body}
 
-          {translatedText && (
+          {(translatedText || autoTranslated?.text) && (
             <div className="mt-2.5 animate-fade-in rounded-lg border border-aurora-300/60 bg-aurora-100/60 px-2.5 py-2 text-ui text-ink">
               <div className="mb-1 flex items-center justify-between gap-2 text-2xs font-medium text-aurora-600">
                 <span className="inline-flex items-center gap-1">
                   <Icon name="globe" className="h-3 w-3" />
-                  Traduction IA · {detectedLang} → français
+                  {translatedText
+                    ? `Traduction IA · ${detectedLang} → français`
+                    : `Traduit auto · ${autoTranslated?.lang || 'Auto'} → français`}
                 </span>
-                <button
-                  type="button"
-                  onClick={() => setTranslatedText(null)}
-                  aria-label="Masquer la traduction"
-                  className="flex h-5 w-5 items-center justify-center rounded text-ink-500 hover:bg-white hover:text-ink"
-                >
-                  <Icon name="close" className="h-3 w-3" />
-                </button>
+                {translatedText && (
+                  <button
+                    type="button"
+                    onClick={() => setTranslatedText(null)}
+                    aria-label="Masquer la traduction"
+                    className="flex h-5 w-5 items-center justify-center rounded text-ink-500 hover:bg-white hover:text-ink"
+                  >
+                    <Icon name="close" className="h-3 w-3" />
+                  </button>
+                )}
               </div>
-              <p className="whitespace-pre-wrap">{translatedText}</p>
+              <p className="whitespace-pre-wrap">{translatedText || autoTranslated?.text}</p>
             </div>
           )}
         </div>

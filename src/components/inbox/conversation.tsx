@@ -88,6 +88,72 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   /** Horodatage ISO de la dernière lecture confirmée côté correspondant (visible uniquement côté agent). */
   const [visitorReadAt, setVisitorReadAt] = useState<string | null>(null);
+  /** Traduction automatique bidirectionnelle (Correspondant ↔ Français). */
+  const [autoTranslateLang, setAutoTranslateLang] = useState<string>('off');
+  const [autoTranslations, setAutoTranslations] = useState<Record<string, { text: string; lang?: string }>>({});
+  const translatingIdsRef = useRef<Set<string>>(new Set());
+
+  const AUTO_TRANSLATE_LANGS = useMemo(
+    () => [
+      { code: 'en', label: '🇬🇧 Anglais' },
+      { code: 'es', label: '🇪🇸 Espagnol' },
+      { code: 'de', label: '🇩🇪 Allemand' },
+      { code: 'it', label: '🇮🇹 Italien' },
+      { code: 'pt', label: '🇵🇹 Portugais' },
+      { code: 'nl', label: '🇳🇱 Néerlandais' },
+      { code: 'ar', label: '🇲🇦 Arabe' },
+      { code: 'zh', label: '🇨🇳 Chinois' },
+      { code: 'ja', label: '🇯🇵 Japonais' },
+      { code: 'uk', label: '🇺🇦 Ukrainien' },
+      { code: 'ru', label: '🇷🇺 Russe' },
+      { code: 'pl', label: '🇵🇱 Polonais' },
+      { code: 'tr', label: '🇹🇷 Turc' }
+    ],
+    []
+  );
+
+  // Traduction automatique de tous les messages du correspondant vers le français
+  useEffect(() => {
+    if (autoTranslateLang === 'off') return;
+    const toTranslate = messages.filter(
+      (m) =>
+        m.sender === 'visitor' &&
+        !m.internal_note &&
+        (m.content || '').trim().length > 0 &&
+        !autoTranslations[m.id] &&
+        !translatingIdsRef.current.has(m.id)
+    );
+    if (toTranslate.length === 0) return;
+
+    let cancelled = false;
+    (async () => {
+      for (const m of toTranslate.slice(-12)) {
+        if (cancelled) break;
+        translatingIdsRef.current.add(m.id);
+        try {
+          const res = await fetch('/api/agent/translate', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: m.content, targetLanguage: 'fr' })
+          });
+          const j = await res.json().catch(() => ({}));
+          if (!cancelled && res.ok && j.translatedText) {
+            setAutoTranslations((prev) => ({
+              ...prev,
+              [m.id]: { text: j.translatedText, lang: j.detectedLanguage }
+            }));
+          }
+        } catch {
+          // silencieux
+        } finally {
+          translatingIdsRef.current.delete(m.id);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [autoTranslateLang, messages, autoTranslations]);
   const [cobrowseMode, setCobrowseMode] = useState<'dom' | 'iframe'>('dom');
   const [cobrowseLaser, setCobrowseLaser] = useState<{ x: number; y: number } | null>(null);
   const [cobrowseBusy, setCobrowseBusy] = useState(false);
@@ -532,6 +598,32 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     const isInternal = payload.forcePublic ? false : noteMode;
     setSending(true);
     setError(null);
+
+    // Traduction automatique sortante (français → langue du correspondant) hors note interne
+    let outgoingHtml = payload.contentHtml;
+    const plainSource = payload.contentHtml.replace(/<[^>]*>/g, '').trim();
+    if (!isInternal && autoTranslateLang !== 'off' && plainSource.length > 0) {
+      try {
+        const trRes = await fetch('/api/agent/translate', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ text: plainSource, targetLanguage: autoTranslateLang })
+        });
+        const trData = await trRes.json().catch(() => ({}));
+        if (trRes.ok && typeof trData.translatedText === 'string' && trData.translatedText.trim()) {
+          const escaped = trData.translatedText
+            .trim()
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/\n/g, '<br>');
+          outgoingHtml = escaped;
+        }
+      } catch {
+        // Repli sur le texte original si la traduction échoue
+      }
+    }
+
     const tempId = `tmp-${Date.now()}`;
     const optimistic: Message = {
       id: tempId,
@@ -539,8 +631,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       sender: 'agent',
       agent_id: agent.id,
       agent_name: agent.full_name ?? agent.email,
-      content: payload.contentHtml.replace(/<[^>]*>/g, ''),
-      content_html: payload.contentHtml,
+      content: outgoingHtml.replace(/<[^>]*>/g, ''),
+      content_html: outgoingHtml,
       internal_note: isInternal,
       created_at: new Date().toISOString(),
       attachments: []
@@ -552,7 +644,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         conversationId,
-        contentHtml: payload.contentHtml,
+        contentHtml: outgoingHtml,
         internalNote: isInternal,
         attachments: payload.attachments
       })
@@ -1327,6 +1419,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   groupedWithPrev={groupedWithPrev}
                   groupedWithNext={groupedWithNext}
                   readByVisitor={readByVisitor}
+                  autoTranslated={autoTranslateLang !== 'off' ? (autoTranslations[m.id] ?? null) : null}
                 />
               </div>
             );
@@ -1462,6 +1555,51 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           )}
         >
           <div className="mx-auto max-w-3xl">
+          {!resolved && (
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-1.5 text-[11px]">
+              <div className="flex items-center gap-1.5">
+                <label className="inline-flex items-center gap-1.5 rounded-lg border border-mist-200 bg-mist-50 px-2 py-1 text-ink-700">
+                  <span>🌐</span>
+                  <span className="font-medium">Traduction auto :</span>
+                  <select
+                    value={autoTranslateLang}
+                    onChange={(e) => setAutoTranslateLang(e.target.value)}
+                    aria-label="Langue de traduction automatique"
+                    className="bg-transparent font-semibold text-ink outline-none"
+                  >
+                    <option value="off">Désactivée</option>
+                    {AUTO_TRANSLATE_LANGS.map((l) => (
+                      <option key={l.code} value={l.code}>
+                        {l.label} ⇄ 🇫🇷 Français
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {(() => {
+                  const vLang = (visitor as { language?: string | null } | null)?.language ?? '';
+                  if (autoTranslateLang !== 'off' || !vLang || vLang.toLowerCase().startsWith('fr')) return null;
+                  const hit = AUTO_TRANSLATE_LANGS.find((l) => vLang.toLowerCase().startsWith(l.code));
+                  if (!hit) return null;
+                  return (
+                    <button
+                      type="button"
+                      onClick={() => setAutoTranslateLang(hit.code)}
+                      className="rounded-lg border border-lagoon-200 bg-lagoon-50 px-2 py-1 font-semibold text-lagoon-700 hover:bg-lagoon-100"
+                    >
+                      Activer ({hit.code.toUpperCase()} ⇄ FR)
+                    </button>
+                  );
+                })()}
+              </div>
+              {autoTranslateLang !== 'off' && (
+                <span className="text-[10.5px] font-medium text-lagoon-700">
+                  Vous lisez en français · vos réponses partent en{' '}
+                  {AUTO_TRANSLATE_LANGS.find((l) => l.code === autoTranslateLang)?.label.replace(/^[^\s]+\s+/, '') ??
+                    autoTranslateLang.toUpperCase()}
+                </span>
+              )}
+            </div>
+          )}
           {resolved ? (
             <div className="flex flex-wrap items-center justify-center gap-3 py-2 text-xs text-ink-500">
               <span className="inline-flex items-center gap-1.5">

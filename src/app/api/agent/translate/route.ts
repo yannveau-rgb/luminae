@@ -8,7 +8,23 @@ import { asData, DATA_TAG } from '@/lib/ai-prompts';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
-const ALLOWED_TARGET_LANGUAGES = new Set(['fr', 'en', 'es', 'de', 'it', 'pt', 'nl', 'auto']);
+const ALLOWED_TARGET_LANGUAGES = new Set([
+  'fr',
+  'en',
+  'es',
+  'de',
+  'it',
+  'pt',
+  'nl',
+  'ar',
+  'zh',
+  'ja',
+  'uk',
+  'ru',
+  'pl',
+  'tr',
+  'auto'
+]);
 
 /**
  * POST /api/agent/translate
@@ -63,7 +79,8 @@ Renvoie UNIQUEMENT un objet JSON valide sans aucun markdown ni backtick :
     );
 
     const cleanJson = raw.replace(/```json/gi, '').replace(/```/g, '').trim();
-    const parsed = JSON.parse(cleanJson);
+    const jsonMatch = cleanJson.match(/\{[\s\S]*\}/);
+    const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : cleanJson);
 
     return NextResponse.json({
       originalText: text,
