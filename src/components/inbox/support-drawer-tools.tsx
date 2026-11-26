@@ -46,6 +46,7 @@ export function SupportDrawerTools({
   const [notesDirty, setNotesDirty] = useState(false);
   const [mergeTargetId, setMergeTargetId] = useState('');
   const [copiedRef, setCopiedRef] = useState(false);
+  const [quickAssistCode, setQuickAssistCode] = useState('');
 
   const ticketRef = formatTicketRef(conv.ticket_number, conv.id);
   const priority: ConversationPriority = conv.priority ?? 'normal';
@@ -74,6 +75,53 @@ export function SupportDrawerTools({
     } catch {
       setFeedback('Erreur réseau.');
       return null;
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function requestMediaTest() {
+    setBusyAction('media_test');
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/agent/media-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: conv.id, action: 'request_media_test' })
+      });
+      const j = await res.json().catch(() => ({}));
+      setFeedback(res.ok ? 'Test Micro & Caméra ouvert chez le visiteur.' : j.error ?? 'Envoi impossible.');
+    } catch {
+      setFeedback('Erreur réseau.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function sendQuickAssist(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = quickAssistCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+    if (clean.length < 6) {
+      setFeedback('Saisissez un code à 6 caractères (généré par Assistance rapide Windows).');
+      return;
+    }
+    setBusyAction('quick_assist');
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/agent/media-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: conv.id, action: 'send_quick_assist', code: clean })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setQuickAssistCode('');
+        setFeedback(`Carte Assistance rapide (${clean}) envoyée au visiteur.`);
+      } else {
+        setFeedback(j.error ?? 'Envoi impossible.');
+      }
+    } catch {
+      setFeedback('Erreur réseau.');
     } finally {
       setBusyAction(null);
     }
@@ -324,6 +372,42 @@ export function SupportDrawerTools({
           >
             +
           </button>
+        </form>
+      </section>
+
+      {/* ── Assistance Micro / Caméra & Assistance rapide Windows ─────────── */}
+      <section className="space-y-2.5 rounded-xl border border-lagoon-200/80 bg-white p-3">
+        <h4 className="text-2xs font-semibold uppercase tracking-wide text-lagoon-700">
+          Dépannage Micro / Caméra &amp; PC
+        </h4>
+        <button
+          type="button"
+          disabled={busyAction === 'media_test'}
+          onClick={requestMediaTest}
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-lagoon-600 px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-500 disabled:opacity-50"
+        >
+          <Icon name="mic" className="h-3.5 w-3.5" />
+          <span>{busyAction === 'media_test' ? 'Envoi…' : 'Lancer le test Micro & Caméra'}</span>
+        </button>
+
+        <form onSubmit={sendQuickAssist} className="space-y-1.5 border-t border-mist-200 pt-2">
+          <p className="text-2xs font-medium text-ink-600">Assistance rapide Windows (code 6 car.)</p>
+          <div className="flex gap-1.5">
+            <input
+              type="text"
+              value={quickAssistCode}
+              onChange={(e) => setQuickAssistCode(e.target.value.toUpperCase().slice(0, 8))}
+              placeholder="Ex. A4B9K2"
+              className="h-7 min-w-0 flex-1 rounded-lg border border-mist-200 bg-mist-50 px-2 font-mono text-xs tracking-wider text-ink outline-none focus:border-lagoon-500 focus:bg-white"
+            />
+            <button
+              type="submit"
+              disabled={busyAction === 'quick_assist' || quickAssistCode.trim().length < 6}
+              className="h-7 rounded-lg bg-ink-900 px-2.5 text-2xs font-semibold text-white hover:bg-ink-800 disabled:opacity-40"
+            >
+              Envoyer
+            </button>
+          </div>
         </form>
       </section>
 

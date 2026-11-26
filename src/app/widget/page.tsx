@@ -24,6 +24,7 @@ import { sanitizeHtml } from '@/lib/sanitize';
 import { playVisitorMessageSound } from '@/lib/browser-notify';
 import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 import { useVisitorCall, VisitorCallOverlay } from '@/components/widget/call-overlay';
+import { MediaAssistOverlay } from '@/components/widget/media-assist-overlay';
 
 interface UiAttachment {
   id: string;
@@ -198,6 +199,9 @@ export default function WidgetPage() {
   const [diagModalOpen, setDiagModalOpen] = useState(false);
   const [diagAgentName, setDiagAgentName] = useState('Votre conseiller');
   const [diagBusy, setDiagBusy] = useState(false);
+  const [mediaTestOpen, setMediaTestOpen] = useState(false);
+  const [mediaAgentName, setMediaAgentName] = useState('Votre conseiller');
+  const [quickAssist, setQuickAssist] = useState<{ agentName: string; code: string } | null>(null);
   // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
   const lastCobrowseSyncRef = useRef(0);
 
@@ -697,6 +701,20 @@ export default function WidgetPage() {
           setDiagAgentName(payload?.agent_name || 'Votre conseiller');
           setDiagModalOpen(true);
           postToParent({ type: 'luminae:open' });
+        })
+        .on('broadcast', { event: 'assist:media_test' }, ({ payload }: { payload: any }) => {
+          setMediaAgentName(payload?.agent_name || 'Votre conseiller');
+          setMediaTestOpen(true);
+          postToParent({ type: 'luminae:open' });
+        })
+        .on('broadcast', { event: 'assist:quick_assist' }, ({ payload }: { payload: any }) => {
+          if (typeof payload?.code === 'string' && payload.code.trim()) {
+            setQuickAssist({
+              agentName: payload?.agent_name || 'Votre conseiller',
+              code: payload.code.trim()
+            });
+            postToParent({ type: 'luminae:open' });
+          }
         })
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
@@ -1670,6 +1688,17 @@ export default function WidgetPage() {
 
       {/* ── Appel audio WebRTC + partage d'écran complet ──────────────────── */}
       <VisitorCallOverlay call={call} />
+
+      {/* ── Testeur Micro/Caméra + Carte Assistance rapide Windows ─────────── */}
+      <MediaAssistOverlay
+        tokenRef={tokenRef}
+        conversationId={conversationId}
+        mediaTestOpen={mediaTestOpen}
+        mediaAgentName={mediaAgentName}
+        onCloseMediaTest={() => setMediaTestOpen(false)}
+        quickAssist={quickAssist}
+        onCloseQuickAssist={() => setQuickAssist(null)}
+      />
 
       {/* ── Bandeau Co-browsing actif (intégré dans le flux au-dessus du composeur) ── */}
       {isCobrowsing && (

@@ -126,7 +126,7 @@
   var frame = document.createElement('iframe');
   frame.id = 'luminae-frame';
   frame.title = 'Assistant Luminae';
-  frame.setAttribute('allow', 'clipboard-write; microphone; display-capture; autoplay');
+  frame.setAttribute('allow', 'clipboard-write; microphone; camera; display-capture; autoplay');
   frame.src = base + '/widget?embed=1';
 
   // ── Bulle d'accroche proactive (Trigger) ──────────────────────────────────
