@@ -14,10 +14,95 @@ import { Badge, Button, IconButton, Modal } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { cn, timeAgo } from '@/lib/utils';
 
+const AI_STARTER_PROMPTS = [
+  {
+    label: 'Accueillir hors horaires',
+    prompt:
+      'Quand un visiteur écrit en dehors des horaires d’ouverture, lui dire que l’équipe répond dès la réouverture et lui proposer de laisser son problème ou consulter le centre d’aide.'
+  },
+  {
+    label: 'Trier SAV / Devis / Facturation',
+    prompt:
+      'Dès qu’un visiteur demande de l’aide, proposer 3 boutons : Suivi de commande / SAV, Demande de devis, Question de facturation, avec une réponse adaptée et un tag sur chaque branche.'
+  },
+  {
+    label: 'Escalader une urgence',
+    prompt:
+      'Quand un message contient urgent, bloqué ou panne, envoyer un message rassurant, ajouter le tag Urgence et ajouter une note interne prioritaire pour l’équipe.'
+  },
+  {
+    label: 'Répondre sur les tarifs',
+    prompt:
+      'Quand un visiteur pose une question sur les prix ou tarifs, proposer de choisir entre Offre Découverte, Offre Pro ou Être rappelé par un conseiller.'
+  }
+];
+
+function summarizeRule(wf: WorkflowRule): string {
+  const keywords = (wf.conditions?.keywords ?? []).filter(Boolean);
+  let when = 'Quand un message est reçu';
+  if (wf.trigger === 'message_received') {
+    when = keywords.length > 0 ? `Quand un message contient « ${keywords.slice(0, 3).join(', ')} »` : 'À chaque nouveau message';
+  } else if (wf.trigger === 'intent_detected') {
+    when = keywords.length > 0 ? `Quand le sujet concerne « ${keywords.slice(0, 3).join(', ')} »` : 'Quand une intention est détectée';
+  } else if (wf.trigger === 'page_visited') {
+    when = wf.conditions?.url_contains
+      ? `Sur une page contenant « ${wf.conditions.url_contains} »`
+      : 'À la visite d’une page';
+  } else if (wf.trigger === 'after_hours') {
+    when = 'En dehors des horaires d’ouverture';
+  }
+
+  const actionLabels = (wf.actions ?? []).slice(0, 3).map((a) => {
+    if (a.type === 'send_message') return 'Envoyer un message';
+    if (a.type === 'add_tag') return a.payload ? `Tag « ${a.payload} »` : 'Ajouter un tag';
+    if (a.type === 'add_internal_note') return 'Note interne';
+    if (a.type === 'suggest_call') return 'Proposer un rappel';
+    if (a.type === 'send_webhook') return 'Notifier un outil externe';
+    return 'Action';
+  });
+
+  if (actionLabels.length === 0) return when;
+  return `${when} → ${actionLabels.join(' · ')}`;
+}
+
+function createBlankDraftVisual(): VisualWorkflow {
+  const now = Date.now();
+  const trigId = `node_trig_${now}`;
+  const msgId = `node_msg_${now}`;
+  return {
+    id: `vwf_${now}`,
+    name: 'Nouveau scénario',
+    description: 'Scénario créé en brouillon — testez-le avant de le publier.',
+    enabled: false,
+    execution_count: 0,
+    last_executed_at: null,
+    nodes: [
+      {
+        id: trigId,
+        type: 'trigger',
+        title: 'Déclencheur',
+        position: { x: 400, y: 40 },
+        data: { triggerType: 'message_received', keywords: ['aide'] }
+      },
+      {
+        id: msgId,
+        type: 'message',
+        title: 'Réponse d’accueil',
+        position: { x: 400, y: 190 },
+        data: { message: 'Bonjour ! Comment puis-je vous aider aujourd’hui ?' }
+      }
+    ],
+    edges: [{ id: `edge_${now}`, source: trigId, target: msgId }]
+  };
+}
+
 export function WorkflowsPanel() {
   const [workflows, setWorkflows] = useState<WorkflowRule[]>(WORKFLOW_TEMPLATES);
   const [visualWorkflows, setVisualWorkflows] = useState<VisualWorkflow[]>(VISUAL_WORKFLOW_TEMPLATES);
   const [activeVisualWf, setActiveVisualWf] = useState<VisualWorkflow | null>(null);
+  const [initialAiPrompt, setInitialAiPrompt] = useState<string | undefined>(undefined);
+  const [aiQuickPrompt, setAiQuickPrompt] = useState('');
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
   const [editingWf, setEditingWf] = useState<WorkflowRule | null>(null);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -213,7 +298,7 @@ export function WorkflowsPanel() {
       id: `wf_${Date.now()}`,
       name: 'Nouveau Scénario',
       description: 'Déclenche une action selon les intentions du visiteur.',
-      enabled: true,
+      enabled: false,
       trigger: 'message_received',
       conditions: {
         keywords: ['aide']
@@ -283,13 +368,28 @@ export function WorkflowsPanel() {
     setActiveVisualWf(newWf);
   }
 
+  function openWithAiPrompt(promptText: string) {
+    const clean = promptText.trim();
+    if (!clean) return;
+    setInitialAiPrompt(clean);
+    setActiveVisualWf(createBlankDraftVisual());
+    setAiQuickPrompt('');
+  }
+
   // ── VUE DU STUDIO VISUEL PLEIN ÉCRAN ──────────────────────────────────────
   if (activeVisualWf) {
     return (
       <FlowCanvas
         workflow={activeVisualWf}
-        onSave={handleSaveVisualWf}
-        onClose={() => setActiveVisualWf(null)}
+        initialAiPrompt={initialAiPrompt}
+        onSave={(saved) => {
+          setInitialAiPrompt(undefined);
+          handleSaveVisualWf(saved);
+        }}
+        onClose={() => {
+          setInitialAiPrompt(undefined);
+          setActiveVisualWf(null);
+        }}
       />
     );
   }
@@ -548,53 +648,143 @@ export function WorkflowsPanel() {
       {/* Barre d'actions — le titre de page est porté par la coquille */}
       <div className="flex flex-col gap-3 border-b border-mist-200 pb-3.5 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-ui text-ink-500">
-          Concevez et pilotez vos arbres conversationnels et règles de routage.
+          Automatisez vos réponses et le routage sans coder : décrivez votre besoin ou partez d’un modèle prêt à l’emploi.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Action principale : ouvrir le Studio Visuel */}
+          {/* Action principale : créer un nouveau scénario en brouillon */}
           <Button
             type="button"
             variant="primary"
             size="sm"
-            onClick={() => setActiveVisualWf(visualWorkflows[0] || VISUAL_WORKFLOW_TEMPLATES[0])}
+            onClick={() => {
+              setInitialAiPrompt(undefined);
+              setActiveVisualWf(createBlankDraftVisual());
+            }}
           >
-            <Icon name="workflow" className="h-3.5 w-3.5" />
-            Studio Visuel (Flow Canvas)
+            <Icon name="plus" className="h-3.5 w-3.5" />
+            Nouveau scénario
           </Button>
 
           <Button type="button" size="sm" onClick={() => setTemplatePickerOpen(true)}>
             <Icon name="sparkles" className="h-3.5 w-3.5" />
-            Modèles
+            Modèles prêts à l’emploi
           </Button>
 
-          <Button
-            type="button"
-            size="sm"
-            onClick={exportAllWorkflows}
-            title="Télécharger l'ensemble des workflows en un seul fichier JSON"
-          >
-            <Icon name="download" className="h-3.5 w-3.5" />
-            Exporter tout
-          </Button>
+          {/* Menu secondaire discret pour les options avancées (formulaire, import/export JSON) */}
+          <div className="relative">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-expanded={toolsMenuOpen}
+              aria-label="Plus d’options"
+              onClick={() => setToolsMenuOpen((o) => !o)}
+            >
+              <Icon name="more" className="h-4 w-4" />
+              <span className="hidden sm:inline">Options</span>
+            </Button>
 
-          <label className="inline-flex h-8 cursor-pointer select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-mist-400 hover:bg-mist-50 hover:text-ink focus-within:ring-[3px] focus-within:ring-lagoon-500/15">
-            <Icon name="upload" className="h-3.5 w-3.5" />
-            <span>Importer JSON</span>
-            <input
-              type="file"
-              accept=".json"
-              onChange={handleImportCatalogue}
-              className="sr-only"
-            />
-          </label>
-
-          <Button type="button" size="sm" onClick={createNew}>
-            <Icon name="plus" className="h-3.5 w-3.5" />
-            Nouveau
-          </Button>
+            {toolsMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setToolsMenuOpen(false)} aria-hidden />
+                <div className="absolute right-0 top-10 z-40 w-60 animate-pop-in rounded-xl border border-mist-200 bg-white p-1.5 shadow-pop">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      createNew();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                  >
+                    <Icon name="edit" className="h-3.5 w-3.5 text-ink-500" />
+                    <span>Créer une règle simple (formulaire)</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      exportAllWorkflows();
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                  >
+                    <Icon name="download" className="h-3.5 w-3.5 text-ink-500" />
+                    <span>Sauvegarder tout (fichier)</span>
+                  </button>
+                  <label className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100">
+                    <Icon name="upload" className="h-3.5 w-3.5 text-ink-500" />
+                    <span>Importer un scénario…</span>
+                    <input
+                      type="file"
+                      accept=".json"
+                      onChange={(e) => {
+                        setToolsMenuOpen(false);
+                        handleImportCatalogue(e);
+                      }}
+                      className="sr-only"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
+
+      {/* ── BANDEAU ASSISTANT IA (CRÉATION EN FRANÇAIS NATUREL) ────────────── */}
+      <Card className="border-lagoon-200/80 bg-gradient-to-br from-white via-white to-lagoon-50/60 p-4">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            openWithAiPrompt(aiQuickPrompt);
+          }}
+          className="space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lagoon-600 text-white shadow-card">
+              <Icon name="sparkles" className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="text-sm font-semibold text-ink">Décrivez simplement ce que vous voulez automatiser</h3>
+                <Badge tone="info">Créé en brouillon</Badge>
+              </div>
+              <p className="mt-0.5 text-xs text-ink-500">
+                L’assistant IA construit le scénario complet pour vous, prêt à être testé avant publication.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <input
+              type="text"
+              value={aiQuickPrompt}
+              onChange={(e) => setAiQuickPrompt(e.target.value)}
+              placeholder="Ex. Quand un client demande un remboursement, poser 2 questions puis escalader au SAV…"
+              aria-label="Décrire le scénario souhaité"
+              className={cn(inputCls, 'flex-1 bg-white')}
+            />
+            <Button type="submit" variant="primary" disabled={!aiQuickPrompt.trim()} className="shrink-0">
+              <Icon name="sparkles" className="h-3.5 w-3.5" />
+              Générer avec l’IA
+            </Button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-2xs font-medium text-ink-500">Idées rapides :</span>
+            {AI_STARTER_PROMPTS.map((item) => (
+              <button
+                key={item.label}
+                type="button"
+                onClick={() => openWithAiPrompt(item.prompt)}
+                className="rounded-full border border-mist-300/90 bg-white px-2.5 py-1 text-2xs font-medium text-ink-700 shadow-card hover:border-lagoon-300 hover:bg-lagoon-50 hover:text-lagoon-700"
+              >
+                {item.label}
+              </button>
+            ))}
+          </div>
+        </form>
+      </Card>
 
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
@@ -665,7 +855,7 @@ export function WorkflowsPanel() {
             <Card key={wf.id} className="p-3 transition-colors hover:border-mist-400">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span
                       aria-hidden
                       className={cn(
@@ -675,11 +865,12 @@ export function WorkflowsPanel() {
                     />
                     <h3 className="truncate text-ui font-semibold text-ink">{wf.name}</h3>
                     <span className="text-2xs tabular-nums text-ink-500">
-                      · {wf.execution_count} exec
+                      · {wf.execution_count} {wf.execution_count > 1 ? 'déclenchements' : 'déclenchement'}
                     </span>
                   </div>
 
-                  <p className="truncate text-xs text-ink-500">{wf.description}</p>
+                  <p className="truncate text-xs font-medium text-ink-600">{summarizeRule(wf)}</p>
+                  {wf.description && <p className="truncate text-2xs text-ink-500">{wf.description}</p>}
                 </div>
 
                 {/* Boutons d'actions compacts */}
@@ -688,6 +879,7 @@ export function WorkflowsPanel() {
                     type="button"
                     size="sm"
                     onClick={() => {
+                      setInitialAiPrompt(undefined);
                       const exactMatch = visualWorkflows.find(
                         (v) => v.id === `vwf_${wf.id}` || v.id === wf.id || v.name === wf.name
                       );
@@ -701,7 +893,7 @@ export function WorkflowsPanel() {
                         {
                           id: triggerId,
                           type: 'trigger',
-                          title: `⚡ ${wf.name}`,
+                          title: wf.name,
                           position: { x: 420, y: 40 },
                           data: {
                             triggerType: wf.trigger,
@@ -717,7 +909,7 @@ export function WorkflowsPanel() {
                           nodes.push({
                             id: nodeId,
                             type: 'message',
-                            title: `💬 Message #${idx + 1}`,
+                            title: `Message #${idx + 1}`,
                             position: { x: 420, y: 180 + idx * 140 },
                             data: { message: act.payload }
                           });
@@ -725,7 +917,7 @@ export function WorkflowsPanel() {
                           nodes.push({
                             id: nodeId,
                             type: 'action',
-                            title: `🚀 ${act.type}`,
+                            title: act.type,
                             position: { x: 420, y: 180 + idx * 140 },
                             data: { actionType: act.type as any, actionPayload: act.payload }
                           });
@@ -750,12 +942,12 @@ export function WorkflowsPanel() {
                     }}
                   >
                     <Icon name="workflow" className="h-3.5 w-3.5" />
-                    Studio
+                    Éditeur visuel
                   </Button>
 
                   <Button type="button" size="sm" variant="ghost" onClick={() => setEditingWf(wf)}>
                     <Icon name="edit" className="h-3.5 w-3.5" />
-                    Éditer
+                    Formulaire
                   </Button>
 
                   <Button
@@ -763,21 +955,9 @@ export function WorkflowsPanel() {
                     size="sm"
                     variant="ghost"
                     onClick={() => duplicateWorkflow(wf)}
-                    title="Dupliquer le workflow"
+                    title="Dupliquer le scénario"
                   >
                     <Icon name="copy" className="h-3.5 w-3.5" />
-                    Dupliquer
-                  </Button>
-
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => exportSingleRule(wf)}
-                    title="Télécharger en fichier JSON"
-                  >
-                    <Icon name="download" className="h-3.5 w-3.5" />
-                    Exporter
                   </Button>
 
                   <button
@@ -791,7 +971,7 @@ export function WorkflowsPanel() {
                         : 'bg-mist-100 text-ink-600 hover:bg-mist-200'
                     )}
                   >
-                    {wf.enabled ? 'Actif' : 'Pause'}
+                    {wf.enabled ? 'En ligne' : 'Brouillon'}
                   </button>
 
                   <IconButton

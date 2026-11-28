@@ -19,6 +19,7 @@ import { Icon, type IconName } from '@/components/icons';
 
 interface FlowCanvasProps {
   workflow: VisualWorkflow;
+  initialAiPrompt?: string;
   onSave: (wf: VisualWorkflow) => void;
   onClose: () => void;
 }
@@ -34,7 +35,7 @@ const NODE_TYPE_META: Record<string, { icon: IconName; label: string }> = {
   end: { icon: 'check', label: 'Fin' }
 };
 
-export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasProps) {
+export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClose }: FlowCanvasProps) {
   const [workflow, setWorkflowState] = useState<VisualWorkflow>(initialWf);
 
   // ── HISTORIQUE UNDO / REDO ────────────────────────────────────────────────
@@ -116,11 +117,13 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
   const [simHoursMode, setSimHoursMode] = useState<'open' | 'closed'>('open');
 
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [quickAddParentId, setQuickAddParentId] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
 
   // ── ARCHITECTE IA ─────────────────────────────────────────────────────────
-  const [aiArchitectOpen, setAiArchitectOpen] = useState(false);
+  const [aiArchitectOpen, setAiArchitectOpen] = useState(Boolean(initialAiPrompt));
+  const initialAiTriggeredRef = useRef(false);
   const [aiMessages, setAiMessages] = useState<Array<{ role: 'user' | 'assistant'; content: string }>>([
     {
       role: 'assistant',
@@ -306,7 +309,10 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
     const textToSend = (overrideText || aiInput).trim();
     if (!textToSend || aiLoading) return;
 
-    const nextMessages = [...aiMessages, { role: 'user' as const, content: textToSend }];
+    const nextMessages: Array<{ role: 'user' | 'assistant'; content: string }> = [
+      ...aiMessages,
+      { role: 'user', content: textToSend }
+    ];
     setAiMessages(nextMessages);
     setAiInput('');
     setAiLoading(true);
@@ -339,6 +345,14 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
       setAiLoading(false);
     }
   }
+
+  // Lancement automatique de l'Assistant IA lorsqu'un prompt a été saisi depuis la page Workflows.
+  useEffect(() => {
+    if (!initialAiPrompt || initialAiTriggeredRef.current) return;
+    initialAiTriggeredRef.current = true;
+    void handleSendAiPrompt(initialAiPrompt);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialAiPrompt]);
 
   function applyGeneratedWorkflow() {
     if (!aiGeneratedWf) return;
@@ -519,6 +533,80 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
     setWorkflow((prev) => ({ ...prev, nodes: [...prev.nodes, newNode] }));
     setSelectedNodeId(id);
     setPaletteOpen(false);
+  }
+
+  /** Ajoute une étape directement reliée sous un bloc existant (mode guidé 1-clic). */
+  function addChildNode(parentId: string, type: FlowNodeType) {
+    const parent = workflow.nodes.find((n) => n.id === parentId);
+    if (!parent) return;
+
+    const now = Date.now();
+    const id = `node_${now}`;
+    const existingChildrenCount = workflow.edges.filter((e) => e.source === parentId).length;
+    const x = Math.max(20, parent.position.x + existingChildrenCount * 230);
+    const y = parent.position.y + 155;
+
+    let newNode: FlowNode;
+    if (type === 'message') {
+      newNode = {
+        id,
+        type: 'message',
+        title: 'Message',
+        position: { x, y },
+        data: { message: 'Bonjour ! Comment pouvons-nous vous aider ?' }
+      };
+    } else if (type === 'buttons') {
+      newNode = {
+        id,
+        type: 'buttons',
+        title: 'Question à choix',
+        position: { x, y },
+        data: {
+          question: 'Que souhaitez-vous faire ?',
+          options: [
+            { id: `opt_1_${now}`, label: 'Option 1' },
+            { id: `opt_2_${now}`, label: 'Option 2' }
+          ]
+        }
+      };
+    } else if (type === 'condition') {
+      newNode = {
+        id,
+        type: 'condition',
+        title: 'Horaires d’ouverture',
+        position: { x, y },
+        data: { conditionType: 'business_hours' }
+      };
+    } else {
+      newNode = {
+        id,
+        type: 'action',
+        title: 'Action',
+        position: { x, y },
+        data: { actionType: 'add_tag', actionPayload: 'Tag' }
+      };
+    }
+
+    let sourceHandle: string | undefined;
+    if (parent.type === 'condition') {
+      const hasTrue = workflow.edges.some((e) => e.source === parentId && e.sourceHandle === 'true');
+      sourceHandle = hasTrue ? 'false' : 'true';
+    }
+
+    const newEdge: FlowEdge = {
+      id: `edge_${parentId}_${id}`,
+      source: parentId,
+      ...(sourceHandle ? { sourceHandle } : {}),
+      target: id
+    };
+
+    setWorkflow((prev) => ({
+      ...prev,
+      nodes: [...prev.nodes, newNode],
+      edges: [...prev.edges, newEdge]
+    }));
+    setQuickAddParentId(null);
+    setSelectedNodeId(id);
   }
 
   function deleteNode(nodeId: string) {
@@ -761,29 +849,29 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             )}
           >
             <Icon name={diagnostics.length === 0 ? 'check' : 'alert'} className="h-3.5 w-3.5" />
-            <span>{diagnostics.length === 0 ? 'Valide' : `${diagnostics.length} issue(s)`}</span>
+            <span>{diagnostics.length === 0 ? 'Prêt' : `${diagnostics.length} à corriger`}</span>
           </button>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {/* Architecte IA */}
+          {/* Assistant IA */}
           <button
             type="button"
             onClick={() => setAiArchitectOpen(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-aurora-400/40 bg-aurora-500/15 px-2.5 py-1 text-2xs font-medium text-aurora-300 hover:bg-aurora-500/25 transition-colors"
           >
             <Icon name="sparkles" className="h-3.5 w-3.5" />
-            <span>Architecte IA</span>
+            <span>Assistant IA</span>
           </button>
 
-          {/* Aligner */}
+          {/* Réorganiser */}
           <button
             type="button"
             onClick={autoLayoutTree}
             className="hidden sm:inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition"
           >
             <Icon name="workflow" className="h-3.5 w-3.5" />
-            <span>Aligner</span>
+            <span>Réorganiser</span>
           </button>
 
           {/* Export / Import */}
@@ -791,8 +879,8 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             type="button"
             onClick={exportWorkflowJson}
             className="hidden lg:inline-flex rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xs text-white/70 hover:bg-white/10 hover:text-white"
-            title="Exporter JSON"
-            aria-label="Exporter en JSON"
+            title="Sauvegarder en fichier"
+            aria-label="Exporter le scénario"
           >
             <Icon name="download" className="h-3.5 w-3.5" />
           </button>
@@ -800,44 +888,49 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
             type="button"
             onClick={() => fileInputRef.current?.click()}
             className="hidden lg:inline-flex rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xs text-white/70 hover:bg-white/10 hover:text-white"
-            title="Importer JSON"
-            aria-label="Importer un JSON"
+            title="Importer un fichier"
+            aria-label="Importer un scénario"
           >
             <Icon name="upload" className="h-3.5 w-3.5" />
           </button>
 
-          {/* Ajouter Bloc */}
+          {/* Ajouter une étape */}
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
             className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition"
           >
             <Icon name="plus" className="h-3.5 w-3.5" />
-            <span>Bloc</span>
+            <span>Étape</span>
           </button>
 
           {/* Tester */}
           <button
             type="button"
             onClick={startSimulator}
+            title="Simuler le scénario sans impacter vos clients"
             className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-3 py-1 text-2xs font-medium text-white hover:bg-ink-700 transition-colors"
           >
             <Icon name="test" className="h-3.5 w-3.5" />
             <span>Tester</span>
           </button>
 
-          {/* Enregistrer */}
+          {/* Enregistrer / Publier avec garde-fou si problèmes détectés */}
           <button
             type="button"
             onClick={() => {
+              if (workflow.enabled && diagnostics.length > 0) {
+                setDiagnosticsOpen(true);
+                return;
+              }
               onSave(workflow);
-              setSaveFeedback('Enregistré !');
+              setSaveFeedback(workflow.enabled ? 'Scénario publié !' : 'Brouillon enregistré !');
               setTimeout(() => setSaveFeedback(null), 2000);
             }}
             className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-2xs font-semibold text-white hover:bg-lagoon-500 transition"
           >
             <Icon name="check" className="h-3.5 w-3.5" />
-            <span>{workflow.enabled ? 'Publier' : 'Sauver'}</span>
+            <span>{workflow.enabled ? 'Publier' : 'Enregistrer'}</span>
           </button>
         </div>
       </header>
@@ -1090,13 +1183,68 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
                     )}
                   </div>
 
-                  {/* Connecteur bas */}
-                  <div
-                    className={cn(
-                      'absolute -bottom-1.5 left-1/2 -translate-x-1/2 flex items-center justify-center h-3 w-3 rounded-full border border-ink-900 ',
-                      isVisited ? 'bg-lagoon-500' : 'bg-aurora-500'
-                    )}
-                  />
+                  {/* Connecteur bas + bouton « + » contextuel pour ajouter l'étape suivante déjà reliée */}
+                  {node.type !== 'buttons' ? (
+                    <div className="absolute -bottom-3 left-1/2 -translate-x-1/2 z-30">
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setQuickAddParentId((curr) => (curr === node.id ? null : node.id));
+                        }}
+                        title="Ajouter l’étape suivante reliée à ce bloc"
+                        aria-label="Ajouter l’étape suivante"
+                        className={cn(
+                          'flex h-6 w-6 items-center justify-center rounded-full border-2 border-ink-900 text-white shadow-card transition-colors',
+                          quickAddParentId === node.id
+                            ? 'bg-lagoon-500 ring-2 ring-lagoon-300/60'
+                            : isVisited
+                              ? 'bg-lagoon-600 hover:bg-lagoon-500'
+                              : 'bg-aurora-600 hover:bg-aurora-500'
+                        )}
+                      >
+                        <Icon name="plus" className="h-3 w-3" strokeWidth={2.5} />
+                      </button>
+
+                      {quickAddParentId === node.id && (
+                        <div
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => e.stopPropagation()}
+                          className="canvas-ui absolute left-1/2 top-7 z-40 w-44 -translate-x-1/2 animate-pop-in rounded-xl border border-white/15 bg-ink-900/95 p-1.5 shadow-panel backdrop-blur-xl"
+                        >
+                          <p className="px-2 py-1 text-[10px] font-semibold uppercase tracking-wider text-white/50">
+                            Étape suivante
+                          </p>
+                          {(
+                            [
+                              { type: 'message', icon: 'send', label: 'Envoyer un message' },
+                              { type: 'buttons', icon: 'pointer', label: 'Proposer des choix' },
+                              { type: 'condition', icon: 'clock', label: 'Tester les horaires' },
+                              { type: 'action', icon: 'workflow', label: 'Lancer une action' }
+                            ] as const
+                          ).map((item) => (
+                            <button
+                              key={item.type}
+                              type="button"
+                              onClick={() => addChildNode(node.id, item.type)}
+                              className="flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-2xs font-medium text-white/90 hover:bg-white/10"
+                            >
+                              <Icon name={item.icon} className="h-3.5 w-3.5 shrink-0 text-aurora-300" />
+                              <span>{item.label}</span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div
+                      className={cn(
+                        'absolute -bottom-1.5 left-1/2 -translate-x-1/2 flex items-center justify-center h-3 w-3 rounded-full border border-ink-900 ',
+                        isVisited ? 'bg-lagoon-500' : 'bg-aurora-500'
+                      )}
+                    />
+                  )}
                 </div>
               );
             })}
@@ -1732,7 +1880,7 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2 border-t border-white/10">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-white/10">
               <button
                 type="button"
                 onClick={() => setDiagnosticsOpen(false)}
@@ -1740,19 +1888,35 @@ export function FlowCanvas({ workflow: initialWf, onSave, onClose }: FlowCanvasP
               >
                 Fermer
               </button>
+              {diagnostics.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const draft = { ...workflow, enabled: false };
+                    setWorkflow(draft);
+                    onSave(draft);
+                    setDiagnosticsOpen(false);
+                    setSaveFeedback('Enregistré en brouillon.');
+                    setTimeout(() => setSaveFeedback(null), 2500);
+                  }}
+                  className="rounded-xl border border-sun-500/40 bg-sun-500/15 px-3 py-1.5 text-xs font-semibold text-sun-300 hover:bg-sun-500/25 transition"
+                >
+                  Sauver en brouillon
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
                   setWorkflow({ ...workflow, enabled: true });
                   onSave({ ...workflow, enabled: true });
                   setDiagnosticsOpen(false);
-                  setSaveFeedback('Workflow publié et actif !');
+                  setSaveFeedback('Scénario publié et actif !');
                   setTimeout(() => setSaveFeedback(null), 2500);
                 }}
                 disabled={!workflow.nodes.some((n) => n.type === 'trigger')}
-                className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white  hover:bg-lagoon-500 transition disabled:opacity-50"
+                className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-500 transition disabled:opacity-50"
               >
-                Publier le workflow &rarr;
+                {diagnostics.length > 0 ? 'Publier quand même →' : 'Publier le scénario →'}
               </button>
             </div>
           </div>

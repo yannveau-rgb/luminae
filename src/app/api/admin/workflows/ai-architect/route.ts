@@ -64,7 +64,7 @@ Si le workflow est prêt à être généré :
   "workflow": {
     "name": "Titre du workflow (avec émoji)",
     "description": "Description concise de l'objectif",
-    "enabled": true,
+    "enabled": false,
     "nodes": [
       {
         "id": "node_trigger",
@@ -141,6 +141,8 @@ Veille à ce que chaque option de bouton et chaque nœud soit correctement reli�
       // Calculer les positions (x, y) en arbre propre
       const wf = parsed.workflow as VisualWorkflow;
       wf.id = `vwf_${Date.now()}`;
+      // Toujours créé en brouillon pour permettre à l'utilisateur de tester avant de publier.
+      wf.enabled = false;
       wf.execution_count = 0;
       wf.last_executed_at = null;
 
