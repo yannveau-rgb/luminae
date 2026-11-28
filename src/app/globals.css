@@ -5,6 +5,12 @@
 :root {
   /* Accent du widget — surchargé à la volée par bot_settings.accent_color */
   --accent: #0B7A6E;
+  /* Courbes de mouvement inspirées de UI Moments (press rapide, retour élastique) */
+  --moment-spring: cubic-bezier(0.3, 1.45, 0.5, 1);
+  --moment-return: cubic-bezier(0.2, 0.9, 0.34, 1.16);
+  --moment-press: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --moment-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --moment-press-ms: 55ms;
 }
 
 html,
@@ -77,6 +83,184 @@ body {
   .liquid-glass { background: rgba(255, 255, 255, 0.97); }
   .liquid-glass-ink { background: #0c1b2a; }
 }
+
+/* ── Boutons « UI Moments » ──────────────────────────────────────────────────
+   Inspirés de guanmo-ai/ui-moments : pression tactile instantanée (55 ms),
+   retour élastique (--moment-return), relief spéculaire subtil et balayage
+   lumineux sur les actions principales. */
+.btn-moment {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+}
+
+.btn-moment-primary {
+  background: linear-gradient(180deg, #0e8c7d 0%, #0b7a6e 100%);
+  color: #ffffff;
+  border: 1px solid rgba(10, 110, 98, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(8, 22, 36, 0.14),
+    0 6px 16px -6px rgba(11, 122, 110, 0.44);
+}
+.btn-moment-primary::after,
+.btn-moment-danger::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    110deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.18) 48%,
+    transparent 74%
+  );
+  transform: translateX(-120%);
+  transition: transform 560ms var(--moment-ease);
+}
+
+.btn-moment-secondary {
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafb 100%);
+  color: #1d3a53;
+  border: 1px solid #dce5eb;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 1px 2px rgba(8, 22, 36, 0.05),
+    0 3px 10px -4px rgba(8, 22, 36, 0.06);
+}
+
+.btn-moment-ghost {
+  color: #2c4e6c;
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+.btn-moment-danger {
+  background: linear-gradient(180deg, #e25c4a 0%, #c7452f 100%);
+  color: #ffffff;
+  border: 1px solid rgba(199, 69, 47, 0.9);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    0 1px 2px rgba(8, 22, 36, 0.14),
+    0 6px 16px -6px rgba(199, 69, 47, 0.42);
+}
+
+.btn-moment-danger-ghost {
+  color: #c7452f;
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+.btn-moment-icon {
+  position: relative;
+}
+.btn-moment-icon svg {
+  transition: transform 260ms var(--moment-spring);
+}
+
+/* Micro-interaction « Paper Plane » (envoi) et flèche directionnelle */
+.btn-moment-send svg {
+  transition: transform 320ms var(--moment-spring);
+}
+.btn-moment-arrow svg {
+  transition: transform 280ms var(--moment-spring);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .btn-moment-primary:not(:disabled):hover {
+    background: linear-gradient(180deg, #0d8274 0%, #0a6e62 100%);
+    translate: 0 -1px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      0 2px 4px rgba(8, 22, 36, 0.16),
+      0 10px 22px -6px rgba(11, 122, 110, 0.52);
+  }
+  .btn-moment-primary:not(:disabled):hover::after,
+  .btn-moment-danger:not(:disabled):hover::after {
+    transform: translateX(120%);
+  }
+
+  .btn-moment-secondary:not(:disabled):hover {
+    background: #ffffff;
+    border-color: #c3d1db;
+    color: #0f2233;
+    translate: 0 -0.5px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.95),
+      0 2px 4px rgba(8, 22, 36, 0.06),
+      0 8px 18px -6px rgba(8, 22, 36, 0.12);
+  }
+
+  .btn-moment-ghost:not(:disabled):hover {
+    background: rgba(233, 239, 243, 0.78);
+    color: #0f2233;
+  }
+
+  .btn-moment-danger:not(:disabled):hover {
+    background: linear-gradient(180deg, #e86958 0%, #c7452f 100%);
+    translate: 0 -1px;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      0 2px 4px rgba(8, 22, 36, 0.16),
+      0 10px 22px -6px rgba(199, 69, 47, 0.5);
+  }
+
+  .btn-moment-danger-ghost:not(:disabled):hover {
+    background: #fdf2f0;
+    border-color: rgba(240, 162, 148, 0.45);
+  }
+
+  .btn-moment-icon:not(:disabled):hover svg {
+    transform: scale(1.08);
+  }
+
+  .btn-moment-send:not(:disabled):hover svg {
+    transform: translate(1.5px, -1px) rotate(-6deg);
+  }
+  .btn-moment-arrow:not(:disabled):hover svg {
+    transform: translateX(2.5px);
+  }
+}
+
+.btn-moment-primary:not(:disabled):active,
+.btn-moment-secondary:not(:disabled):active,
+.btn-moment-danger:not(:disabled):active {
+  translate: 0 0;
+}
+
+/* Mode sombre (« Lumen Nocturne ») pour les boutons UI Moments */
+html.dark .btn-moment-secondary {
+  background: linear-gradient(180deg, #163148 0%, #112639 100%);
+  color: #dbe7f3;
+  border-color: rgba(159, 180, 200, 0.22);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 1px 3px rgba(0, 0, 0, 0.35);
+}
+html.dark .btn-moment-ghost {
+  color: #b4c8dc;
+}
+html.dark .btn-moment-danger-ghost {
+  color: #f0a294;
+}
+@media (hover: hover) and (pointer: fine) {
+  html.dark .btn-moment-secondary:not(:disabled):hover {
+    background: linear-gradient(180deg, #1b3b56 0%, #132c42 100%);
+    border-color: rgba(159, 180, 200, 0.34);
+    color: #ffffff;
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.12),
+      0 6px 18px -6px rgba(0, 0, 0, 0.55);
+  }
+  html.dark .btn-moment-ghost:not(:disabled):hover {
+    background: rgba(159, 180, 200, 0.14);
+    color: #ffffff;
+  }
+  html.dark .btn-moment-danger-ghost:not(:disabled):hover {
+    background: rgba(226, 92, 74, 0.16);
+    border-color: rgba(240, 162, 148, 0.25);
+  }
+}
 }
 
 /* Navigation : profondeur d'eau nocturne, lumière venue du haut. */
@@ -146,23 +330,63 @@ html.dark body {
 html.dark .bg-mist-100,
 html.dark .bg-mist,
 html.dark .bg-mist-50,
-html.dark .bg-mist-50\/50 {
+html.dark .bg-mist-50\/50,
+html.dark .bg-mist-50\/70,
+html.dark .bg-mist-50\/80 {
   background-color: #081624;
 }
+html.dark .bg-mist-200,
+html.dark .bg-mist-200\/70,
+html.dark .bg-mist-200\/60 {
+  background-color: #13293d;
+}
 html.dark .bg-white,
-html.dark .bg-white\/90 {
+html.dark .bg-white\/95,
+html.dark .bg-white\/90,
+html.dark .bg-white\/80 {
   background-color: #0c1b2a;
+}
+html.dark .liquid-glass {
+  background: rgba(12, 27, 42, 0.85);
+  border-color: rgba(159, 180, 200, 0.18);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 10px 30px -14px rgba(0, 0, 0, 0.55);
+}
+html.dark .bg-lagoon-50,
+html.dark .bg-lagoon-50\/70,
+html.dark .bg-lagoon-50\/80 {
+  background-color: rgba(14, 140, 125, 0.16);
+}
+html.dark .bg-aurora-100,
+html.dark .bg-aurora-100\/40,
+html.dark .bg-aurora-100\/60 {
+  background-color: rgba(47, 198, 212, 0.14);
+}
+html.dark .bg-sun-50,
+html.dark .bg-sun-100,
+html.dark .bg-sun-100\/60 {
+  background-color: rgba(245, 158, 11, 0.14);
+}
+html.dark .bg-coral-50 {
+  background-color: rgba(239, 68, 68, 0.14);
+}
+html.dark .bg-jade-50 {
+  background-color: rgba(16, 185, 129, 0.14);
 }
 html.dark .caustic-canvas {
   background: radial-gradient(circle at 20% 0%, rgba(14, 140, 125, 0.14), transparent 55%), #081624;
 }
+html.dark .border-mist-100,
 html.dark .border-mist-200,
 html.dark .border-mist-300,
 html.dark .border-mist-300\/70,
 html.dark .border-mist-300\/80 {
   border-color: rgba(159, 180, 200, 0.16);
 }
-html.dark .text-ink {
+html.dark .text-ink,
+html.dark .text-ink-900,
+html.dark .text-ink-800 {
   color: #eef4fa;
 }
 html.dark .text-ink-700,
@@ -192,4 +416,55 @@ html.dark select {
 button,
 a {
   -webkit-tap-highlight-color: transparent;
+}
+
+/* Physique tactile universelle (UI Moments) sur tous les boutons du projet :
+   pression instantanée (55 ms) et retour élastique sur `scale` (qui se compose
+   sans jamais écraser les `transform` Tailwind comme `-translate-y-1/2`). */
+button:not(:disabled):not([aria-disabled='true']):not([role='switch']):not([data-no-moment]) {
+  cursor: pointer;
+  transition:
+    scale 280ms var(--moment-return),
+    translate 220ms var(--moment-ease),
+    transform 220ms var(--moment-ease),
+    background-color 160ms var(--moment-ease),
+    border-color 160ms var(--moment-ease),
+    color 160ms var(--moment-ease),
+    box-shadow 220ms var(--moment-ease),
+    opacity 160ms var(--moment-ease);
+}
+
+button:not(:disabled):not([aria-disabled='true']):not([role='switch']):not([data-no-moment]):active {
+  scale: 0.965;
+  transition:
+    scale var(--moment-press-ms) var(--moment-press),
+    translate var(--moment-press-ms) var(--moment-press),
+    background-color 120ms var(--moment-ease),
+    border-color 120ms var(--moment-ease),
+    color 120ms var(--moment-ease),
+    box-shadow 120ms var(--moment-ease),
+    opacity var(--moment-press-ms) var(--moment-press);
+}
+
+.btn-moment-icon:not(:disabled):not([aria-disabled='true']):active {
+  scale: 0.92;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --moment-press-ms: 0ms;
+  }
+  button:active,
+  .btn-moment-icon:active {
+    scale: 1 !important;
+  }
+  .btn-moment-primary:hover,
+  .btn-moment-secondary:hover,
+  .btn-moment-danger:hover {
+    translate: none !important;
+  }
+  .btn-moment-primary::after,
+  .btn-moment-danger::after {
+    display: none;
+  }
 }

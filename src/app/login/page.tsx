@@ -309,7 +309,7 @@ export default function LoginPage() {
                     onClick={() => setShowPassword((s) => !s)}
                     aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
                     title={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-mist-300 transition hover:bg-white/10 hover:text-white"
+                    className="btn-moment-icon absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-mist-300 hover:bg-white/10 hover:text-white"
                   >
                     {showPassword ? (
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -336,7 +336,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-lagoon-600 py-3 text-sm font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                className="btn-moment btn-moment-primary btn-moment-arrow flex w-full items-center justify-center gap-2 rounded-xl py-3 text-sm font-semibold disabled:opacity-50"
               >
                 {busy ? (
                   <>
@@ -385,7 +385,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={busy}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-aurora-500 py-3 text-sm font-semibold text-ink-950 shadow-glow-sm transition hover:bg-aurora-400 disabled:opacity-50"
+                className="btn-moment flex w-full items-center justify-center gap-2 rounded-xl bg-aurora-500 py-3 text-sm font-semibold text-ink-950 shadow-glow-sm hover:bg-aurora-400 disabled:opacity-50"
               >
                 {busy ? 'Envoi en cours…' : '✨ Envoyer le lien de connexion'}
               </button>
@@ -422,7 +422,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full rounded-xl bg-lagoon-600 py-3 text-sm font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-50"
+                className="btn-moment btn-moment-primary w-full rounded-xl py-3 text-sm font-semibold disabled:opacity-50"
               >
                 {busy ? 'Envoi…' : 'Envoyer le lien de réinitialisation'}
               </button>
@@ -463,9 +463,19 @@ export default function LoginPage() {
                     type="button"
                     onClick={() => setShowNewPassword((s) => !s)}
                     aria-label={showNewPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-mist-300 transition hover:bg-white/10 hover:text-white"
+                    className="btn-moment-icon absolute right-2.5 top-1/2 -translate-y-1/2 rounded-lg p-1.5 text-mist-300 hover:bg-white/10 hover:text-white"
                   >
-                    {showNewPassword ? '🙈' : '👁️'}
+                    {showNewPassword ? (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                        <line x1="1" y1="1" x2="23" y2="23" />
+                      </svg>
+                    ) : (
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                        <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                        <circle cx="12" cy="12" r="3" />
+                      </svg>
+                    )}
                   </button>
                 </div>
               </div>
@@ -479,7 +489,7 @@ export default function LoginPage() {
               <button
                 type="submit"
                 disabled={busy || newPassword.length < 8}
-                className="w-full rounded-xl bg-lagoon-600 py-3 text-sm font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-50"
+                className="btn-moment btn-moment-primary w-full rounded-xl py-3 text-sm font-semibold disabled:opacity-50"
               >
                 {busy ? 'Enregistrement…' : 'Mettre à jour et accéder à l’inbox →'}
               </button>
@@ -488,25 +498,33 @@ export default function LoginPage() {
         </div>
 
         {/* Réassurance Souveraineté & RGPD */}
-        <div className="mt-6 flex flex-col items-center justify-center gap-1 text-center text-[11px] text-mist-400">
+        <div className="mt-6 flex flex-col items-center justify-center gap-1 text-center text-2xs text-mist-400">
           <p className="flex items-center gap-1.5 font-medium text-mist-300">
             <span>🇫🇷</span>
-            <span>Plateforme 100% Souveraine Made in France</span>
+            <span>Plateforme Souveraine Made in France</span>
             <span>·</span>
             <span>🔒 Conforme RGPD &amp; CNIL</span>
           </p>
-          <p className="text-[10.5px] text-mist-400">
-            Données chiffrées hébergées exclusivement en Union Européenne.
+          <p className="text-2xs text-mist-400">
+            Données chiffrées hébergées en Union Européenne.
           </p>
         </div>
 
-        {/* Retour Accueil */}
-        <p className="mt-5 text-center text-xs text-mist-400">
-          <Link href="/" className="inline-flex items-center gap-1.5 transition hover:text-aurora-300">
+        {/* Liens publics utiles (Centre d'aide, Confidentialité, Mentions légales) */}
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-3 text-center text-xs text-mist-400">
+          <Link href="/aide" className="inline-flex items-center gap-1.5 transition hover:text-aurora-300">
             <span>←</span>
-            <span>Retour à l’accueil</span>
+            <span>Centre d’aide</span>
           </Link>
-        </p>
+          <span aria-hidden className="text-white/20">·</span>
+          <Link href="/confidentialite" className="transition hover:text-aurora-300">
+            Confidentialité &amp; RGPD
+          </Link>
+          <span aria-hidden className="text-white/20">·</span>
+          <Link href="/mentions-legales" className="transition hover:text-aurora-300">
+            Mentions légales
+          </Link>
+        </div>
       </div>
     </main>
   );

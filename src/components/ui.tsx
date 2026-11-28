@@ -22,17 +22,17 @@ export const textareaCls = cn(inputCls, 'min-h-[76px] resize-y leading-relaxed')
 
 export const selectCls = cn(inputCls, 'cursor-pointer pr-8');
 
-// L'enfoncement de 1 px au clic donne le retour tactile sans animation lourde.
+// Pression tactile instantanée et retour élastique inspirés de UI Moments
+// (styles de relief, balayage lumineux et courbe ressort dans globals.css).
 const buttonBase =
-  'inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium transition duration-150 ease-out-soft active:translate-y-px disabled:pointer-events-none disabled:opacity-50';
+  'btn-moment inline-flex select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-lg font-medium disabled:pointer-events-none disabled:opacity-50';
 
 const buttonVariants = {
-  // Le liseré clair en haut donne au bouton principal un léger relief.
-  primary: 'bg-lagoon-600 text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_1px_2px_rgba(8,22,36,0.14)] hover:bg-lagoon-700',
-  secondary: 'border border-mist-300 bg-white text-ink-700 shadow-card hover:border-mist-400 hover:bg-mist-50 hover:text-ink',
-  ghost: 'text-ink-600 hover:bg-mist-200/70 hover:text-ink',
-  danger: 'bg-coral-600 text-white shadow-card hover:bg-coral-500',
-  dangerGhost: 'text-coral-600 hover:bg-coral-50'
+  primary: 'btn-moment-primary',
+  secondary: 'btn-moment-secondary',
+  ghost: 'btn-moment-ghost',
+  danger: 'btn-moment-danger',
+  dangerGhost: 'btn-moment-danger-ghost'
 } as const;
 
 const buttonSizes = {
@@ -91,7 +91,7 @@ export function IconButton({
       aria-label={label}
       title={props.title ?? label}
       className={cn(
-        'inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-500 transition duration-150 ease-out-soft hover:bg-mist-200/70 hover:text-ink active:translate-y-px disabled:opacity-40',
+        'btn-moment-icon inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-ink-500 hover:bg-mist-200/70 hover:text-ink disabled:opacity-40',
         className
       )}
     >
@@ -263,14 +263,14 @@ export function Switch({
         disabled={disabled}
         onClick={() => onChange(!checked)}
         className={cn(
-          'relative mt-0.5 h-5 w-9 shrink-0 rounded-full transition-colors duration-200 ease-out-soft disabled:opacity-50',
-          checked ? 'bg-lagoon-600' : 'bg-mist-400'
+          'group relative mt-0.5 h-5 w-9 shrink-0 rounded-full shadow-inner transition-colors duration-300 ease-out-soft disabled:opacity-50',
+          checked ? 'bg-lagoon-600' : 'bg-mist-400 hover:bg-mist-500'
         )}
       >
         <span
           className={cn(
-            'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all duration-200 ease-out-soft',
-            checked ? 'left-[18px]' : 'left-0.5'
+            'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all duration-300 ease-spring group-hover:ring-4 group-hover:ring-lagoon-500/15 group-active:w-5',
+            checked ? 'left-[18px] group-active:left-[14px]' : 'left-0.5'
           )}
         />
       </button>
@@ -542,7 +542,25 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === 'Escape') onCloseRef.current();
+      if (e.key === 'Escape') {
+        onCloseRef.current();
+        return;
+      }
+      if (e.key === 'Tab' && panelRef.current) {
+        const focusables = panelRef.current.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        );
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     }
     document.addEventListener('keydown', onKey);
     const previous = document.body.style.overflow;
@@ -612,8 +630,10 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(t.key)}
             className={cn(
-              'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium transition duration-150 ease-out-soft',
-              active ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
+              'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium',
+              active
+                ? 'bg-white text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(8,22,36,0.08)]'
+                : 'text-ink-500 hover:bg-white/50 hover:text-ink'
             )}
           >
             {t.label}

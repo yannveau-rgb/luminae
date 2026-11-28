@@ -69,7 +69,9 @@ const config: Config = {
         metric: ['1.75rem', { lineHeight: '2rem', letterSpacing: '-0.025em' }]
       },
       transitionTimingFunction: {
-        'out-soft': 'cubic-bezier(0.2, 0.8, 0.25, 1)'
+        'out-soft': 'cubic-bezier(0.2, 0.8, 0.25, 1)',
+        spring: 'cubic-bezier(0.3, 1.45, 0.5, 1)',
+        return: 'cubic-bezier(0.2, 0.9, 0.34, 1.16)'
       },
       colors: {
         ink: {

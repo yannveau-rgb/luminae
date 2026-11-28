@@ -972,7 +972,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 onClick={() => submit(true)}
                 disabled={sending || (empty && attachments.length === 0)}
                 title="Envoyer et marquer la conversation comme résolue (Ctrl+Maj+Entrée)"
-                className="hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 transition-colors hover:bg-lagoon-100 disabled:opacity-40 lg:flex"
+                className="btn-moment hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-40 lg:flex"
               >
                 <Icon name="check" className="h-3.5 w-3.5" />
                 <span>Envoyer &amp; résoudre</span>
@@ -984,8 +984,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               onClick={() => submit(false)}
               disabled={sending || (empty && attachments.length === 0)}
               className={cn(
-                'flex h-8 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold text-white shadow-card transition-colors active:translate-y-px disabled:opacity-40',
-                noteMode ? 'bg-sun-600 hover:bg-sun-700' : 'bg-lagoon-600 hover:bg-lagoon-700'
+                'btn-moment flex h-8 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold disabled:opacity-40',
+                noteMode
+                  ? 'bg-sun-600 text-white shadow-card hover:bg-sun-700'
+                  : 'btn-moment-primary btn-moment-send'
               )}
             >
               {sending ? (
@@ -1045,14 +1047,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <button
                 type="button"
                 onClick={() => setLinkDialogOpen(false)}
-                className="h-8 rounded-lg border border-mist-300 px-3 text-xs font-medium text-ink-700 hover:bg-mist-50"
+                className="btn-moment btn-moment-secondary h-8 rounded-lg px-3 text-xs font-medium"
               >
                 Annuler
               </button>
               <button
                 type="submit"
                 disabled={!linkUrl.trim() || !/^https?:\/\//i.test(linkUrl.trim())}
-                className="h-8 rounded-lg bg-lagoon-600 px-3 text-xs font-medium text-white shadow-card hover:bg-lagoon-700 disabled:opacity-40"
+                className="btn-moment btn-moment-primary h-8 rounded-lg px-3 text-xs font-medium disabled:opacity-40"
               >
                 Insérer le lien
               </button>
@@ -1083,7 +1085,7 @@ function ToolButton({ label, onClick, children }: { label: string; onClick: () =
       aria-label={label}
       onMouseDown={(e) => e.preventDefault()}
       onClick={onClick}
-      className="flex h-8 min-w-8 items-center justify-center rounded-md px-1.5 text-sm text-ink-600 transition-colors hover:bg-mist-100 hover:text-ink"
+      className="btn-moment-icon flex h-8 min-w-8 items-center justify-center rounded-lg px-1.5 text-sm text-ink-600 hover:bg-mist-100 hover:text-ink"
     >
       {children}
     </button>

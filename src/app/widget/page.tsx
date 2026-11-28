@@ -235,18 +235,19 @@ export default function WidgetPage() {
     statusRef.current = status;
   }, [status]);
 
-  // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing).
+  // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing / Diagnostic).
   useEffect(() => {
-    if (!rgpdModalOpen && !cobrowseModalOpen) return;
+    if (!rgpdModalOpen && !cobrowseModalOpen && !diagModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (rgpdModalOpen && !rgpdBusy) setRgpdModalOpen(false);
         if (cobrowseModalOpen && !cobrowseBusy) setCobrowseModalOpen(false);
+        if (diagModalOpen && !diagBusy) setDiagModalOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [rgpdModalOpen, rgpdBusy, cobrowseModalOpen, cobrowseBusy]);
+  }, [rgpdModalOpen, rgpdBusy, cobrowseModalOpen, cobrowseBusy, diagModalOpen, diagBusy]);
 
   // Libère le micro et le MediaRecorder si le widget est démonté en cours d'enregistrement.
   useEffect(() => {
@@ -648,9 +649,11 @@ export default function WidgetPage() {
             setStreamingBotText('');
           }
           if (msg.sender === 'agent' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-            try {
-              channel?.send({ type: 'broadcast', event: 'visitor:read', payload: { at: new Date().toISOString() } });
-            } catch {}
+            fetch('/api/widget/read', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: tokenRef.current, conversationId })
+            }).catch(() => {});
           }
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
@@ -769,9 +772,11 @@ export default function WidgetPage() {
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
           if (st === 'SUBSCRIBED' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-            try {
-              channel?.send({ type: 'broadcast', event: 'visitor:read', payload: { at: new Date().toISOString() } });
-            } catch {}
+            fetch('/api/widget/read', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ token: tokenRef.current, conversationId })
+            }).catch(() => {});
           }
         });
     })();
@@ -1061,6 +1066,7 @@ export default function WidgetPage() {
   async function submitRgpdRequest() {
     if (rgpdBusy) return;
     setRgpdBusy(true);
+    setActionError(null);
     try {
       const res = await fetch('/api/widget/erase-request', {
         method: 'POST',
@@ -1074,10 +1080,10 @@ export default function WidgetPage() {
       if (res.ok) {
         setRgpdSent(true);
       } else {
-        alert(data.error || 'Erreur lors de la demande.');
+        setActionError(data.error || 'Erreur lors de la demande.');
       }
     } catch {
-      alert('Impossible de contacter le serveur.');
+      setActionError('Impossible de contacter le serveur.');
     }
     setRgpdBusy(false);
   }
@@ -1139,7 +1145,7 @@ export default function WidgetPage() {
 
   const statusLine =
     status === 'bot'
-      ? 'En ligne'
+      ? 'Assistant IA · En ligne'
       : status === 'waiting'
         ? 'Conseiller notifié'
         : status === 'assigned'
@@ -1175,7 +1181,7 @@ export default function WidgetPage() {
           <p className="text-xs text-ink-500">Vérifiez votre connexion Internet puis réessayez.</p>
           <button
             onClick={() => window.location.reload()}
-            className="mt-2 rounded-xl bg-lagoon-600 px-5 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
+            className="btn-moment btn-moment-primary mt-2 rounded-xl px-5 py-2.5 text-xs font-semibold"
           >
             Réessayer
           </button>
@@ -1253,7 +1259,7 @@ export default function WidgetPage() {
             onClick={() => setSoundMuted((m) => !m)}
             aria-label={soundMuted ? 'Activer le son' : 'Couper le son'}
             title={soundMuted ? 'Activer le son' : 'Couper le son'}
-            className="flex h-8 w-8 items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white"
+            className="btn-moment-icon flex h-8 w-8 items-center justify-center rounded-full text-white/80 hover:bg-white/15 hover:text-white"
           >
             {soundMuted ? (
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -1270,7 +1276,7 @@ export default function WidgetPage() {
             onClick={restartConversation}
             aria-label="Nouvelle conversation"
             title="Nouvelle conversation"
-            className="flex h-8 w-8 items-center justify-center rounded-full text-white/80 transition hover:bg-white/15 hover:text-white"
+            className="btn-moment-icon flex h-8 w-8 items-center justify-center rounded-full text-white/80 hover:bg-white/15 hover:text-white"
           >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21.5 2v6h-6M21.34 15.57a10 10 0 1 1-.57-8.38l5.67-5.67" />
@@ -1282,7 +1288,7 @@ export default function WidgetPage() {
               onClick={() => postToParent({ type: 'luminae:close' })}
               aria-label="Fermer le chat"
               title="Fermer"
-              className="flex h-8 w-8 items-center justify-center rounded-full text-white/85 transition hover:bg-white/15 hover:text-white"
+              className="btn-moment-icon flex h-8 w-8 items-center justify-center rounded-full text-white/85 hover:bg-white/15 hover:text-white"
             >
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
                 <path d="M18 6L6 18M6 6l12 12" />
@@ -1370,6 +1376,7 @@ export default function WidgetPage() {
                   value={prechatName}
                   onChange={(e) => setPrechatName(e.target.value)}
                   placeholder="Votre prénom *"
+                  aria-label="Votre prénom"
                   className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
                 />
               )}
@@ -1382,6 +1389,7 @@ export default function WidgetPage() {
                   value={prechatEmail}
                   onChange={(e) => setPrechatEmail(e.target.value)}
                   placeholder="Votre adresse e-mail *"
+                  aria-label="Votre adresse e-mail"
                   className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
                 />
               )}
@@ -1394,6 +1402,7 @@ export default function WidgetPage() {
                   value={prechatCompany}
                   onChange={(e) => setPrechatCompany(e.target.value)}
                   placeholder="Société / Organisation *"
+                  aria-label="Société ou organisation"
                   className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
                 />
               )}
@@ -1406,6 +1415,7 @@ export default function WidgetPage() {
                   value={prechatPhone}
                   onChange={(e) => setPrechatPhone(e.target.value)}
                   placeholder="Téléphone *"
+                  aria-label="Numéro de téléphone"
                   className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
                 />
               )}
@@ -1418,6 +1428,7 @@ export default function WidgetPage() {
                   value={prechatSubject}
                   onChange={(e) => setPrechatSubject(e.target.value)}
                   placeholder="Objet de votre demande *"
+                  aria-label="Objet de votre demande"
                   className="w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 py-1.5 text-xs outline-none focus:border-lagoon-400 focus:bg-white"
                 />
               )}
@@ -1716,6 +1727,7 @@ export default function WidgetPage() {
         onCloseSpeedTest={() => setSpeedTestOpen(false)}
         quickAssist={quickAssist}
         onCloseQuickAssist={() => setQuickAssist(null)}
+        onPostToParent={postToParent}
       />
 
       {/* ── Bandeau Co-browsing actif (intégré dans le flux au-dessus du composeur) ── */}
@@ -1821,6 +1833,8 @@ export default function WidgetPage() {
                     <button
                       key={s.val}
                       type="button"
+                      aria-label={`Note ${s.val} sur 5 — ${s.label}`}
+                      aria-pressed={csatRating === s.val}
                       onClick={() => {
                         setCsatRating(s.val);
                         if (s.val >= 4) {
@@ -1834,7 +1848,7 @@ export default function WidgetPage() {
                       )}
                     >
                       <span className="text-lg">{s.emoji}</span>
-                      <span className="text-[9.5px] font-bold text-ink-600">{s.val}</span>
+                      <span className="text-2xs font-bold text-ink-600">{s.val}</span>
                     </button>
                   ))}
                 </div>
@@ -1934,7 +1948,7 @@ export default function WidgetPage() {
             disabled={uploadingFile || sending || pendingAttachments.length >= 3}
             aria-label="Joindre un fichier"
             title="Joindre une image ou un document (max 5 Mo)"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-mist-300 bg-white text-ink-500 transition hover:bg-mist hover:text-ink disabled:opacity-40"
+            className="btn-moment-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-mist-300 bg-white text-ink-500 shadow-card hover:border-mist-400 hover:bg-mist-50 hover:text-ink disabled:opacity-40"
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
               <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
@@ -1988,10 +2002,10 @@ export default function WidgetPage() {
                   : 'Dicter un message à la voix (IA)'
             }
             className={cn(
-              'flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition disabled:opacity-50',
+              'btn-moment-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border shadow-card disabled:opacity-50',
               isRecording
                 ? 'border-coral-500 bg-coral-50 text-coral-600 animate-pulse shadow-sm'
-                : 'border-mist-300 bg-white text-ink-500 hover:bg-mist hover:text-ink'
+                : 'border-mist-300 bg-white text-ink-500 hover:border-mist-400 hover:bg-mist-50 hover:text-ink'
             )}
           >
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -2011,7 +2025,7 @@ export default function WidgetPage() {
               uploadingFile
             }
             aria-label="Envoyer le message"
-            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow-bubble transition hover:opacity-90 disabled:opacity-40"
+            className="btn-moment btn-moment-send flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white shadow-bubble hover:opacity-95 disabled:opacity-40"
             style={{ background: accent }}
           >
             <SendIcon className="h-4 w-4" />
@@ -2019,23 +2033,19 @@ export default function WidgetPage() {
         </div>
       </footer>
 
-      {/* ── Lien discret confidentialité / RGPD uniquement si pertinent ──────── */}
-      {((settings?.privacy_url && safeHref(settings.privacy_url)) || (visitorName && visitorName.trim().length > 0)) && (
-        <div className="bg-white px-3 pb-2 text-center text-[10px] text-ink-400">
-          {settings?.privacy_url && safeHref(settings.privacy_url) && (
-            <a
-              href={safeHref(settings.privacy_url)}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="underline underline-offset-2 hover:text-ink"
-            >
-              Confidentialité
-            </a>
-          )}
-          {settings?.privacy_url && safeHref(settings.privacy_url) && visitorName && visitorName.trim().length > 0 && (
+      {/* ── Lien confidentialité & Droit à l'effacement RGPD (toujours accessible) ──────── */}
+      <div className="bg-white px-3 pb-2 text-center text-2xs text-ink-400">
+        <a
+          href={(settings?.privacy_url && safeHref(settings.privacy_url)) || '/confidentialite'}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="underline underline-offset-2 hover:text-ink"
+        >
+          Confidentialité
+        </a>
+        {(conversationStarted || (visitorName && visitorName.trim().length > 0)) && (
+          <>
             <span aria-hidden> · </span>
-          )}
-          {visitorName && visitorName.trim().length > 0 && (
             <button
               type="button"
               onClick={() => {
@@ -2046,9 +2056,9 @@ export default function WidgetPage() {
             >
               Supprimer mes données
             </button>
-          )}
-        </div>
-      )}
+          </>
+        )}
+      </div>
 
       {/* ── Modale de Demande d'Effacement RGPD Supervisée ───────────────────── */}
       {rgpdModalOpen && (
@@ -2090,16 +2100,27 @@ export default function WidgetPage() {
             ) : (
               <div className="mt-4 space-y-3 text-xs text-ink-600">
                 <p className="leading-relaxed">
-                  Vous avez renseigné vos coordonnées nominatives (<span className="font-bold text-ink">{visitorName}</span>).
+                  {visitorName ? (
+                    <>
+                      Vous avez renseigné vos coordonnées (<span className="font-bold text-ink">{visitorName}</span>).
+                    </>
+                  ) : (
+                    <>Vous pouvez demander l’effacement des données liées à votre session actuelle.</>
+                  )}
                 </p>
                 <p className="leading-relaxed">
-                  En confirmant, votre demande d&apos;effacement sera notifiée à un conseiller afin de procéder à la suppression manuelle de vos données personnelles et coordonnées.
+                  En confirmant, votre demande d&apos;effacement sera notifiée à un conseiller afin de procéder à la suppression ou l&apos;anonymisation de vos données personnelles et échanges.
                 </p>
+                {actionError && (
+                  <p role="alert" className="rounded-lg bg-coral-50 px-3 py-2 text-2xs font-medium text-coral-600">
+                    {actionError}
+                  </p>
+                )}
                 <div className="flex items-center justify-end gap-2 pt-2">
                   <button
                     type="button"
                     onClick={() => setRgpdModalOpen(false)}
-                    className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-600 transition hover:bg-mist"
+                    className="btn-moment btn-moment-secondary rounded-xl px-3.5 py-2 text-xs font-medium"
                   >
                     Annuler
                   </button>
@@ -2107,7 +2128,7 @@ export default function WidgetPage() {
                     type="button"
                     onClick={submitRgpdRequest}
                     disabled={rgpdBusy}
-                    className="rounded-xl bg-coral-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-coral-500 disabled:opacity-50"
+                    className="btn-moment btn-moment-danger rounded-xl px-4 py-2 text-xs font-semibold disabled:opacity-50"
                   >
                     {rgpdBusy ? 'Transmission…' : 'Confirmer la suppression'}
                   </button>
