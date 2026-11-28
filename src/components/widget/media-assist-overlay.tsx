@@ -67,7 +67,8 @@ export function MediaAssistOverlay({
   speedAgentName,
   onCloseSpeedTest,
   quickAssist,
-  onCloseQuickAssist
+  onCloseQuickAssist,
+  onPostToParent
 }: {
   tokenRef: MutableRefObject<string>;
   conversationId: string | null;
@@ -79,6 +80,7 @@ export function MediaAssistOverlay({
   onCloseSpeedTest: () => void;
   quickAssist: { agentName: string; code: string } | null;
   onCloseQuickAssist: () => void;
+  onPostToParent?: (payload: Record<string, unknown>) => void;
 }) {
   const [micPerm, setMicPerm] = useState<PermState>('unknown');
   const [camPerm, setCamPerm] = useState<PermState>('unknown');
@@ -437,6 +439,24 @@ export function MediaAssistOverlay({
     return () => stopMedia();
   }, [mediaTestOpen, refreshPermissionsAndDevices, stopMedia]);
 
+  useEffect(() => {
+    if (!mediaTestOpen && !speedTestOpen && !quickAssist) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (mediaTestOpen) {
+          stopMedia();
+          onCloseMediaTest();
+        } else if (speedTestOpen) {
+          onCloseSpeedTest();
+        } else if (quickAssist) {
+          onCloseQuickAssist();
+        }
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [mediaTestOpen, speedTestOpen, quickAssist, stopMedia, onCloseMediaTest, onCloseSpeedTest, onCloseQuickAssist]);
+
   const guide = typeof navigator !== 'undefined' ? browserUnblockGuide(navigator.userAgent) : null;
   const isBlocked = micPerm === 'denied' || camPerm === 'denied' || Boolean(testError?.includes('bloqué'));
 
@@ -794,8 +814,8 @@ export function MediaAssistOverlay({
                 type="button"
                 onClick={() => {
                   try {
-                    if (window.self !== window.top) {
-                      window.parent.postMessage({ type: 'luminae:open_external', url: 'ms-quick-assist:' }, '*');
+                    if (window.self !== window.top && onPostToParent) {
+                      onPostToParent({ type: 'luminae:open_external', url: 'ms-quick-assist:' });
                     } else {
                       window.location.href = 'ms-quick-assist:';
                     }
