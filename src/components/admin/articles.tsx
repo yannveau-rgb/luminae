@@ -62,6 +62,13 @@ export function ArticlesPanel() {
   const [dragActive, setDragActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedCat, setSelectedCat] = useState<string>('all');
+  const [groupByTheme, setGroupByTheme] = useState(false);
+  const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
+  const [customThemes, setCustomThemes] = useState<string[]>([]);
+  const [newThemeOpen, setNewThemeOpen] = useState(false);
+  const [newThemeName, setNewThemeName] = useState('');
+  const [renamingTheme, setRenamingTheme] = useState<{ from: string; value: string } | null>(null);
+  const [movingArticleId, setMovingArticleId] = useState<string | null>(null);
   const [previewTab, setPreviewTab] = useState<'edit' | 'preview'>('edit');
   const [aiBusy, setAiBusy] = useState<'improve' | 'faq' | 'tags' | null>(null);
   const [urlModalOpen, setUrlModalOpen] = useState(false);
@@ -75,23 +82,137 @@ export function ArticlesPanel() {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const unindexedCount = articles.filter((a) => !a.indexed).length;
+  const uncategorizedCount = articles.filter((a) => !(a.category ?? '').trim()).length;
   const latestUpdate = articles.reduce<string | null>(
     (acc, a) => (!acc || a.updated_at > acc ? a.updated_at : acc),
     null
   );
-  const categories = Array.from(new Set(articles.map((a) => a.category).filter(Boolean)));
+  const categories = Array.from(
+    new Set([
+      ...articles.map((a) => (a.category ?? '').trim()).filter(Boolean),
+      ...customThemes.map((t) => t.trim()).filter(Boolean)
+    ])
+  ).sort((a, b) => a.localeCompare(b, 'fr'));
 
   const filteredArticles = articles.filter((a) => {
+    const cat = (a.category ?? '').trim();
     if (selectedCat === 'unindexed' && a.indexed) return false;
-    if (selectedCat !== 'all' && selectedCat !== 'unindexed' && a.category !== selectedCat) return false;
+    if (selectedCat === 'uncategorized' && cat !== '') return false;
+    if (selectedCat !== 'all' && selectedCat !== 'unindexed' && selectedCat !== 'uncategorized' && cat !== selectedCat) {
+      return false;
+    }
     if (!searchQuery.trim()) return true;
     const q = searchQuery.toLowerCase();
     return (
       a.title.toLowerCase().includes(q) ||
-      (a.category ?? '').toLowerCase().includes(q) ||
+      cat.toLowerCase().includes(q) ||
       (a.tags ?? []).some((t) => t.toLowerCase().includes(q))
     );
   });
+
+  function createTheme(e: React.FormEvent) {
+    e.preventDefault();
+    const clean = newThemeName.trim().slice(0, 60);
+    if (!clean) return;
+    if (!categories.includes(clean)) {
+      setCustomThemes((prev) => [...prev, clean]);
+    }
+    setSelectedCat(clean);
+    setNewThemeName('');
+    setNewThemeOpen(false);
+    setNotice({ kind: 'ok', text: `Thème « ${clean} » prêt : ajoutez-y votre premier article.` });
+  }
+
+  async function submitRenameTheme(e: React.FormEvent) {
+    e.preventDefault();
+    if (!renamingTheme) return;
+    const next = renamingTheme.value.trim().slice(0, 60);
+    const from = renamingTheme.from;
+    if (!next || next === from) {
+      setRenamingTheme(null);
+      return;
+    }
+    setBusy(true);
+    setNotice(null);
+    const hasArticlesInTheme = articles.some((a) => (a.category ?? '').trim() === from);
+    if (hasArticlesInTheme) {
+      const res = await fetch('/api/admin/articles/themes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromName: from, nextName: next })
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        setNotice({ kind: 'error', text: j.error ?? 'Impossible de renommer ce thème.' });
+        setBusy(false);
+        return;
+      }
+      setArticles((list) => list.map((a) => ((a.category ?? '').trim() === from ? { ...a, category: next } : a)));
+    }
+    setCustomThemes((prev) => prev.map((t) => (t === from ? next : t)));
+    if (selectedCat === from) setSelectedCat(next);
+    setRenamingTheme(null);
+    setNotice({ kind: 'ok', text: `Thème renommé en « ${next} ».` });
+    setBusy(false);
+  }
+
+  async function dissolveTheme(themeName: string) {
+    const count = articles.filter((a) => (a.category ?? '').trim() === themeName).length;
+    if (
+      count > 0 &&
+      !window.confirm(
+        `Retirer le thème « ${themeName} » ? Les ${count} article(s) seront conservés dans « Sans thème ».`
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    if (count > 0) {
+      const res = await fetch('/api/admin/articles/themes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ fromName: themeName, nextName: '' })
+      });
+      if (!res.ok) {
+        setNotice({ kind: 'error', text: 'Impossible de retirer ce thème.' });
+        setBusy(false);
+        return;
+      }
+      setArticles((list) => list.map((a) => ((a.category ?? '').trim() === themeName ? { ...a, category: '' } : a)));
+    }
+    setCustomThemes((prev) => prev.filter((t) => t !== themeName));
+    if (selectedCat === themeName) setSelectedCat('all');
+    setNotice({ kind: 'ok', text: `Thème « ${themeName} » retiré.` });
+    setBusy(false);
+  }
+
+  async function moveArticleToTheme(articleId: string, nextTheme: string) {
+    setMovingArticleId(articleId);
+    const res = await fetch(`/api/admin/articles/${articleId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category: nextTheme })
+    });
+    if (res.ok) {
+      setArticles((list) => list.map((a) => (a.id === articleId ? { ...a, category: nextTheme } : a)));
+      setNotice({
+        kind: 'ok',
+        text: nextTheme ? `Article déplacé dans « ${nextTheme} ».` : 'Article déplacé dans « Sans thème ».'
+      });
+    } else {
+      setNotice({ kind: 'error', text: 'Impossible de changer le thème de cet article.' });
+    }
+    setMovingArticleId(null);
+  }
+
+  function openNewArticle(prefillTheme?: string) {
+    const activeTheme =
+      prefillTheme ??
+      (selectedCat !== 'all' && selectedCat !== 'unindexed' && selectedCat !== 'uncategorized' ? selectedCat : '');
+    setForm({ ...EMPTY, category: activeTheme });
+    setPreviewTab('edit');
+    setNotice(null);
+  }
 
   const load = useCallback(async () => {
     const res = await fetch('/api/admin/articles', { cache: 'no-store' });
@@ -467,13 +588,37 @@ export function ArticlesPanel() {
           </Field>
 
           <div className="grid gap-4 sm:grid-cols-2">
-            <Field label="Catégorie" hint="Ex: Livraison, Retours, Tarifs, Support…">
-              <input
-                className={inputCls}
-                value={form.category}
-                onChange={(e) => setForm({ ...form, category: e.target.value })}
-                placeholder="Retours & Remboursements"
-              />
+            <Field label="Thème" hint="Choisissez un thème existant ou saisissez-en un nouveau.">
+              <div className="space-y-2">
+                <input
+                  className={inputCls}
+                  value={form.category}
+                  onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  placeholder="Ex: Facturation, Livraison, Compte client…"
+                />
+                {categories.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {categories.map((cat) => {
+                      const active = form.category.trim() === cat;
+                      return (
+                        <button
+                          key={cat}
+                          type="button"
+                          onClick={() => setForm({ ...form, category: cat })}
+                          className={cn(
+                            'rounded-full border px-2.5 py-0.5 text-2xs font-medium transition-colors',
+                            active
+                              ? 'border-lagoon-600 bg-lagoon-600 text-white'
+                              : 'border-mist-300 bg-mist-50 text-ink-600 hover:border-lagoon-300 hover:bg-lagoon-50 hover:text-lagoon-700'
+                          )}
+                        >
+                          {cat}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             </Field>
             <Field label="Mots-clés / Tags" hint="Séparés par des virgules pour faciliter la recherche.">
               <input
@@ -816,163 +961,261 @@ export function ArticlesPanel() {
     );
   }
 
-  // ── VUE 3 : Liste des articles existants ───────────────────────────────────
+  // ── VUE 3 : Espace organisé par Thèmes + Articles ──────────────────────────
+  const activeThemeLabel =
+    selectedCat === 'all'
+      ? 'Tous les articles'
+      : selectedCat === 'unindexed'
+        ? 'Articles à réindexer'
+        : selectedCat === 'uncategorized'
+          ? 'Sans thème'
+          : selectedCat;
+
+  const groupedByTheme = groupByTheme && selectedCat === 'all'
+    ? Array.from(
+        filteredArticles.reduce((map, art) => {
+          const key = (art.category ?? '').trim() || 'Sans thème';
+          const arr = map.get(key) ?? [];
+          arr.push(art);
+          map.set(key, arr);
+          return map;
+        }, new Map<string, ArticleRow[]>())
+      ).sort(([a], [b]) => (a === 'Sans thème' ? 1 : b === 'Sans thème' ? -1 : a.localeCompare(b, 'fr')))
+    : null;
+
+  function renderArticleItem(a: ArticleRow) {
+    const currentCat = (a.category ?? '').trim();
+    return (
+      <li
+        key={a.id}
+        className="flex flex-col gap-3 rounded-xl border border-mist-300/70 bg-white p-3.5 shadow-card transition-colors hover:border-mist-400 sm:flex-row sm:items-center"
+      >
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => startEdit(a.id)}
+              className="truncate text-left text-ui font-semibold text-ink hover:text-lagoon-700"
+            >
+              {a.title}
+            </button>
+            <Badge tone={a.indexed ? 'success' : 'danger'} dot>
+              {a.indexed ? 'Indexé' : 'À réindexer'}
+            </Badge>
+            {a.tags && a.tags.length > 0 && (
+              <span className="font-mono text-2xs text-ink-500">#{a.tags.slice(0, 3).join(' #')}</span>
+            )}
+          </div>
+          <p className="mt-1 text-2xs text-ink-500">Modifié {timeAgo(a.updated_at)}</p>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
+          {/* Sélecteur rapide de thème (déplacement en 1 clic sans ouvrir l'article) */}
+          <select
+            aria-label={`Thème de ${a.title}`}
+            value={currentCat}
+            disabled={movingArticleId === a.id}
+            onChange={(e) => moveArticleToTheme(a.id, e.target.value)}
+            className="h-8 max-w-[150px] cursor-pointer truncate rounded-lg border border-mist-300 bg-mist-50 px-2 text-2xs font-medium text-ink-700 outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500 disabled:opacity-50"
+          >
+            <option value="">Sans thème</option>
+            {categories.map((cat) => (
+              <option key={cat} value={cat}>
+                {cat}
+              </option>
+            ))}
+          </select>
+
+          <Button size="sm" onClick={() => startEdit(a.id)} disabled={busy}>
+            <Icon name="edit" className="h-3.5 w-3.5" />
+            Modifier
+          </Button>
+          <IconButton
+            label="Supprimer l'article"
+            onClick={() => remove(a.id)}
+            className="hover:bg-coral-50 hover:text-coral-600"
+          >
+            <Icon name="trash" />
+          </IconButton>
+        </div>
+      </li>
+    );
+  }
+
   return (
-    <div className="animate-fade-in">
+    <div className="animate-fade-in space-y-4">
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
-      {/* État réel de l'indexation : jamais « synchronisé » sans preuve. */}
-      {!loading && (
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-mist-200 bg-white px-3 py-2.5">
-          {articles.length === 0 ? (
+      {/* Barre supérieure épurée : statut d'indexation + actions essentielles */}
+      <div className="flex flex-col gap-3 rounded-xl border border-mist-200 bg-white px-4 py-3 shadow-card sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+          {loading ? (
+            <span className="text-xs text-ink-500">Chargement…</span>
+          ) : articles.length === 0 ? (
             <Badge tone="warning" dot>
               Aucune connaissance indexée
             </Badge>
           ) : unindexedCount > 0 ? (
             <Badge tone="warning" dot>
-              {unindexedCount} article{unindexedCount > 1 ? 's' : ''} à réindexer
+              {unindexedCount} à réindexer
             </Badge>
           ) : (
             <Badge tone="success" dot>
-              Recherche sémantique à jour
+              Base IA à jour
             </Badge>
           )}
-          <span className="text-2xs text-ink-500">
-            {articles.length - unindexedCount}/{articles.length} article{articles.length > 1 ? 's' : ''} indexé
-            {articles.length - unindexedCount > 1 ? 's' : ''}
-          </span>
-          {latestUpdate && (
-            <span className="text-2xs text-ink-500">
-              Dernière modification : {new Date(latestUpdate).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
+          {!loading && (
+            <span className="text-xs text-ink-500">
+              {articles.length} article{articles.length > 1 ? 's' : ''} · {categories.length} thème
+              {categories.length > 1 ? 's' : ''}
+              {latestUpdate &&
+                ` · MàJ ${new Date(latestUpdate).toLocaleDateString('fr-FR', { day: '2-digit', month: 'short' })}`}
             </span>
           )}
-          <span className="text-2xs text-ink-500">
-            L’indexation est vérifiée à chaque chargement depuis la base.
-          </span>
         </div>
-      )}
-
-      <div className="mb-4 mt-3 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <p className="text-xs font-medium text-ink-500">
-          {loading
-            ? 'Chargement…'
-            : `${articles.length} article${articles.length > 1 ? 's' : ''}` +
-              (unindexedCount > 0 ? ` · ${unindexedCount} non indexé${unindexedCount > 1 ? 's' : ''}` : '')}
-        </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Bouton d'exportation */}
-          {articles.length > 0 && (
-            <Button size="sm" onClick={exportKnowledgeBase} title="Exporter tous les articles au format JSON">
-              <Icon name="download" className="h-3.5 w-3.5" />
-              Exporter
-            </Button>
-          )}
-
-          {/* Détecteur de lacunes (repérage lexical ; l'IA n'intervient que pour rédiger le brouillon) */}
-          <Button
-            type="button"
-            size="sm"
-            onClick={openKnowledgeGaps}
-            title="Identifier les questions visiteurs ayant déclenché une escalade ou un vote négatif"
-          >
-            <Icon name="search" className="h-3.5 w-3.5" />
-            Lacunes
-          </Button>
-
-          {/* Bouton d'importation IA depuis un site web ou une FAQ */}
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => {
-              setUrlModalOpen(true);
-              setUrlResults(null);
-            }}
-          >
-            <Icon name="globe" className="h-3.5 w-3.5" />
-            Importer par URL
-          </Button>
-
-          {/* Bouton d'import de document complet */}
-          <Button
-            size="sm"
-            onClick={() => {
-              setImporter({
-                stage: 'upload',
-                fileName: '',
-                rawContent: '',
-                mode: 'append',
-                articles: []
-              });
-              setNotice(null);
-            }}
-          >
-            <Icon name="upload" className="h-3.5 w-3.5" />
-            Déposer un document
-          </Button>
-
           {unindexedCount > 0 && (
             <Button size="sm" onClick={reindex} disabled={busy}>
               <Icon name="refresh" className="h-3.5 w-3.5" />
-              Régénérer les index ({unindexedCount})
+              Réindexer ({unindexedCount})
             </Button>
           )}
 
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              setForm(EMPTY);
-              setPreviewTab('edit');
-              setNotice(null);
-            }}
-          >
+          <Button size="sm" variant="primary" onClick={() => openNewArticle()}>
             <Icon name="plus" className="h-3.5 w-3.5" />
             Nouvel article
           </Button>
+
+          {/* Menu « Outils & Import » pour alléger l'interface */}
+          <div className="relative">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              aria-expanded={toolsMenuOpen}
+              onClick={() => setToolsMenuOpen((o) => !o)}
+            >
+              <Icon name="more" className="h-4 w-4" />
+              <span>Importer &amp; outils</span>
+            </Button>
+
+            {toolsMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-30" onClick={() => setToolsMenuOpen(false)} aria-hidden />
+                <div className="absolute right-0 top-10 z-40 w-64 animate-pop-in rounded-xl border border-mist-200 bg-white p-1.5 shadow-pop">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setUrlModalOpen(true);
+                      setUrlResults(null);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                  >
+                    <Icon name="globe" className="h-4 w-4 text-lagoon-600" />
+                    <div>
+                      <span className="block">Importer depuis une URL (IA)</span>
+                      <span className="block text-2xs font-normal text-ink-500">Extrait une FAQ ou page web</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      setImporter({ stage: 'upload', fileName: '', rawContent: '', mode: 'append', articles: [] });
+                      setNotice(null);
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                  >
+                    <Icon name="upload" className="h-4 w-4 text-ink-500" />
+                    <div>
+                      <span className="block">Déposer un document</span>
+                      <span className="block text-2xs font-normal text-ink-500">.md, .json, .csv, .txt</span>
+                    </div>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setToolsMenuOpen(false);
+                      openKnowledgeGaps();
+                    }}
+                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                  >
+                    <Icon name="search" className="h-4 w-4 text-sun-600" />
+                    <div>
+                      <span className="block">Détecter les lacunes</span>
+                      <span className="block text-2xs font-normal text-ink-500">Questions sans réponse</span>
+                    </div>
+                  </button>
+                  {articles.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setToolsMenuOpen(false);
+                        exportKnowledgeBase();
+                      }}
+                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                    >
+                      <Icon name="download" className="h-4 w-4 text-ink-500" />
+                      <span>Exporter toute la base (.json)</span>
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Barre de recherche en direct et filtres par catégorie */}
-      {!loading && articles.length > 0 && (
-        <div className="mb-4 space-y-2.5">
-          <div className="relative">
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Rechercher par mot-clé, question, tag ou titre…"
-              aria-label="Rechercher dans les articles"
-              className={cn(inputCls, 'pl-9 pr-9 text-xs')}
-            />
-            <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400">
-              <Icon name="search" className="h-4 w-4" />
-            </span>
-            {searchQuery && (
-              <IconButton
-                label="Effacer la recherche"
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2"
-              >
-                <Icon name="close" className="h-3.5 w-3.5" />
-              </IconButton>
-            )}
+      {/* Disposition 2 colonnes : Colonne Thèmes à gauche + Articles à droite */}
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
+        {/* ── COLONNE THÈMES ─────────────────────────────────────────────── */}
+        <aside className="w-full shrink-0 rounded-xl border border-mist-200 bg-white p-3 shadow-card lg:sticky lg:top-4 lg:w-64">
+          <div className="mb-2 flex items-center justify-between px-1">
+            <h2 className="text-2xs font-semibold uppercase tracking-wider text-ink-500">Thèmes</h2>
+            <button
+              type="button"
+              onClick={() => setNewThemeOpen((v) => !v)}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-2xs font-semibold text-lagoon-700 hover:bg-lagoon-50"
+            >
+              <Icon name="plus" className="h-3 w-3" />
+              Nouveau
+            </button>
           </div>
 
-          {/* Pilules de catégories */}
-          <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {newThemeOpen && (
+            <form onSubmit={createTheme} className="mb-2.5 flex items-center gap-1.5 rounded-lg border border-lagoon-200 bg-lagoon-50/50 p-1.5">
+              <input
+                type="text"
+                autoFocus
+                value={newThemeName}
+                onChange={(e) => setNewThemeName(e.target.value)}
+                placeholder="Nom du thème…"
+                className="min-w-0 flex-1 rounded-md border border-mist-300 bg-white px-2 py-1 text-xs text-ink outline-none focus:border-lagoon-500"
+              />
+              <Button type="submit" size="sm" variant="primary" disabled={!newThemeName.trim()} className="h-7 px-2">
+                OK
+              </Button>
+            </form>
+          )}
+
+          <nav aria-label="Thèmes de la base de connaissances" className="space-y-0.5">
             <button
               type="button"
               onClick={() => setSelectedCat('all')}
               className={cn(
-                'rounded-lg px-3 py-1 font-medium transition-colors',
-                selectedCat === 'all'
-                  ? 'bg-ink text-white'
-                  : 'border border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
+                'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                selectedCat === 'all' ? 'bg-lagoon-50 text-lagoon-700' : 'text-ink-700 hover:bg-mist-100'
               )}
             >
-              Tous ({articles.length})
+              <span className="flex items-center gap-2 truncate">
+                <Icon name="knowledge" className="h-3.5 w-3.5 shrink-0" />
+                <span className="truncate">Tous les articles</span>
+              </span>
+              <span className="rounded-md bg-white/80 px-1.5 py-0.5 text-2xs font-semibold tabular-nums text-ink-500">
+                {articles.length}
+              </span>
             </button>
 
             {unindexedCount > 0 && (
@@ -980,121 +1223,255 @@ export function ArticlesPanel() {
                 type="button"
                 onClick={() => setSelectedCat('unindexed')}
                 className={cn(
-                  'rounded-lg px-3 py-1 font-medium transition-colors',
-                  selectedCat === 'unindexed'
-                    ? 'bg-coral-600 text-white'
-                    : 'border border-coral-300/70 bg-coral-50 text-coral-600 hover:bg-coral-100'
+                  'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                  selectedCat === 'unindexed' ? 'bg-coral-50 text-coral-600' : 'text-coral-600 hover:bg-coral-50/60'
                 )}
               >
-                Non indexés ({unindexedCount})
+                <span className="flex items-center gap-2 truncate">
+                  <Icon name="alert" className="h-3.5 w-3.5 shrink-0" />
+                  <span className="truncate">À réindexer</span>
+                </span>
+                <span className="rounded-md bg-coral-100 px-1.5 py-0.5 text-2xs font-semibold tabular-nums">
+                  {unindexedCount}
+                </span>
               </button>
             )}
 
+            {uncategorizedCount > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelectedCat('uncategorized')}
+                className={cn(
+                  'flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-left text-xs font-medium transition-colors',
+                  selectedCat === 'uncategorized' ? 'bg-sun-50 text-sun-700' : 'text-ink-600 hover:bg-mist-100'
+                )}
+              >
+                <span className="truncate">Sans thème</span>
+                <span className="rounded-md bg-mist-100 px-1.5 py-0.5 text-2xs font-semibold tabular-nums text-ink-500">
+                  {uncategorizedCount}
+                </span>
+              </button>
+            )}
+
+            {categories.length > 0 && <div className="my-2 border-t border-mist-200" />}
+
             {categories.map((cat) => {
-              const count = articles.filter((a) => a.category === cat).length;
+              const count = articles.filter((a) => (a.category ?? '').trim() === cat).length;
+              const isRenaming = renamingTheme?.from === cat;
+
+              if (isRenaming) {
+                return (
+                  <form key={cat} onSubmit={submitRenameTheme} className="flex items-center gap-1 rounded-lg bg-mist-50 p-1">
+                    <input
+                      type="text"
+                      autoFocus
+                      value={renamingTheme.value}
+                      onChange={(e) => setRenamingTheme({ from: cat, value: e.target.value })}
+                      className="min-w-0 flex-1 rounded border border-lagoon-400 bg-white px-2 py-1 text-xs text-ink outline-none"
+                    />
+                    <button
+                      type="submit"
+                      aria-label="Valider le renommage"
+                      className="flex h-6 w-6 items-center justify-center rounded bg-lagoon-600 text-white"
+                    >
+                      <Icon name="check" className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRenamingTheme(null)}
+                      aria-label="Annuler"
+                      className="flex h-6 w-6 items-center justify-center rounded text-ink-500 hover:bg-mist-200"
+                    >
+                      <Icon name="close" className="h-3 w-3" />
+                    </button>
+                  </form>
+                );
+              }
+
               return (
-                <button
+                <div
                   key={cat}
-                  type="button"
-                  onClick={() => setSelectedCat(cat)}
                   className={cn(
-                    'rounded-lg px-3 py-1 font-medium transition-colors',
-                    selectedCat === cat
-                      ? 'bg-lagoon-600 text-white'
-                      : 'border border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
+                    'group flex items-center gap-1 rounded-lg pr-1 transition-colors',
+                    selectedCat === cat ? 'bg-lagoon-50 text-lagoon-700' : 'text-ink-700 hover:bg-mist-100'
                   )}
                 >
-                  {cat} ({count})
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedCat(cat)}
+                    className="flex min-w-0 flex-1 items-center justify-between px-2.5 py-2 text-left text-xs font-medium"
+                  >
+                    <span className="truncate">{cat}</span>
+                    <span className="ml-2 shrink-0 text-2xs font-semibold tabular-nums text-ink-400 group-hover:hidden">
+                      {count}
+                    </span>
+                  </button>
+                  <div className="hidden shrink-0 items-center gap-0.5 group-hover:flex">
+                    <button
+                      type="button"
+                      title="Renommer ce thème"
+                      aria-label={`Renommer ${cat}`}
+                      onClick={() => setRenamingTheme({ from: cat, value: cat })}
+                      className="flex h-6 w-6 items-center justify-center rounded text-ink-500 hover:bg-white hover:text-ink"
+                    >
+                      <Icon name="edit" className="h-3 w-3" />
+                    </button>
+                    <button
+                      type="button"
+                      title="Retirer ce thème"
+                      aria-label={`Retirer ${cat}`}
+                      onClick={() => dissolveTheme(cat)}
+                      className="flex h-6 w-6 items-center justify-center rounded text-ink-500 hover:bg-coral-50 hover:text-coral-600"
+                    >
+                      <Icon name="trash" className="h-3 w-3" />
+                    </button>
+                  </div>
+                </div>
               );
             })}
-          </div>
-        </div>
-      )}
 
-      {loading && <SkeletonList count={4} />}
+            {categories.length === 0 && !loading && (
+              <p className="px-2.5 py-2 text-2xs leading-relaxed text-ink-400">
+                Créez des thèmes (ex. Livraison, Facturation, Compte) pour classer vos articles.
+              </p>
+            )}
+          </nav>
+        </aside>
 
-      {!loading && articles.length === 0 && (
-        <EmptyState
-          icon={<Icon name="knowledge" className="h-5 w-5" />}
-          title="Aucun article pour l'instant"
-          description="Déposez vos documents d'entreprise (.md, .json, .csv) ou créez des articles manuellement pour que l'IA réponde précisément à vos clients."
-          action={
-            <Button
-              variant="primary"
-              onClick={() =>
-                setImporter({
-                  stage: 'upload',
-                  fileName: '',
-                  rawContent: '',
-                  mode: 'append',
-                  articles: []
-                })
-              }
-            >
-              <Icon name="prechat" className="h-3.5 w-3.5" />
-              Déposer un document (.md, .json, .csv)
-            </Button>
-          }
-        />
-      )}
+        {/* ── COLONNE ARTICLES ───────────────────────────────────────────── */}
+        <div className="min-w-0 flex-1 space-y-3">
+          {/* Recherche + en-tête du thème actif */}
+          {!loading && articles.length > 0 && (
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+              <div className="relative flex-1">
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder={`Rechercher dans « ${activeThemeLabel} »…`}
+                  aria-label="Rechercher dans les articles"
+                  className={cn(inputCls, 'pl-9 pr-9 text-xs')}
+                />
+                <span className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-400">
+                  <Icon name="search" className="h-4 w-4" />
+                </span>
+                {searchQuery && (
+                  <IconButton
+                    label="Effacer la recherche"
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    className="absolute right-1 top-1/2 h-6 w-6 -translate-y-1/2"
+                  >
+                    <Icon name="close" className="h-3.5 w-3.5" />
+                  </IconButton>
+                )}
+              </div>
 
-      {!loading && articles.length > 0 && filteredArticles.length === 0 && (
-        <EmptyState
-          icon={<Icon name="search" className="h-5 w-5" />}
-          title="Aucun article correspondant"
-          description={`Aucun résultat ne correspond à votre recherche « ${searchQuery} ».`}
-          action={
-            <Button
-              size="sm"
-              onClick={() => {
-                setSearchQuery('');
-                setSelectedCat('all');
-              }}
-            >
-              Réinitialiser les filtres
-            </Button>
-          }
-        />
-      )}
-
-      {!loading && filteredArticles.length > 0 && (
-        <ul className="space-y-2.5">
-          {filteredArticles.map((a) => (
-            <li
-              key={a.id}
-              className="flex items-center gap-3 rounded-xl border border-mist-300/70 bg-white p-4 shadow-card transition-colors hover:border-mist-400"
-            >
-              <div className="min-w-0 flex-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <p className="truncate text-ui font-semibold text-ink">{a.title}</p>
-                  <Badge tone={a.indexed ? 'success' : 'danger'} dot>
-                    {a.indexed ? 'Indexé' : 'Non indexé'}
-                  </Badge>
-                  {a.category && <Badge>{a.category}</Badge>}
-                  {a.tags && a.tags.length > 0 && (
-                    <span className="font-mono text-2xs text-ink-500">#{a.tags.slice(0, 3).join(' #')}</span>
+              {selectedCat === 'all' && categories.length > 0 && (
+                <button
+                  type="button"
+                  aria-pressed={groupByTheme}
+                  onClick={() => setGroupByTheme((v) => !v)}
+                  className={cn(
+                    'h-9 shrink-0 rounded-lg border px-3 text-xs font-medium transition-colors',
+                    groupByTheme
+                      ? 'border-lagoon-300 bg-lagoon-50 text-lagoon-700'
+                      : 'border-mist-300 bg-white text-ink-600 hover:bg-mist-50'
                   )}
-                </div>
-                <p className="mt-1 text-xs text-ink-500">Modifié {timeAgo(a.updated_at)}</p>
-              </div>
-              <div className="flex shrink-0 items-center gap-1.5">
-                <Button size="sm" onClick={() => startEdit(a.id)} disabled={busy}>
-                  <Icon name="edit" className="h-3.5 w-3.5" />
-                  Modifier
-                </Button>
-                <IconButton
-                  label="Supprimer l'article"
-                  onClick={() => remove(a.id)}
-                  className="hover:bg-coral-50 hover:text-coral-600"
                 >
-                  <Icon name="trash" />
-                </IconButton>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+                  Grouper par thème
+                </button>
+              )}
+            </div>
+          )}
+
+          {loading && <SkeletonList count={4} />}
+
+          {!loading && articles.length === 0 && (
+            <EmptyState
+              icon={<Icon name="knowledge" className="h-5 w-5" />}
+              title="Aucun article pour l'instant"
+              description="Créez des thèmes, déposez vos documents (.md, .json, .csv) ou rédigez un premier article pour que l’IA réponde précisément à vos clients."
+              action={
+                <div className="flex flex-wrap justify-center gap-2">
+                  <Button variant="primary" size="sm" onClick={() => openNewArticle()}>
+                    <Icon name="plus" className="h-3.5 w-3.5" />
+                    Créer un article
+                  </Button>
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      setImporter({ stage: 'upload', fileName: '', rawContent: '', mode: 'append', articles: [] })
+                    }
+                  >
+                    <Icon name="upload" className="h-3.5 w-3.5" />
+                    Importer un document
+                  </Button>
+                </div>
+              }
+            />
+          )}
+
+          {!loading && articles.length > 0 && filteredArticles.length === 0 && (
+            <EmptyState
+              icon={<Icon name="knowledge" className="h-5 w-5" />}
+              title={searchQuery ? 'Aucun article correspondant' : `Aucun article dans « ${activeThemeLabel} »`}
+              description={
+                searchQuery
+                  ? `Aucun résultat pour « ${searchQuery} ».`
+                  : 'Ajoutez directement un premier article dans ce thème.'
+              }
+              action={
+                searchQuery ? (
+                  <Button
+                    size="sm"
+                    onClick={() => {
+                      setSearchQuery('');
+                      setSelectedCat('all');
+                    }}
+                  >
+                    Réinitialiser les filtres
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="primary" onClick={() => openNewArticle()}>
+                    <Icon name="plus" className="h-3.5 w-3.5" />
+                    Ajouter un article dans ce thème
+                  </Button>
+                )
+              }
+            />
+          )}
+
+          {!loading && groupedByTheme && groupedByTheme.length > 0 && (
+            <div className="space-y-4">
+              {groupedByTheme.map(([themeName, list]) => (
+                <section key={themeName} className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-600">{themeName}</h3>
+                      <Badge tone="neutral">{list.length}</Badge>
+                    </div>
+                    {themeName !== 'Sans thème' && (
+                      <button
+                        type="button"
+                        onClick={() => openNewArticle(themeName)}
+                        className="text-2xs font-semibold text-lagoon-700 hover:underline"
+                      >
+                        + Article
+                      </button>
+                    )}
+                  </div>
+                  <ul className="space-y-2">{list.map(renderArticleItem)}</ul>
+                </section>
+              ))}
+            </div>
+          )}
+
+          {!loading && !groupedByTheme && filteredArticles.length > 0 && (
+            <ul className="space-y-2">{filteredArticles.map(renderArticleItem)}</ul>
+          )}
+        </div>
+      </div>
 
       {/* ── MODALE D'IMPORTATION IA DEPUIS UNE URL ─────────────────────────── */}
       {urlModalOpen && (

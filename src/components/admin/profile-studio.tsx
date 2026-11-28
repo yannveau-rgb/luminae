@@ -110,7 +110,8 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
     { id: 'c1', key: 'examen_titre', value: 'Droit des Obligations' },
     { id: 'c2', key: 'statut_examen', value: 'en_cours' }
   ]);
-  const [simCtxExpanded, setSimCtxExpanded] = useState(true);
+  const [simCtxExpanded, setSimCtxExpanded] = useState(false);
+  const [expandedRuleId, setExpandedRuleId] = useState<string | null>(null);
   const [simInput, setSimInput] = useState('');
   const [simBusy, setSimBusy] = useState(false);
   const [simMessages, setSimMessages] = useState<SimMessage[]>([]);
@@ -416,13 +417,19 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
   const displayedIssues = aiReview ? aiReview.issues : instantIssues;
 
   if (loading) {
-    return <div className="py-12 text-center text-xs text-ink-400">Chargement du Studio par Profils &amp; Contexte…</div>;
+    return (
+      <div className="space-y-3">
+        <div className="h-14 animate-pulse rounded-xl border border-mist-200 bg-white" />
+        <div className="h-44 animate-pulse rounded-xl border border-mist-200 bg-white" />
+        <div className="h-44 animate-pulse rounded-xl border border-mist-200 bg-white" />
+      </div>
+    );
   }
 
   return (
     <div className="space-y-4">
       {/* ── Barre d'onglets par Profil + Actions globales ──────────────────── */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-mist-200 bg-white p-3 shadow-card">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-mist-200 bg-white p-3 shadow-card">
         <div role="tablist" aria-label="Profils d'utilisateurs" className="flex flex-wrap items-center gap-1.5">
           {PROFILE_KEYS.map((k) => {
             const m = PROFILE_META[k];
@@ -437,20 +444,20 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                 onClick={() => {
                   setActiveKey(k);
                   setAiReview(null);
+                  setExpandedRuleId(null);
                   setSimMessages([]);
                 }}
                 className={cn(
-                  'inline-flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold transition-all',
+                  'inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-all',
                   active
                     ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700 shadow-card'
                     : 'border-mist-200 bg-mist-50/70 text-ink-600 hover:bg-mist-100'
                 )}
               >
-                <span>{m.emoji}</span>
                 <span>{m.label}</span>
                 {isDirect && (
-                  <span className="rounded bg-sun-100 px-1.5 py-0.5 text-[10px] font-semibold text-sun-700">
-                    Direct agent
+                  <span className="rounded bg-sun-100 px-1.5 py-0.5 text-2xs font-semibold text-sun-700">
+                    Transfert direct
                   </span>
                 )}
               </button>
@@ -463,17 +470,17 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
             type="button"
             disabled={reviewing}
             onClick={runMistralReview}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-aurora-300/70 bg-aurora-100/40 px-3 text-xs font-semibold text-aurora-600 transition hover:bg-aurora-100 disabled:opacity-50"
+            className="btn-moment btn-moment-secondary inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium disabled:opacity-50"
           >
-            <Icon name="sparkles" className="h-3.5 w-3.5" />
-            <span>{reviewing ? 'Analyse Mistral…' : 'Vérifier avec Mistral'}</span>
+            <Icon name="sparkles" className="h-3.5 w-3.5 text-aurora-600" />
+            <span>{reviewing ? 'Vérification…' : 'Vérifier la configuration'}</span>
           </button>
 
           <button
             type="button"
             disabled={saving}
             onClick={saveAll}
-            className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-lagoon-600 px-4 text-xs font-semibold text-white shadow-card transition hover:bg-lagoon-500 disabled:opacity-50"
+            className="btn-moment btn-moment-primary inline-flex h-8 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold disabled:opacity-50"
           >
             <Icon name="check" className="h-3.5 w-3.5" />
             <span>{saving ? 'Enregistrement…' : dirty ? 'Enregistrer *' : 'Enregistrer'}</span>
@@ -488,16 +495,16 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
       )}
 
       {/* ── Split-Screen : Config à gauche | Testeur LIVE toujours visible à droite ── */}
-      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_400px]">
+      <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_390px]">
         {/* COLONNE GAUCHE : 4 blocs simples */}
         <div className="space-y-4">
-          {/* Conseils instantanés + Mistral */}
+          {/* Conseils instantanés + IA */}
           {(displayedIssues.length > 0 || aiReview) && (
-            <section className="space-y-2 rounded-2xl border border-aurora-300/60 bg-white p-4 shadow-card">
+            <section className="space-y-2 rounded-xl border border-aurora-300/60 bg-white p-4 shadow-card">
               <div className="flex items-center justify-between gap-2">
-                <h3 className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-ink">
                   <Icon name="sparkles" className="h-4 w-4 text-aurora-600" />
-                  <span>{aiReview ? 'Conseils Mistral sur ce profil' : 'Vérification automatique'}</span>
+                  <span>{aiReview ? 'Vérification IA sur ce profil' : 'Vérification automatique'}</span>
                 </h3>
                 {aiReview?.summary && <span className="text-2xs text-ink-500">{aiReview.summary}</span>}
               </div>
@@ -790,16 +797,80 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                 + Donnée perso) pour en créer une en 1 clic.
               </p>
             ) : (
-              <div className="space-y-3">
+              <div className="space-y-2">
                 {profile.rules.map((rule) => {
                   const conditions = normalizeRuleConditions(rule);
                   const mode = rule.matchMode === 'any' ? 'any' : 'all';
+                  const isExpanded = expandedRuleId === rule.id;
+                  const condSummary = conditions
+                    .slice(0, 2)
+                    .map((c) => `${c.field} ${c.value ? `« ${c.value} »` : ''}`.trim())
+                    .join(mode === 'all' ? ' et ' : ' ou ');
+
+                  if (!isExpanded) {
+                    return (
+                      <div
+                        key={rule.id}
+                        className={cn(
+                          'flex items-center justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition',
+                          rule.enabled ? 'border-mist-200 bg-mist-50/60' : 'border-mist-200/60 bg-mist-50/30 opacity-60'
+                        )}
+                      >
+                        <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                          <input
+                            type="checkbox"
+                            checked={rule.enabled}
+                            aria-label={`Activer ${rule.name || 'la règle'}`}
+                            onChange={(e) => updateRule(rule.id, { enabled: e.target.checked })}
+                            className="h-4 w-4 shrink-0 accent-lagoon-600"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => setExpandedRuleId(rule.id)}
+                            className="min-w-0 flex-1 text-left"
+                          >
+                            <p className="truncate text-xs font-semibold text-ink">{rule.name || 'Règle sans nom'}</p>
+                            <p className="truncate text-2xs text-ink-500">
+                              Si {condSummary || 'condition définie'} →{' '}
+                              {rule.actionType === 'transfer_human'
+                                ? 'Transférer à un conseiller'
+                                : rule.actionType === 'reply_fixed'
+                                  ? 'Envoyer une réponse fixe'
+                                  : rule.actionType === 'trigger_media_test'
+                                    ? 'Ouvrir le test micro & caméra'
+                                    : rule.actionType === 'trigger_speed_test'
+                                      ? 'Lancer le test de débit'
+                                      : rule.actionType}
+                            </p>
+                          </button>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => setExpandedRuleId(rule.id)}
+                            className="rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-2xs font-medium text-ink-700 hover:bg-mist-50"
+                          >
+                            Modifier
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => removeRule(rule.id)}
+                            aria-label="Supprimer cette règle"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-400 hover:bg-coral-50 hover:text-coral-600"
+                          >
+                            <Icon name="trash" className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  }
+
                   return (
                     <div
                       key={rule.id}
                       className={cn(
                         'space-y-2.5 rounded-xl border p-3 transition',
-                        rule.enabled ? 'border-mist-200 bg-mist-50/50' : 'border-mist-200/60 bg-mist-50/30 opacity-60'
+                        rule.enabled ? 'border-lagoon-300/70 bg-mist-50/60' : 'border-mist-200/60 bg-mist-50/30 opacity-60'
                       )}
                     >
                       {/* En-tête de la règle */}
@@ -815,8 +886,15 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                           value={rule.name}
                           onChange={(e) => updateRule(rule.id, { name: e.target.value })}
                           placeholder="Nom de la règle"
-                          className="min-w-0 flex-1 rounded-md bg-transparent text-xs font-bold text-ink outline-none focus:bg-white focus:px-2"
+                          className="min-w-0 flex-1 rounded-md bg-transparent text-xs font-semibold text-ink outline-none focus:bg-white focus:px-2"
                         />
+                        <button
+                          type="button"
+                          onClick={() => setExpandedRuleId(null)}
+                          className="rounded-lg border border-mist-300 bg-white px-2 py-0.5 text-2xs font-medium text-ink-600 hover:text-ink"
+                        >
+                          Replier
+                        </button>
                         <button
                           type="button"
                           onClick={() => removeRule(rule.id)}
@@ -980,24 +1058,26 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
         </div>
 
         {/* COLONNE DROITE : FENÊTRE DE TEST EN DIRECT (TOUJOURS VISIBLE) */}
-        <aside className="flex h-[520px] flex-col overflow-hidden rounded-2xl border border-mist-300 bg-white shadow-panel xl:sticky xl:top-4 xl:h-[680px]">
+        <aside className="flex h-[520px] flex-col overflow-hidden rounded-xl border border-mist-300/80 bg-white shadow-card xl:sticky xl:top-4 xl:h-[640px]">
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-mist-200 bg-mist-50/90 px-3.5 py-2.5">
             <div className="flex min-w-0 items-center gap-2">
               <BotOrb size={28} glow />
               <div className="min-w-0">
-                <p className="truncate text-xs font-bold text-ink">
-                  Test en direct · {meta.emoji} {meta.label}
+                <p className="truncate text-xs font-semibold text-ink">
+                  Test en direct · {meta.label}
                 </p>
-                <p className="text-[10px] text-lagoon-700">Teste vos règles en temps réel (même non sauvegardées)</p>
+                <p className="truncate text-2xs text-ink-500">
+                  {simName || 'Visiteur'} · {simOs} · {simBrowser}
+                </p>
               </div>
             </div>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => setSimCtxExpanded((v) => !v)}
-                className="rounded-md border border-mist-200 bg-white px-2 py-1 text-[10px] font-semibold text-ink-600 hover:text-ink"
+                className="rounded-lg border border-mist-200 bg-white px-2 py-1 text-2xs font-medium text-ink-600 hover:text-ink"
               >
-                {simCtxExpanded ? 'Masquer contexte' : 'Contexte simulé'}
+                {simCtxExpanded ? 'Masquer' : 'Scénario'}
               </button>
               <button
                 type="button"

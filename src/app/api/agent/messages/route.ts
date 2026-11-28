@@ -63,7 +63,7 @@ export async function POST(req: Request) {
           a &&
           typeof a.storage_path === 'string' &&
           expectedPrefix !== '' &&
-          a.storage_path.startsWith(expectedPrefix) &&
+          (a.storage_path.startsWith(expectedPrefix) || a.storage_path.startsWith('canned/')) &&
           !a.storage_path.includes('..')
       )
       .slice(0, 10);
@@ -134,6 +134,11 @@ export async function POST(req: Request) {
       await broadcast(`conv:${conv.id}`, 'message:new', enriched);
     }
     await broadcast(`conv:${conv.id}`, 'conversation:update', {
+      id: fresh.id,
+      status: fresh.status,
+      updated_at: fresh.updated_at
+    });
+    await broadcast(`conv:internal:${conv.id}`, 'conversation:update', {
       id: fresh.id,
       status: fresh.status,
       assigned_agent_id: fresh.assigned_agent_id,

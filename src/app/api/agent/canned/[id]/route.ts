@@ -1,5 +1,8 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { sanitizeHtml } from '@/lib/sanitize';
+import { decodeCannedContent, encodeCannedContent, validateCannedMedia } from '@/lib/canned-format';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import type { Database } from '@/lib/supabase/database.types';
 
@@ -19,6 +22,9 @@ async function loadEditable(id: string, agentId: string, isAdmin: boolean) {
 
 /** PATCH /api/agent/canned/[id] — modifier une réponse prédéfinie. */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const agent = await requireAgent();
     const { data: current, error: loadErr } = await loadEditable((await params).id, agent.id, agent.role === 'admin');
@@ -28,7 +34,15 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const body = await req.json().catch(() => ({}));
     const patch: CannedUpdate = { updated_at: new Date().toISOString() };
     if (typeof body.title === 'string') patch.title = body.title.trim().slice(0, 120);
-    if (typeof body.content === 'string') patch.content = body.content.trim().slice(0, 4000);
+    if (typeof body.content === 'string' || Array.isArray(body.media)) {
+      const existingDecoded = decodeCannedContent(current!.content);
+      const nextHtml =
+        typeof body.content === 'string'
+          ? sanitizeHtml(body.content.trim()).slice(0, 8000)
+          : existingDecoded.html;
+      const nextMedia = Array.isArray(body.media) ? validateCannedMedia(body.media) : existingDecoded.media;
+      patch.content = encodeCannedContent(nextHtml, nextMedia);
+    }
     if (typeof body.shortcode === 'string')
       patch.shortcode = body.shortcode.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40);
     if (typeof body.folder === 'string') patch.folder = body.folder.trim().slice(0, 60) || 'Général';
@@ -56,7 +70,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 /** DELETE /api/agent/canned/[id] — supprimer une réponse prédéfinie. */
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const agent = await requireAgent();
     const { error: loadErr } = await loadEditable((await params).id, agent.id, agent.role === 'admin');

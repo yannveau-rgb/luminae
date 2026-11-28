@@ -1,28 +1,24 @@
 'use client';
 
 /**
- * Panneau « Moteur IA & Clé API » (BYOK — Bring Your Own Key) :
- * Permet de désactiver Mistral et de brancher sa propre clé API OpenAI, Claude,
- * Google Gemini, toute API compatible OpenAI (OpenRouter, Groq, DeepSeek, Scaleway, Albert…),
- * ou de couper totalement l'IA (100 % Règles contextuelles + transfert conseiller).
+ * Panneau « Moteur IA » (BYOK — Bring Your Own Key, design Lumen) :
+ * Choix du fournisseur (Mistral, OpenAI, Claude, Gemini, API compatible ou Sans IA),
+ * clé API sécurisée côté serveur, et options de modèle repliées par défaut.
  */
 
 import { useEffect, useState } from 'react';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
+import { Badge, Button, Card, Field, Input, Notice, SkeletonCard, Switch } from '@/components/ui';
 import { cn } from '@/lib/utils';
-import {
-  AI_PROVIDER_IDS,
-  AI_PROVIDER_PRESETS,
-  type AiProviderId
-} from '@/lib/ai-provider';
+import { AI_PROVIDER_IDS, AI_PROVIDER_PRESETS, type AiProviderId } from '@/lib/ai-provider';
 
-const PROVIDER_EMOJI: Record<AiProviderId, string> = {
-  mistral: '🇪🇺',
-  openai: '🤖',
-  anthropic: '🧠',
-  gemini: '✨',
-  custom: '🔌',
-  disabled: '🚫'
+const PROVIDER_ICON: Record<AiProviderId, IconName> = {
+  mistral: 'sparkles',
+  openai: 'agent',
+  anthropic: 'agent',
+  gemini: 'sparkles',
+  custom: 'integrations',
+  disabled: 'shield'
 };
 
 export function AiProviderPanel() {
@@ -37,6 +33,7 @@ export function AiProviderPanel() {
   const [hasSavedKey, setHasSavedKey] = useState(false);
   const [maskedKey, setMaskedKey] = useState('');
   const [serverHasMistralKey, setServerHasMistralKey] = useState(true);
+  const [modelOptsOpen, setModelOptsOpen] = useState(false);
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -103,7 +100,7 @@ export function AiProviderPanel() {
           text:
             provider === 'disabled'
               ? j.reply
-              : `Connexion réussie (${j.latencyMs ?? 0} ms) · Modèle ${j.model || model} · Réponse : « ${j.reply} »`
+              : `Connexion réussie (${j.latencyMs ?? 0} ms) · Modèle ${j.model || model}`
         });
       } else {
         setTestResult({ ok: false, text: j.error || 'Échec du test de connexion.' });
@@ -143,7 +140,7 @@ export function AiProviderPanel() {
           kind: 'ok',
           text:
             provider === 'disabled'
-              ? 'Moteur IA désactivé : seules vos règles contextuelles et le transfert conseiller sont actifs.'
+              ? 'Moteur IA désactivé : seules vos règles et le transfert conseiller sont actifs.'
               : `Moteur IA mis à jour : ${preset.shortLabel}${j.model ? ` (${j.model})` : ''}.`
         });
       }
@@ -155,18 +152,16 @@ export function AiProviderPanel() {
   }
 
   if (loading) {
-    return <div className="py-12 text-center text-xs text-ink-400">Chargement du moteur IA…</div>;
+    return <SkeletonCard rows={4} />;
   }
 
   return (
     <div className="max-w-4xl space-y-4">
-      {/* Sélection du fournisseur */}
-      <section className="space-y-3 rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
+      <Card className="space-y-3 p-5">
         <div>
-          <h3 className="text-sm font-bold text-ink">Choisir votre moteur IA</h3>
+          <h3 className="text-sm font-semibold text-ink">Fournisseur IA</h3>
           <p className="mt-0.5 text-xs text-ink-500">
-            Vous pouvez conserver Mistral AI, le désactiver complètement pour utiliser votre propre clé API (OpenAI,
-            Claude, Gemini, OpenRouter, Groq…), ou fonctionner sans IA avec uniquement vos règles contextuelles.
+            Gardez Mistral par défaut, branchez votre propre clé API, ou désactivez l’IA.
           </p>
         </div>
 
@@ -183,216 +178,164 @@ export function AiProviderPanel() {
                   'flex flex-col items-start rounded-xl border p-3 text-left transition',
                   active
                     ? id === 'disabled'
-                      ? 'border-coral-500 bg-coral-50/60 ring-2 ring-coral-500/15'
-                      : 'border-lagoon-500 bg-lagoon-50/60 ring-2 ring-lagoon-500/15'
+                      ? 'border-coral-500 bg-coral-50/60 ring-1 ring-coral-500/20'
+                      : 'border-lagoon-500 bg-lagoon-50/60 ring-1 ring-lagoon-500/20'
                     : 'border-mist-200 bg-white hover:bg-mist-50'
                 )}
               >
                 <div className="flex w-full items-center justify-between gap-2">
-                  <span className="text-xs font-bold text-ink">
-                    {PROVIDER_EMOJI[id]} {p.shortLabel}
+                  <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <Icon name={PROVIDER_ICON[id]} className="h-3.5 w-3.5 text-ink-500" />
+                    <span>{p.shortLabel}</span>
                   </span>
-                  <span
-                    className={cn(
-                      'rounded-full px-2 py-0.5 text-[10px] font-semibold',
-                      active ? 'bg-lagoon-600 text-white' : 'bg-mist-100 text-ink-600'
-                    )}
-                  >
-                    {p.badge}
-                  </span>
+                  <Badge tone={active ? (id === 'disabled' ? 'danger' : 'success') : 'neutral'}>{p.badge}</Badge>
                 </div>
-                <p className="mt-1.5 text-[11px] leading-relaxed text-ink-500">{p.description}</p>
+                <p className="mt-1.5 text-2xs leading-relaxed text-ink-500">{p.description}</p>
               </button>
             );
           })}
         </div>
-      </section>
+      </Card>
 
-      {/* Paramètres de connexion (si non désactivé) */}
       {provider !== 'disabled' && (
-        <section className="space-y-4 rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
+        <Card className="space-y-4 p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-ink">
-                {PROVIDER_EMOJI[provider]} Configuration {preset.label}
-              </h3>
-              <p className="text-xs text-ink-500">
-                La clé API est stockée uniquement côté serveur et n’est jamais renvoyée en clair au navigateur.
-              </p>
+              <h3 className="text-sm font-semibold text-ink">Connexion {preset.label}</h3>
+              <p className="text-xs text-ink-500">Clé stockée uniquement côté serveur, jamais exposée au navigateur.</p>
             </div>
             {hasSavedKey && (
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-lagoon-50 px-2.5 py-1 text-2xs font-semibold text-lagoon-700">
-                ✓ Clé enregistrée ({maskedKey})
-              </span>
+              <Badge tone="success" dot>
+                Clé enregistrée ({maskedKey})
+              </Badge>
             )}
           </div>
 
-          {/* Clé API */}
-          <div className="space-y-1.5">
-            <label className="block text-2xs font-semibold text-ink-600">
-              Clé API {preset.shortLabel}{' '}
-              {provider === 'mistral' && serverHasMistralKey && (
-                <span className="font-normal text-ink-400">(facultatif : clé serveur déjà active)</span>
-              )}
-            </label>
-            <div className="flex gap-2">
-              <input
+          <Field
+            label={`Clé API ${preset.shortLabel}`}
+            htmlFor="ai-api-key"
+            hint={
+              provider === 'mistral' && serverHasMistralKey
+                ? 'Facultatif : la clé serveur par défaut est déjà active.'
+                : 'Saisissez votre clé secrète pour activer ce fournisseur.'
+            }
+          >
+            <div className="flex flex-wrap gap-2">
+              <Input
+                id="ai-api-key"
                 type={showKey ? 'text' : 'password'}
                 value={apiKeyInput}
                 onChange={(e) => setApiKeyInput(e.target.value)}
                 autoComplete="off"
-                placeholder={
-                  hasSavedKey
-                    ? `Clé enregistrée (${maskedKey}) — saisir une nouvelle clé pour la remplacer`
-                    : preset.keyPlaceholder
-                }
-                className="h-9 min-w-0 flex-1 rounded-xl border border-mist-300 bg-mist-50/50 px-3 font-mono text-xs text-ink outline-none focus:border-lagoon-500 focus:bg-white"
+                placeholder={hasSavedKey ? `Clé enregistrée (${maskedKey})` : preset.keyPlaceholder}
+                className="min-w-0 flex-1 font-mono text-xs"
               />
-              <button
-                type="button"
-                onClick={() => setShowKey((v) => !v)}
-                className="h-9 rounded-xl border border-mist-300 bg-white px-3 text-xs font-medium text-ink-600 hover:bg-mist-50"
-              >
+              <Button type="button" size="sm" onClick={() => setShowKey((v) => !v)} className="h-9">
                 {showKey ? 'Masquer' : 'Afficher'}
-              </button>
+              </Button>
               {hasSavedKey && (
-                <button
-                  type="button"
-                  disabled={saving}
-                  onClick={() => saveConfig(true)}
-                  className="h-9 rounded-xl border border-coral-300 bg-coral-50 px-3 text-xs font-medium text-coral-600 hover:bg-coral-100"
-                >
-                  Effacer clé
-                </button>
+                <Button type="button" size="sm" variant="dangerGhost" disabled={saving} onClick={() => saveConfig(true)} className="h-9">
+                  Effacer
+                </Button>
               )}
             </div>
-          </div>
+          </Field>
 
-          {/* Modèle */}
-          <div className="space-y-1.5">
-            <label className="block text-2xs font-semibold text-ink-600">Nom du modèle</label>
-            <input
-              type="text"
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              placeholder={preset.defaultModel}
-              className="h-9 w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 font-mono text-xs text-ink outline-none focus:border-lagoon-500 focus:bg-white"
-            />
-            {preset.suggestedModels.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                <span className="text-[10px] text-ink-400">Modèles conseillés :</span>
-                {preset.suggestedModels.map((m) => (
-                  <button
-                    key={m}
-                    type="button"
-                    onClick={() => setModel(m)}
-                    className={cn(
-                      'rounded-full border px-2.5 py-0.5 font-mono text-[10px] transition',
-                      model === m
-                        ? 'border-lagoon-500 bg-lagoon-50 font-semibold text-lagoon-700'
-                        : 'border-mist-200 bg-mist-50 text-ink-600 hover:border-mist-300'
-                    )}
+          {/* Options du modèle (repliées par défaut sauf pour API custom) */}
+          <div className="rounded-lg border border-mist-200 bg-mist-50/70">
+            <button
+              type="button"
+              onClick={() => setModelOptsOpen((v) => !v)}
+              aria-expanded={modelOptsOpen || preset.needsBaseUrl}
+              className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium text-ink-700 hover:text-ink"
+            >
+              <span>
+                Modèle sélectionné : <code className="font-mono text-lagoon-700">{model || preset.defaultModel}</code>
+              </span>
+              <Icon
+                name="chevron-down"
+                className={cn('h-3.5 w-3.5 text-ink-500 transition-transform', (modelOptsOpen || preset.needsBaseUrl) && 'rotate-180')}
+              />
+            </button>
+
+            {(modelOptsOpen || preset.needsBaseUrl) && (
+              <div className="space-y-3 border-t border-mist-200 bg-white p-3">
+                <Field label="Nom du modèle" htmlFor="ai-model-name">
+                  <Input
+                    id="ai-model-name"
+                    type="text"
+                    value={model}
+                    onChange={(e) => setModel(e.target.value)}
+                    placeholder={preset.defaultModel}
+                    className="font-mono text-xs"
+                  />
+                </Field>
+                {preset.suggestedModels.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-2xs text-ink-500">Modèles conseillés :</span>
+                    {preset.suggestedModels.map((m) => (
+                      <button
+                        key={m}
+                        type="button"
+                        onClick={() => setModel(m)}
+                        className={cn(
+                          'rounded-full border px-2.5 py-0.5 font-mono text-2xs transition',
+                          model === m
+                            ? 'border-lagoon-500 bg-lagoon-50 font-semibold text-lagoon-700'
+                            : 'border-mist-200 bg-mist-50 text-ink-600 hover:border-mist-300'
+                        )}
+                      >
+                        {m}
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {preset.needsBaseUrl && (
+                  <Field
+                    label="Adresse du serveur API"
+                    htmlFor="ai-base-url"
+                    hint="Exemples : https://openrouter.ai/api/v1 ou https://api.groq.com/openai/v1"
                   >
-                    {m}
-                  </button>
-                ))}
+                    <Input
+                      id="ai-base-url"
+                      type="url"
+                      value={baseUrl}
+                      onChange={(e) => setBaseUrl(e.target.value)}
+                      placeholder="https://openrouter.ai/api/v1"
+                      className="font-mono text-xs"
+                    />
+                  </Field>
+                )}
               </div>
             )}
           </div>
 
-          {/* URL personnalisée (uniquement pour API custom) */}
-          {preset.needsBaseUrl && (
-            <div className="space-y-1.5">
-              <label className="block text-2xs font-semibold text-ink-600">
-                URL de base de l’API (compatible OpenAI <code className="text-lagoon-700">/chat/completions</code>)
-              </label>
-              <input
-                type="url"
-                value={baseUrl}
-                onChange={(e) => setBaseUrl(e.target.value)}
-                placeholder="https://openrouter.ai/api/v1"
-                className="h-9 w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 font-mono text-xs text-ink outline-none focus:border-lagoon-500 focus:bg-white"
+          {provider !== 'mistral' && (
+            <div className="rounded-lg border border-mist-200 bg-mist-50 px-3 py-2">
+              <Switch
+                checked={disableMistral}
+                onChange={setDisableMistral}
+                label="Ne plus envoyer aucune donnée à Mistral"
+                description="La recherche dans vos articles d’aide reste active localement."
               />
-              <p className="text-[11px] text-ink-400">
-                Exemples : <code>https://openrouter.ai/api/v1</code>, <code>https://api.groq.com/openai/v1</code>,{' '}
-                <code>https://api.deepseek.com/v1</code>
-              </p>
             </div>
           )}
-
-          {/* Option : Couper totalement Mistral */}
-          {provider !== 'mistral' && (
-            <label className="flex items-start gap-2.5 rounded-xl border border-mist-200 bg-mist-50/70 p-3">
-              <input
-                type="checkbox"
-                checked={disableMistral}
-                onChange={(e) => setDisableMistral(e.target.checked)}
-                className="mt-0.5 h-4 w-4 accent-lagoon-600"
-              />
-              <div>
-                <p className="text-xs font-semibold text-ink">
-                  Désactiver totalement Mistral (0 appel vers api.mistral.ai)
-                </p>
-                <p className="mt-0.5 text-[11px] text-ink-500">
-                  Lorsque cette case est cochée, même la recherche dans la base de connaissances (RAG) n’appelle plus
-                  Mistral et bascule automatiquement en recherche lexicale rapide cloisonnée par profil.
-                </p>
-              </div>
-            </label>
-          )}
-        </section>
+        </Card>
       )}
 
-      {/* Résultat du test & Barre d'actions */}
-      {testResult && (
-        <div
-          role="status"
-          className={cn(
-            'rounded-xl border px-3.5 py-2.5 text-xs font-medium',
-            testResult.ok
-              ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
-              : 'border-coral-300 bg-coral-50 text-coral-600'
-          )}
-        >
-          {testResult.ok ? '✓ ' : '✗ '}
-          {testResult.text}
-        </div>
-      )}
-
-      {notice && (
-        <div
-          role="status"
-          className={cn(
-            'rounded-xl border px-3.5 py-2.5 text-xs font-medium',
-            notice.kind === 'ok'
-              ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
-              : 'border-coral-300 bg-coral-50 text-coral-600'
-          )}
-        >
-          {notice.text}
-        </div>
-      )}
+      {testResult && <Notice kind={testResult.ok ? 'ok' : 'error'}>{testResult.text}</Notice>}
+      {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
-        <button
-          type="button"
-          disabled={testing}
-          onClick={runConnectionTest}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-mist-300 bg-white px-4 text-xs font-semibold text-ink shadow-card transition hover:bg-mist-50 disabled:opacity-50"
-        >
-          <Icon name="play" className="h-3.5 w-3.5 text-lagoon-600" />
-          <span>{testing ? 'Test en cours…' : 'Tester la connexion'}</span>
-        </button>
-
-        <button
-          type="button"
-          disabled={saving}
-          onClick={() => saveConfig(false)}
-          className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-lagoon-600 px-5 text-xs font-semibold text-white shadow-card transition hover:bg-lagoon-500 disabled:opacity-50"
-        >
+        <Button type="button" loading={testing} disabled={testing} onClick={runConnectionTest}>
+          <Icon name="play" className="h-3.5 w-3.5" />
+          {testing ? 'Test en cours…' : 'Tester la connexion'}
+        </Button>
+        <Button type="button" variant="primary" loading={saving} disabled={saving} onClick={() => saveConfig(false)}>
           <Icon name="check" className="h-3.5 w-3.5" />
-          <span>{saving ? 'Enregistrement…' : 'Enregistrer le moteur IA'}</span>
-        </button>
+          {saving ? 'Enregistrement…' : 'Enregistrer'}
+        </Button>
       </div>
     </div>
   );

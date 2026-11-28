@@ -211,11 +211,7 @@ export function Field({
         {hint && <InfoHint text={hint} />}
       </label>
       {children}
-      {error ? (
-        <p className="mt-1.5 text-2xs font-medium text-coral-600">{error}</p>
-      ) : hint ? (
-        <p className="mt-1.5 text-2xs text-ink-400">{hint}</p>
-      ) : null}
+      {error && <p className="mt-1.5 text-2xs font-medium text-coral-600">{error}</p>}
     </div>
   );
 }

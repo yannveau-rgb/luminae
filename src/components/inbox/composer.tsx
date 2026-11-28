@@ -11,7 +11,10 @@ import { forwardRef, useCallback, useEffect, useImperativeHandle, useRef, useSta
 import { Icon } from '@/components/icons';
 import { VideoClipButton } from './video-clip-button';
 import { cn } from '@/lib/utils';
+import { decodeCannedContent, type CannedMediaItem } from '@/lib/canned-format';
 import type { CannedResponse } from '@/lib/types';
+
+type EnrichedCanned = CannedResponse & { media?: CannedMediaItem[] };
 
 export interface ComposerHandle {
   /** Insère du texte au niveau du curseur (utilisé par le Copilot). */
@@ -86,7 +89,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [mentionQuery, setMentionQuery] = useState('');
 
   // Réponses prédéfinies
-  const [canned, setCanned] = useState<CannedResponse[]>([]);
+  const [canned, setCanned] = useState<EnrichedCanned[]>([]);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
@@ -328,12 +331,16 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }
 
-  /** Insère une réponse prédéfinie (compatible bouton ⚡, raccourci « / » et tactile mobile). */
-  function pickCanned(c: CannedResponse) {
+  /** Insère une réponse prédéfinie (HTML formaté + médias joints, compatible « / » et mobile). */
+  function pickCanned(c: EnrichedCanned) {
     const el = editorRef.current;
     if (!el) return;
-    const text = resolveVariables(c.content, { contact: visitorName || 'vous', agent: agentName || '' });
-    if (!text) return;
+    const decoded = decodeCannedContent(c.content);
+    const mediaToAttach = Array.isArray(c.media) && c.media.length > 0 ? c.media : decoded.media;
+    const resolvedHtml = resolveVariables(decoded.html, {
+      contact: visitorName || 'vous',
+      agent: agentName || ''
+    });
 
     el.focus();
     const sel = window.getSelection();
@@ -351,7 +358,38 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       }
     }
 
-    insertTextAtCursor(text);
+    if (resolvedHtml) {
+      const hasMarkup = /<[a-z][\s\S]*>/i.test(resolvedHtml);
+      if (hasMarkup) {
+        const ok = document.execCommand('insertHTML', false, resolvedHtml);
+        if (!ok) {
+          el.innerHTML += resolvedHtml;
+        }
+        syncEmpty();
+      } else {
+        insertTextAtCursor(resolvedHtml);
+      }
+    } else {
+      // Si la réponse ne contient que des médias, on supprime simplement le « /raccourci » saisi.
+      document.execCommand('delete', false);
+      syncEmpty();
+    }
+
+    if (mediaToAttach.length > 0) {
+      setAttachments((prev) => {
+        const existing = new Set(prev.map((a) => a.storage_path));
+        const additions = mediaToAttach
+          .filter((m) => !existing.has(m.storage_path))
+          .map(({ storage_path, file_name, mime_type, size_bytes }) => ({
+            storage_path,
+            file_name,
+            mime_type,
+            size_bytes
+          }));
+        return [...prev, ...additions].slice(0, 10);
+      });
+    }
+
     saveDraft(el.innerHTML, (el.textContent ?? '').trim().length);
     onTyping(true);
     setPickerOpen(false);
@@ -549,8 +587,15 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                     <span className="flex items-center gap-1.5 text-xs">
                       <span className="font-mono font-medium text-lagoon-700">/{c.shortcode}</span>
                       <span className="truncate font-medium text-ink">{c.title}</span>
+                      {((c.media && c.media.length > 0) || decodeCannedContent(c.content).media.length > 0) && (
+                        <span className="ml-auto shrink-0 rounded bg-lagoon-50 px-1.5 py-0.5 text-2xs font-medium text-lagoon-700">
+                          {(c.media?.length || decodeCannedContent(c.content).media.length)} média(s)
+                        </span>
+                      )}
                     </span>
-                    <span className="mt-0.5 block line-clamp-1 text-xs text-ink-500">{c.content}</span>
+                    <span className="mt-0.5 block line-clamp-1 text-xs text-ink-500">
+                      {decodeCannedContent(c.content).text || 'Média(s) uniquement'}
+                    </span>
                   </button>
                 </li>
               ))}
