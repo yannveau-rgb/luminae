@@ -2,14 +2,19 @@
 
 /**
  * Modale « Mon profil, Disponibilité & Notifications » accessible à tous les conseillers :
- * - Statut 1-clic En ligne / Hors ligne (impacte routage, hotline & notifications)
- * - Préférences individuelles de notifications (silence auto quand Hors ligne, son, push mobile/navigateur, événements)
- * - Test de notification sur cet appareil + aide à l'installation en app mobile (PWA)
- * - Modification du nom affiché et du mot de passe personnel
+ * - Montée via `createPortal` sur `document.body` pour ne jamais être confinée
+ *   dans la largeur de la barre latérale (`transform` / `backdrop-filter` parent).
+ * - Statut 1-clic En ligne / Hors ligne (impacte routage, hotline & notifications).
+ * - Préférences individuelles de notifications (silence auto quand Hors ligne,
+ *   Ne pas déranger, canaux et événements) + test sur cet appareil.
+ * - Modification du nom affiché et du mot de passe personnel.
  */
 
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Icon } from '@/components/icons';
+import { Badge, Button, Field, IconButton, Input, Notice, Switch, Tabs } from '@/components/ui';
+import { Avatar } from '@/components/inbox/parts';
 import { cn } from '@/lib/utils';
 import {
   getNotificationPermission,
@@ -38,6 +43,8 @@ const DEFAULT_PREFS: AgentNotificationPrefs = {
   assigned: true
 };
 
+type ProfileTab = 'presence' | 'account';
+
 export function ProfileModal({
   agent,
   isOnline,
@@ -49,14 +56,30 @@ export function ProfileModal({
   onToggleOnline: (next: boolean) => Promise<void>;
   onClose: () => void;
 }) {
+  const [tab, setTab] = useState<ProfileTab>('presence');
   const [fullName, setFullName] = useState(agent.full_name ?? '');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [silentMode, setSilentMode] = useState(false);
   const [prefs, setPrefs] = useState<AgentNotificationPrefs>(DEFAULT_PREFS);
   const [perm, setPerm] = useState<NotificationPermission | null>(() => getNotificationPermission());
   const [busy, setBusy] = useState(false);
+  const [togglingOnline, setTogglingOnline] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (e.key === 'Escape' && !busy) onClose();
+    }
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [busy, onClose]);
 
   useEffect(() => {
     let cancelled = false;
@@ -88,7 +111,7 @@ export function ProfileModal({
     if (nextPerm === 'granted') {
       playAgentNotificationSound();
       showBrowserNotification({
-        title: 'Luminae · Notifications actives ✓',
+        title: 'Luminae · Notifications actives',
         body: 'Vous recevrez les alertes de support directement sur cet appareil.',
         url: '/inbox'
       });
@@ -101,14 +124,37 @@ export function ProfileModal({
     }
   }
 
+  async function handleToggleOnline() {
+    if (togglingOnline) return;
+    setTogglingOnline(true);
+    try {
+      const next = !isOnline;
+      await onToggleOnline(next);
+      window.dispatchEvent(
+        new CustomEvent('luminae:agent-prefs', {
+          detail: { is_online: next, silent_mode: silentMode, notification_prefs: prefs }
+        })
+      );
+    } finally {
+      setTogglingOnline(false);
+    }
+  }
+
   async function save(e: React.FormEvent) {
     e.preventDefault();
     setNotice(null);
+    if (password && !currentPassword) {
+      setTab('account');
+      setNotice({ kind: 'error', text: 'Veuillez saisir votre mot de passe actuel pour confirmer ce changement.' });
+      return;
+    }
     if (password && password !== confirmPassword) {
+      setTab('account');
       setNotice({ kind: 'error', text: 'Les deux mots de passe ne correspondent pas.' });
       return;
     }
     if (password && password.length < 8) {
+      setTab('account');
       setNotice({ kind: 'error', text: 'Le mot de passe doit contenir au moins 8 caractères.' });
       return;
     }
@@ -122,6 +168,7 @@ export function ProfileModal({
           full_name: fullName.trim() || undefined,
           silent_mode: silentMode,
           notification_prefs: prefs,
+          current_password: password ? currentPassword : undefined,
           password: password || undefined
         })
       });
@@ -129,6 +176,7 @@ export function ProfileModal({
       if (!res.ok) {
         setNotice({ kind: 'error', text: j.error || 'Échec de la mise à jour.' });
       } else {
+        setCurrentPassword('');
         setPassword('');
         setConfirmPassword('');
         window.dispatchEvent(
@@ -150,212 +198,300 @@ export function ProfileModal({
     }
   }
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-end justify-center bg-ink-950/60 p-0 backdrop-blur-sm sm:items-center sm:p-4">
+  if (typeof document === 'undefined') return null;
+
+  const displayName = fullName.trim() || agent.full_name || agent.email;
+
+  return createPortal(
+    <div
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+      className="fixed inset-0 z-[80] flex items-end justify-center bg-ink-950/55 p-0 backdrop-blur-[3px] animate-fade-in sm:items-center sm:p-6"
+    >
       <div
         role="dialog"
         aria-modal="true"
         aria-label="Mon profil, disponibilité et notifications"
-        className="flex max-h-[92dvh] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl border border-mist-200 bg-white shadow-pop sm:rounded-2xl"
+        className="flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-mist-300/80 bg-white shadow-panel animate-slide-up sm:max-w-xl sm:rounded-2xl"
       >
-        <div className="flex shrink-0 items-center justify-between border-b border-mist-200 px-5 py-3.5">
-          <div>
-            <h2 className="text-sm font-bold text-ink">Mon profil &amp; Notifications</h2>
-            <p className="text-2xs text-ink-500">{agent.email}</p>
+        {/* En-tête identité + statut */}
+        <div className="flex shrink-0 items-center justify-between gap-4 border-b border-mist-200 px-5 py-4">
+          <div className="flex min-w-0 items-center gap-3">
+            <div className="relative shrink-0">
+              <Avatar name={displayName} size={38} />
+              <span
+                aria-hidden
+                className={cn(
+                  'absolute -bottom-0.5 -right-0.5 h-3 w-3 rounded-full border-2 border-white transition-colors',
+                  isOnline ? 'bg-lagoon-500' : 'bg-mist-400'
+                )}
+              />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="truncate text-sm font-semibold tracking-tight text-ink">Mon profil</h2>
+                <Badge tone={isOnline ? 'success' : 'neutral'} dot>
+                  {isOnline ? 'En ligne' : 'Hors ligne'}
+                </Badge>
+              </div>
+              <p className="mt-0.5 truncate text-xs text-ink-500">{agent.email}</p>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Fermer"
-            className="flex h-9 w-9 items-center justify-center rounded-lg text-ink-400 hover:bg-mist-100 hover:text-ink"
-          >
+          <IconButton label="Fermer" onClick={onClose} disabled={busy}>
             <Icon name="close" className="h-4 w-4" />
-          </button>
+          </IconButton>
         </div>
 
-        <form onSubmit={save} className="flex-1 space-y-4 overflow-y-auto p-5">
-          {/* 1. Statut En ligne / Hors ligne */}
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-mist-200 bg-mist-50/70 p-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-ink">
-                Statut :{' '}
-                <span className={isOnline ? 'text-lagoon-700' : 'text-ink-500'}>
-                  {isOnline ? '🟢 En ligne' : '⚪ Hors ligne'}
-                </span>
-              </p>
-              <p className="mt-0.5 text-[11px] text-ink-500">
-                {isOnline
-                  ? 'Vous recevez les tickets assignés automatiquement et les alertes.'
-                  : 'Pause : aucun nouveau ticket auto' + (prefs.mute_when_offline ? ' et notifications coupées.' : '.')}
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={async () => {
-                await onToggleOnline(!isOnline);
-                window.dispatchEvent(
-                  new CustomEvent('luminae:agent-prefs', {
-                    detail: { is_online: !isOnline, silent_mode: silentMode, notification_prefs: prefs }
-                  })
-                );
-              }}
-              className={cn(
-                'shrink-0 rounded-xl px-3 py-1.5 text-xs font-semibold transition',
-                isOnline
-                  ? 'border border-mist-300 bg-white text-ink-700 hover:bg-mist-100'
-                  : 'bg-lagoon-600 text-white hover:bg-lagoon-500'
-              )}
-            >
-              {isOnline ? 'Passer hors ligne' : 'Passer en ligne'}
-            </button>
+        {/* Navigation par onglets pour garder la modale aérée et sans surcharge */}
+        <div className="shrink-0 border-b border-mist-200 bg-mist-50/70 px-5 py-2.5">
+          <Tabs<ProfileTab>
+            value={tab}
+            onChange={setTab}
+            tabs={[
+              { key: 'presence', label: 'Disponibilité & alertes' },
+              { key: 'account', label: 'Compte & mot de passe' }
+            ]}
+          />
+        </div>
+
+        <form onSubmit={save} className="flex min-h-0 flex-1 flex-col">
+          <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+            {tab === 'presence' ? (
+              <>
+                {/* 1. Statut En ligne / Hors ligne */}
+                <div
+                  className={cn(
+                    'flex flex-col gap-3 rounded-xl border p-4 transition-colors sm:flex-row sm:items-center sm:justify-between',
+                    isOnline ? 'border-lagoon-200/80 bg-lagoon-50/70' : 'border-mist-200 bg-mist-50'
+                  )}
+                >
+                  <div className="min-w-0 flex-1">
+                    <p className="text-ui font-semibold text-ink">
+                      {isOnline ? 'Vous êtes disponible' : 'Vous êtes hors ligne'}
+                    </p>
+                    <p className="mt-0.5 text-xs leading-relaxed text-ink-500">
+                      {isOnline
+                        ? 'Vous recevez les tickets assignés automatiquement et les alertes en temps réel.'
+                        : 'Pause active : aucun nouveau ticket auto' +
+                          (prefs.mute_when_offline ? ' et notifications coupées.' : '.')}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={isOnline ? 'secondary' : 'primary'}
+                    loading={togglingOnline}
+                    onClick={handleToggleOnline}
+                    className="shrink-0 self-start sm:self-center"
+                  >
+                    {isOnline ? 'Passer hors ligne' : 'Passer en ligne'}
+                  </Button>
+                </div>
+
+                {/* 2. Notifications de l'appareil */}
+                <div className="rounded-xl border border-mist-200 bg-white p-4">
+                  <div className="flex flex-col gap-2.5 border-b border-mist-100 pb-3.5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-center gap-2.5">
+                      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-700">
+                        <Icon name="bell" className="h-4 w-4" />
+                      </span>
+                      <div>
+                        <h3 className="text-ui font-semibold text-ink">Notifications sur cet appareil</h3>
+                        <p className="text-2xs text-ink-500">
+                          {perm === 'granted'
+                            ? 'Autorisées dans ce navigateur'
+                            : perm === 'denied'
+                              ? 'Bloquées dans les réglages du navigateur'
+                              : 'Non encore activées sur cet appareil'}
+                        </p>
+                      </div>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="secondary"
+                      onClick={enableAndTestNotification}
+                      className="shrink-0 self-start sm:self-center"
+                    >
+                      <Icon name="bell" className="h-3.5 w-3.5" />
+                      <span>{perm === 'granted' ? 'Envoyer un test' : 'Activer'}</span>
+                    </Button>
+                  </div>
+
+                  <div className="divide-y divide-mist-100 pt-2">
+                    <div className="py-2">
+                      <Switch
+                        checked={prefs.mute_when_offline}
+                        onChange={(checked) => setPrefs((p) => ({ ...p, mute_when_offline: checked }))}
+                        label="Silence automatique hors ligne"
+                        description="Coupe les alertes navigateur, mobile et sonores dès que vous passez hors ligne."
+                      />
+                    </div>
+                    <div className="py-2">
+                      <Switch
+                        checked={silentMode}
+                        onChange={setSilentMode}
+                        label="Mode Ne pas déranger"
+                        description="Suspend toutes les notifications même lorsque vous êtes en ligne."
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* 3. Canaux & événements */}
+                <div className="rounded-xl border border-mist-200 bg-white p-4">
+                  <p className="mb-3 text-2xs font-semibold uppercase tracking-wider text-ink-500">
+                    Canaux &amp; événements suivis
+                  </p>
+                  <div className="grid gap-2.5 sm:grid-cols-2">
+                    <PrefToggleCard
+                      checked={prefs.browser}
+                      onChange={(checked) => setPrefs((p) => ({ ...p, browser: checked }))}
+                      label="Alertes navigateur"
+                      hint="Bureau & mobile"
+                    />
+                    <PrefToggleCard
+                      checked={prefs.sound}
+                      onChange={(checked) => setPrefs((p) => ({ ...p, sound: checked }))}
+                      label="Carillon sonore"
+                      hint="Signal discret"
+                    />
+                    <PrefToggleCard
+                      checked={prefs.escalation}
+                      onChange={(checked) => setPrefs((p) => ({ ...p, escalation: checked }))}
+                      label="Demandes d’escalade"
+                      hint="Priorité élevée"
+                    />
+                    <PrefToggleCard
+                      checked={prefs.visitor_message}
+                      onChange={(checked) => setPrefs((p) => ({ ...p, visitor_message: checked }))}
+                      label="Nouveaux messages"
+                      hint="Réponses visiteurs"
+                    />
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                {/* Identité */}
+                <div className="rounded-xl border border-mist-200 bg-white p-4">
+                  <Field
+                    label="Nom affiché aux correspondants"
+                    htmlFor="profile-full-name"
+                    hint="Visible dans la conversation lorsqu’un visiteur échange avec vous."
+                  >
+                    <Input
+                      id="profile-full-name"
+                      type="text"
+                      value={fullName}
+                      onChange={(e) => setFullName(e.target.value)}
+                      placeholder="Prénom Nom"
+                    />
+                  </Field>
+                </div>
+
+                {/* Mot de passe */}
+                <div className="space-y-3 rounded-xl border border-mist-200 bg-white p-4">
+                  <div className="flex items-center gap-2">
+                    <Icon name="lock" className="h-4 w-4 text-ink-400" />
+                    <h3 className="text-ui font-semibold text-ink">Changer mon mot de passe</h3>
+                    <Badge tone="neutral">Facultatif</Badge>
+                  </div>
+                  <Field label="Mot de passe actuel" htmlFor="profile-current-pwd">
+                    <Input
+                      id="profile-current-pwd"
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      autoComplete="current-password"
+                      placeholder="Requis pour valider le changement"
+                    />
+                  </Field>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <Field label="Nouveau mot de passe" htmlFor="profile-new-pwd">
+                      <Input
+                        id="profile-new-pwd"
+                        type="password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        autoComplete="new-password"
+                        placeholder="8 caractères minimum"
+                      />
+                    </Field>
+                    <Field label="Confirmation" htmlFor="profile-confirm-pwd">
+                      <Input
+                        id="profile-confirm-pwd"
+                        type="password"
+                        value={confirmPassword}
+                        onChange={(e) => setConfirmPassword(e.target.value)}
+                        autoComplete="new-password"
+                        placeholder="Répéter le mot de passe"
+                      />
+                    </Field>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}
           </div>
 
-          {/* 2. Préférences individuelles de notifications */}
-          <div className="space-y-2.5 rounded-xl border border-mist-200 bg-white p-3.5">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="text-xs font-bold text-ink">🔔 Mes notifications</p>
-              <button
-                type="button"
-                onClick={enableAndTestNotification}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-lagoon-300 bg-lagoon-50 px-2.5 text-[11px] font-semibold text-lagoon-700 hover:bg-lagoon-100"
-              >
-                <Icon name="bell" className="h-3 w-3" />
-                <span>{perm === 'granted' ? 'Tester sur cet appareil' : 'Activer sur cet appareil'}</span>
-              </button>
-            </div>
-
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-lg bg-mist-50/80 p-2.5">
-              <input
-                type="checkbox"
-                checked={prefs.mute_when_offline}
-                onChange={(e) => setPrefs((p) => ({ ...p, mute_when_offline: e.target.checked }))}
-                className="mt-0.5 h-4 w-4 accent-lagoon-600"
-              />
-              <div>
-                <p className="text-xs font-semibold text-ink">Ne rien recevoir quand je suis Hors ligne</p>
-                <p className="text-[11px] text-ink-500">
-                  Coupe automatiquement les alertes navigateur, mobile et sonores dès que vous passez Hors ligne.
-                </p>
-              </div>
-            </label>
-
-            <label className="flex cursor-pointer items-center gap-2.5 px-1 text-xs text-ink-700">
-              <input
-                type="checkbox"
-                checked={silentMode}
-                onChange={(e) => setSilentMode(e.target.checked)}
-                className="h-4 w-4 accent-lagoon-600"
-              />
-              <span>Mode Ne pas déranger (couper toutes les notifications même en ligne)</span>
-            </label>
-
-            <div className="grid gap-1.5 border-t border-mist-100 pt-2 sm:grid-cols-2">
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
-                <input
-                  type="checkbox"
-                  checked={prefs.browser}
-                  onChange={(e) => setPrefs((p) => ({ ...p, browser: e.target.checked }))}
-                  className="h-3.5 w-3.5 accent-lagoon-600"
-                />
-                <span>Alertes navigateur / téléphone</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
-                <input
-                  type="checkbox"
-                  checked={prefs.sound}
-                  onChange={(e) => setPrefs((p) => ({ ...p, sound: e.target.checked }))}
-                  className="h-3.5 w-3.5 accent-lagoon-600"
-                />
-                <span>Carillon sonore</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
-                <input
-                  type="checkbox"
-                  checked={prefs.escalation}
-                  onChange={(e) => setPrefs((p) => ({ ...p, escalation: e.target.checked }))}
-                  className="h-3.5 w-3.5 accent-lagoon-600"
-                />
-                <span>Demandes d’escalade</span>
-              </label>
-              <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
-                <input
-                  type="checkbox"
-                  checked={prefs.visitor_message}
-                  onChange={(e) => setPrefs((p) => ({ ...p, visitor_message: e.target.checked }))}
-                  className="h-3.5 w-3.5 accent-lagoon-600"
-                />
-                <span>Nouveaux messages</span>
-              </label>
-            </div>
-          </div>
-
-          {/* 3. Identité & Mot de passe */}
-          <label className="block">
-            <span className="mb-1 block text-2xs font-semibold text-ink-600">Nom affiché aux correspondants</span>
-            <input
-              type="text"
-              value={fullName}
-              onChange={(e) => setFullName(e.target.value)}
-              className="h-9 w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 text-xs text-ink outline-none focus:border-lagoon-500 focus:bg-white"
-            />
-          </label>
-
-          <div className="space-y-2 border-t border-mist-200 pt-3">
-            <p className="text-2xs font-bold uppercase tracking-wide text-ink-500">
-              Changer mon mot de passe (facultatif)
-            </p>
-            <div className="grid gap-2 sm:grid-cols-2">
-              <input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="new-password"
-                placeholder="Nouveau mot de passe (8 car. min.)"
-                className="h-9 w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 text-xs text-ink outline-none focus:border-lagoon-500 focus:bg-white"
-              />
-              <input
-                type="password"
-                value={confirmPassword}
-                onChange={(e) => setConfirmPassword(e.target.value)}
-                autoComplete="new-password"
-                placeholder="Confirmer le mot de passe"
-                className="h-9 w-full rounded-xl border border-mist-300 bg-mist-50/50 px-3 text-xs text-ink outline-none focus:border-lagoon-500 focus:bg-white"
-              />
-            </div>
-          </div>
-
-          {notice && (
-            <div
-              role="status"
-              className={cn(
-                'rounded-xl border px-3 py-2 text-xs font-medium',
-                notice.kind === 'ok'
-                  ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
-                  : 'border-coral-300 bg-coral-50 text-coral-600'
-              )}
-            >
-              {notice.text}
-            </div>
-          )}
-
-          <div className="flex justify-end gap-2 pt-1">
-            <button
-              type="button"
-              onClick={onClose}
-              className="h-9 rounded-xl border border-mist-300 bg-white px-4 text-xs font-semibold text-ink-600 hover:bg-mist-50"
-            >
+          {/* Pied de modale fixe */}
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-mist-200 bg-mist-50/70 px-5 py-3">
+            <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={busy}>
               Fermer
-            </button>
-            <button
-              type="submit"
-              disabled={busy}
-              className="h-9 rounded-xl bg-lagoon-600 px-4 text-xs font-semibold text-white hover:bg-lagoon-500 disabled:opacity-50"
-            >
+            </Button>
+            <Button type="submit" variant="primary" size="sm" loading={busy}>
               {busy ? 'Enregistrement…' : 'Enregistrer'}
-            </button>
+            </Button>
           </div>
         </form>
       </div>
-    </div>
+    </div>,
+    document.body
+  );
+}
+
+function PrefToggleCard({
+  checked,
+  onChange,
+  label,
+  hint
+}: {
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  label: string;
+  hint: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="checkbox"
+      aria-checked={checked}
+      onClick={() => onChange(!checked)}
+      className={cn(
+        'flex items-center justify-between gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors',
+        checked
+          ? 'border-lagoon-200 bg-lagoon-50/60 text-ink'
+          : 'border-mist-200 bg-mist-50/50 text-ink-600 hover:border-mist-300 hover:bg-mist-50'
+      )}
+    >
+      <span className="min-w-0">
+        <span className="block truncate text-xs font-semibold text-ink">{label}</span>
+        <span className="block truncate text-2xs text-ink-500">{hint}</span>
+      </span>
+      <span
+        aria-hidden
+        className={cn(
+          'flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors',
+          checked
+            ? 'border-lagoon-600 bg-lagoon-600 text-white'
+            : 'border-mist-300 bg-white text-transparent'
+        )}
+      >
+        <Icon name="check" className="h-3 w-3" strokeWidth={2.5} />
+      </span>
+    </button>
   );
 }

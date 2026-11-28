@@ -148,6 +148,8 @@ export function useVisitorCall({
     }
     callIdRef.current = null;
     statusRef.current = 'idle';
+    callModeRef.current = 'audio';
+    setCallMode('audio');
     setStatus('idle');
     setMuted(false);
     setDurationSec(0);
@@ -391,7 +393,7 @@ export function useVisitorCall({
         statusRef.current = 'incoming';
         setStatus('incoming');
         postToParent({ type: 'luminae:open' });
-        if (!soundMutedRef.current) {
+        if (incomingMode === 'audio' && !soundMutedRef.current) {
           playIncomingRingtone();
         }
         return;
@@ -537,7 +539,13 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
                 }`}
               />
               <span className="truncate font-semibold">
-                {call.status === 'connecting' ? 'Connexion audio…' : `En appel · ${call.agentName}`}
+                {call.callMode === 'screen_only'
+                  ? call.status === 'connecting'
+                    ? 'Connexion au partage d’écran…'
+                    : `Écran partagé · ${call.agentName}`
+                  : call.status === 'connecting'
+                    ? 'Connexion audio…'
+                    : `En appel · ${call.agentName}`}
               </span>
               {call.status === 'connected' && (
                 <span className="rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-lagoon-200">
@@ -550,11 +558,11 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
               onClick={call.hangup}
               className="shrink-0 rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-coral-500"
             >
-              Raccrocher
+              {call.callMode === 'screen_only' ? 'Arrêter' : 'Raccrocher'}
             </button>
           </div>
 
-          {call.status === 'connected' && (
+          {call.status === 'connected' && call.callMode === 'audio' && (
             <div className="flex items-center gap-1.5">
               <button
                 type="button"

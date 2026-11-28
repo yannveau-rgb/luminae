@@ -66,10 +66,11 @@ function contentSecurityPolicy({ frameable }) {
   const supabaseWs = SUPABASE_ORIGIN.replace(/^https:/, 'wss:');
   return [
     "default-src 'self'",
-    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "script-src 'self' 'unsafe-inline'",
     "style-src 'self' 'unsafe-inline'",
     "font-src 'self' data:",
     `img-src 'self' data: blob: https: ${SUPABASE_ORIGIN}`.trim(),
+    `media-src 'self' blob: ${SUPABASE_ORIGIN}`.trim(),
     `connect-src 'self' ${SUPABASE_ORIGIN} ${supabaseWs}`.trim(),
     "frame-src 'self' https:",
     "object-src 'none'",

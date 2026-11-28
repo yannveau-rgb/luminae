@@ -79,11 +79,15 @@ export function VideoClipButton({
       return;
     }
 
-    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
-      ? 'video/webm;codecs=vp8'
-      : MediaRecorder.isTypeSupported('video/webm')
-        ? 'video/webm'
-        : '';
+    const mimeType = MediaRecorder.isTypeSupported('video/webm;codecs=vp9')
+      ? 'video/webm;codecs=vp9'
+      : MediaRecorder.isTypeSupported('video/webm;codecs=vp8')
+        ? 'video/webm;codecs=vp8'
+        : MediaRecorder.isTypeSupported('video/webm')
+          ? 'video/webm'
+          : MediaRecorder.isTypeSupported('video/mp4')
+            ? 'video/mp4'
+            : '';
 
     let rec: MediaRecorder;
     try {
@@ -102,12 +106,18 @@ export function VideoClipButton({
       if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
     };
     rec.onstop = () => {
+      const actualMime = (rec.mimeType || mimeType || 'video/webm').split(';')[0].trim().toLowerCase();
+      const normalizedType = actualMime === 'video/mp4' ? 'video/mp4' : 'video/webm';
+      const ext = normalizedType === 'video/mp4' ? 'mp4' : 'webm';
       const chunks = chunksRef.current;
       chunksRef.current = [];
       cleanup();
-      if (chunks.length === 0) return;
-      const blob = new Blob(chunks, { type: 'video/webm' });
-      const file = new File([blob], `capture-ecran-${Date.now()}.webm`, { type: 'video/webm' });
+      if (chunks.length === 0) {
+        onError?.('La capture vidéo est vide. Réessayez en partageant un onglet ou une fenêtre.');
+        return;
+      }
+      const blob = new Blob(chunks, { type: normalizedType });
+      const file = new File([blob], `capture-ecran-${Date.now()}.${ext}`, { type: normalizedType });
       void onClipReady(file);
     };
 

@@ -121,10 +121,11 @@ export function useAgentCall(conversationId: string): AgentCallController {
 
   const hangup = useCallback(async () => {
     const activeCallId = callIdRef.current;
+    const activeMode = modeRef.current;
     const wasActive = statusRef.current !== 'idle';
     cleanupLocal();
     if (wasActive) {
-      await postSignal('hangup', activeCallId ? { callId: activeCallId } : {}, true);
+      await postSignal('hangup', { ...(activeCallId ? { callId: activeCallId } : {}), mode: activeMode }, true);
     }
   }, [cleanupLocal, postSignal]);
 
@@ -187,7 +188,11 @@ export function useAgentCall(conversationId: string): AgentCallController {
         setStatus('connected');
       } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
         if (statusRef.current !== 'idle') {
-          setNotice('La connexion audio a été interrompue.');
+          setNotice(
+            modeRef.current === 'screen_only'
+              ? 'Le partage d’écran a été interrompu.'
+              : 'La connexion audio a été interrompue.'
+          );
           cleanupLocal();
         }
       }
@@ -315,7 +320,11 @@ export function useAgentCall(conversationId: string): AgentCallController {
           await pc.setLocalDescription(offer);
           await postSignal('offer', { sdp: { type: offer.type, sdp: offer.sdp } });
         } catch {
-          setNotice('Échec de l’établissement de l’appel audio.');
+          setNotice(
+            modeRef.current === 'screen_only'
+              ? 'Échec de la connexion au partage d’écran.'
+              : 'Échec de l’établissement de l’appel audio.'
+          );
           hangup().catch(() => {});
         }
         return;
@@ -323,7 +332,11 @@ export function useAgentCall(conversationId: string): AgentCallController {
 
       if (event === 'call:reject') {
         if (statusRef.current !== 'ringing') return;
-        setNotice(`${payload.visitor_name || 'Le visiteur'} a refusé l’appel.`);
+        setNotice(
+          modeRef.current === 'screen_only'
+            ? `${payload.visitor_name || 'Le visiteur'} a refusé le partage d’écran.`
+            : `${payload.visitor_name || 'Le visiteur'} a refusé l’appel.`
+        );
         cleanupLocal();
         return;
       }
@@ -472,7 +485,7 @@ export function AgentCallPanel({
       {/* Piste audio distante */}
       <audio ref={audioRef} autoPlay playsInline className="hidden" />
 
-      {/* Barre d'appel active / sonnerie */}
+      {/* Barre d'appel ou de partage d'écran actif */}
       {call.status !== 'idle' && (
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-lagoon-200 bg-ink-900 px-4 py-2 text-xs text-white">
           <div className="flex min-w-0 items-center gap-2.5">
@@ -484,9 +497,19 @@ export function AgentCallPanel({
               aria-hidden
             />
             <span className="truncate font-semibold">
-              {call.status === 'ringing' && `Appel vers ${visitorLabel}…`}
-              {call.status === 'connecting' && 'Connexion audio en cours…'}
-              {call.status === 'connected' && `En appel avec ${visitorLabel}`}
+              {call.mode === 'screen_only' ? (
+                <>
+                  {call.status === 'ringing' && `Demande de partage d’écran envoyée à ${visitorLabel}…`}
+                  {call.status === 'connecting' && 'Connexion au partage d’écran…'}
+                  {call.status === 'connected' && `Partage d’écran avec ${visitorLabel}`}
+                </>
+              ) : (
+                <>
+                  {call.status === 'ringing' && `Appel vers ${visitorLabel}…`}
+                  {call.status === 'connecting' && 'Connexion audio en cours…'}
+                  {call.status === 'connected' && `En appel avec ${visitorLabel}`}
+                </>
+              )}
             </span>
             {call.status === 'connected' && (
               <span className="rounded-md bg-white/10 px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-lagoon-200">
@@ -498,17 +521,19 @@ export function AgentCallPanel({
           <div className="flex shrink-0 items-center gap-1.5">
             {call.status === 'connected' && (
               <>
-                <button
-                  type="button"
-                  onClick={call.toggleMute}
-                  className={cn(
-                    'flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors',
-                    call.muted ? 'bg-sun-500/20 text-sun-100 hover:bg-sun-500/30' : 'bg-white/10 text-white hover:bg-white/20'
-                  )}
-                >
-                  <Icon name="mic" className="h-3.5 w-3.5" />
-                  <span>{call.muted ? 'Micro coupé' : 'Couper micro'}</span>
-                </button>
+                {call.mode === 'audio' && (
+                  <button
+                    type="button"
+                    onClick={call.toggleMute}
+                    className={cn(
+                      'flex h-7 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium transition-colors',
+                      call.muted ? 'bg-sun-500/20 text-sun-100 hover:bg-sun-500/30' : 'bg-white/10 text-white hover:bg-white/20'
+                    )}
+                  >
+                    <Icon name="mic" className="h-3.5 w-3.5" />
+                    <span>{call.muted ? 'Micro coupé' : 'Couper micro'}</span>
+                  </button>
+                )}
 
                 {call.remoteScreenStream ? (
                   <button
@@ -519,7 +544,7 @@ export function AgentCallPanel({
                     <Icon name="monitor" className="h-3.5 w-3.5" />
                     <span>Écran plein format</span>
                   </button>
-                ) : (
+                ) : call.mode === 'audio' ? (
                   <button
                     type="button"
                     onClick={call.requestScreenShare}
@@ -529,7 +554,7 @@ export function AgentCallPanel({
                     <Icon name="monitor" className="h-3.5 w-3.5" />
                     <span>{call.screenRequested ? 'Demande envoyée…' : 'Demander le partage d’écran'}</span>
                   </button>
-                )}
+                ) : null}
               </>
             )}
 
@@ -538,8 +563,17 @@ export function AgentCallPanel({
               onClick={call.hangup}
               className="flex h-7 items-center gap-1.5 rounded-lg bg-coral-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-coral-500"
             >
-              <Icon name="phone" className="h-3.5 w-3.5 rotate-[135deg]" />
-              <span>{call.status === 'ringing' ? 'Annuler' : 'Raccrocher'}</span>
+              <Icon
+                name={call.mode === 'screen_only' ? 'close' : 'phone'}
+                className={cn('h-3.5 w-3.5', call.mode !== 'screen_only' && 'rotate-[135deg]')}
+              />
+              <span>
+                {call.status === 'ringing'
+                  ? 'Annuler'
+                  : call.mode === 'screen_only'
+                    ? 'Arrêter le partage'
+                    : 'Raccrocher'}
+              </span>
             </button>
           </div>
         </div>

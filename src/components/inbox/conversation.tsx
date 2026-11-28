@@ -1102,13 +1102,13 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         })
       });
       if (res.ok) {
-        alert('Données personnelles du visiteur anonymisées avec succès.');
+        setError(null);
         load();
       } else {
-        alert('Erreur lors de la purge RGPD.');
+        setError('Erreur lors de la purge RGPD.');
       }
     } catch {
-      alert('Erreur de communication.');
+      setError('Erreur de communication lors de la purge RGPD.');
     }
   }
 
@@ -1241,21 +1241,23 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             <div className="hidden items-center gap-1 sm:flex">
               <button
                 type="button"
-                disabled={call.busy}
+                disabled={call.busy || (call.status !== 'idle' && call.mode === 'screen_only')}
                 onClick={() => (call.status === 'idle' ? call.startCall() : call.hangup())}
                 aria-pressed={call.status !== 'idle' && call.mode === 'audio'}
                 title={
-                  call.status === 'connected'
-                    ? 'Raccrocher'
-                    : call.status === 'ringing' || call.status === 'connecting'
-                      ? 'Annuler la demande en cours'
-                      : 'Appeler le visiteur (audio + partage d’écran à la demande)'
+                  call.status !== 'idle' && call.mode === 'screen_only'
+                    ? 'Partage d’écran en cours (arrêtez-le avant de lancer un appel audio)'
+                    : call.status === 'connected' && call.mode === 'audio'
+                      ? 'Raccrocher'
+                      : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
+                        ? 'Annuler l’appel en cours'
+                        : 'Appeler le visiteur (audio + partage d’écran à la demande)'
                 }
                 className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
+                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
                   call.status === 'connected' && call.mode === 'audio'
                     ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                    : call.status === 'ringing' || call.status === 'connecting'
+                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
                       ? 'border-sun-300/70 bg-sun-50 text-sun-700'
                       : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
                 )}
@@ -1264,7 +1266,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <span className="hidden xl:inline">
                   {call.status === 'connected' && call.mode === 'audio'
                     ? 'En appel'
-                    : call.status === 'ringing' && call.mode === 'audio'
+                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
                       ? 'Appel…'
                       : 'Appeler'}
                 </span>
@@ -1272,20 +1274,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
               <button
                 type="button"
-                disabled={call.busy}
+                disabled={call.busy || (call.status !== 'idle' && call.mode === 'audio')}
                 onClick={() => (call.status === 'idle' ? call.startScreenOnly() : call.hangup())}
                 aria-pressed={call.status !== 'idle' && call.mode === 'screen_only'}
-                title="Demander au correspondant de partager son vrai écran en direct (sans appel audio)"
-                className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-60',
+                title={
                   call.status !== 'idle' && call.mode === 'screen_only'
+                    ? 'Arrêter le partage d’écran'
+                    : 'Demander au correspondant de partager son écran en direct (sans appel audio)'
+                }
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
+                  call.status === 'connected' && call.mode === 'screen_only'
                     ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                    : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'screen_only'
+                      ? 'border-sun-300/70 bg-sun-50 text-sun-700'
+                      : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
                 )}
               >
                 <Icon name="monitor" className="h-3.5 w-3.5" />
                 <span className="hidden 2xl:inline">
-                  {call.status !== 'idle' && call.mode === 'screen_only' ? 'Écran partagé' : 'Partage écran'}
+                  {call.status === 'connected' && call.mode === 'screen_only'
+                    ? 'Écran partagé'
+                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'screen_only'
+                      ? 'Demande…'
+                      : 'Partage écran'}
                 </span>
               </button>
 

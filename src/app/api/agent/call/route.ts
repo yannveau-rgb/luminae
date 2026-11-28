@@ -98,17 +98,22 @@ export async function POST(req: Request) {
     }
 
     if (action === 'hangup') {
+      const mode = body.mode === 'screen_only' ? 'screen_only' : 'audio';
       await broadcast(`conv:${conversationId}`, 'call:hangup', {
         call_id: resolvedCallId,
         by: 'agent',
-        agent_name: publicAgentName
+        agent_name: publicAgentName,
+        mode
       });
       const { data: sysMsg } = await supabaseAdmin()
         .from('messages')
         .insert({
           conversation_id: conversationId,
           sender: 'system',
-          content: `Appel audio terminé par ${agent.full_name || publicAgentName}.`,
+          content:
+            mode === 'screen_only'
+              ? `Partage d’écran terminé par ${agent.full_name || publicAgentName}.`
+              : `Appel audio terminé par ${agent.full_name || publicAgentName}.`,
           internal_note: true
         })
         .select('*')
