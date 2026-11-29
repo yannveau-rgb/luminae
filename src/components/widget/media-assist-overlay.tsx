@@ -91,6 +91,7 @@ export function MediaAssistOverlay({
   const [level, setLevel] = useState(0);
   const [audioDetected, setAudioDetected] = useState(false);
   const [testing, setTesting] = useState(false);
+  const [hasTested, setHasTested] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
   const [reportSent, setReportSent] = useState(false);
   const [sendingReport, setSendingReport] = useState(false);
@@ -318,6 +319,8 @@ export function MediaAssistOverlay({
     async (micId?: string, camId?: string) => {
       stopMedia();
       setTesting(true);
+      setHasTested(true);
+      setReportSent(false);
       setTestError(null);
       setAudioDetected(false);
 
@@ -405,34 +408,27 @@ export function MediaAssistOverlay({
           } catch {}
         }
 
-        await sendReportToAgent({
-          mp: audioTrack ? 'granted' : mp,
-          cp: videoTrack ? 'granted' : cp,
-          micList,
-          camList,
-          activeMic: audioTrack?.label || micList.find((m) => m.deviceId === usedMicId)?.label,
-          activeCam: videoTrack?.label || camList.find((c) => c.deviceId === usedCamId)?.label,
-          error: errMsg ?? undefined
-        });
+        // Le test et le changement de périphérique restent 100 % locaux :
+        // on n'envoie le bilan au conseiller qu'une seule fois lorsque l'intervenant clique sur « Envoyer le bilan ».
+        if (audioTrack) setMicPerm('granted');
+        if (videoTrack) setCamPerm('granted');
+        if (errMsg) setTestError(errMsg);
       } else {
         setTestError(errMsg);
-        await sendReportToAgent({
-          mp,
-          cp,
-          micList,
-          camList,
-          error: errMsg ?? undefined
-        });
       }
 
       setTesting(false);
     },
-    [refreshPermissionsAndDevices, sendReportToAgent, stopMedia]
+    [refreshPermissionsAndDevices, stopMedia]
   );
 
   useEffect(() => {
     if (!mediaTestOpen) {
       stopMedia();
+      setHasTested(false);
+      setReportSent(false);
+      setAudioDetected(false);
+      setTestError(null);
       return;
     }
     refreshPermissionsAndDevices().catch(() => {});
@@ -604,28 +600,74 @@ export function MediaAssistOverlay({
             )}
 
             {reportSent && (
-              <p className="mt-2.5 text-[11px] font-medium text-lagoon-700">
-                ✓ Rapport envoyé au conseiller.
+              <p className="mt-3 rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
+                ✓ Bilan envoyé à {mediaAgentName}.
               </p>
             )}
 
             <div className="mt-4 flex items-center justify-between gap-2">
-              <button
-                type="button"
-                disabled={testing}
-                onClick={() => runLiveTest(selectedMic || undefined, selectedCam || undefined)}
-                className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
-              >
-                {testing ? 'Test en cours…' : 'Lancer / Relancer le test'}
-              </button>
-              <button
-                type="button"
-                disabled={sendingReport}
-                onClick={() => sendReportToAgent()}
-                className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
-              >
-                Envoyer le bilan
-              </button>
+              {!hasTested ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={testing}
+                    onClick={() => runLiveTest(selectedMic || undefined, selectedCam || undefined)}
+                    className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                  >
+                    {testing ? 'Démarrage…' : 'Démarrer le test'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopMedia();
+                      onCloseMediaTest();
+                    }}
+                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist"
+                  >
+                    Annuler
+                  </button>
+                </>
+              ) : reportSent ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      stopMedia();
+                      onCloseMediaTest();
+                    }}
+                    className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
+                  >
+                    Fermer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={testing}
+                    onClick={() => runLiveTest(selectedMic || undefined, selectedCam || undefined)}
+                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
+                  >
+                    Refaire un test
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={sendingReport || testing}
+                    onClick={() => sendReportToAgent()}
+                    className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                  >
+                    {sendingReport ? 'Envoi en cours…' : `Envoyer le bilan à ${mediaAgentName}`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={testing || sendingReport}
+                    onClick={() => runLiveTest(selectedMic || undefined, selectedCam || undefined)}
+                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
+                  >
+                    {testing ? 'Test…' : 'Retester'}
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>
