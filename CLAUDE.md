@@ -145,15 +145,18 @@ côté conseiller (`/api/agent/transcribe`) comme côté visiteur
 
 ## À faire — état opérationnel
 
-Vérifié le 12 novembre 2026 (lecture directe de la base et du dashboard Vercel).
+Vérifié le 29 novembre 2026 (lecture directe de la base `dyhuirypqokaqzuzgbal` ; dashboard Vercel vérifié le 12 novembre 2026).
 
 ### Migrations
 
-`0001` à `0017` sont **toutes présentes en production** (colonnes, fonctions et
-policies vérifiées par requêtes en lecture). `0010` à `0012` et `0016` avaient été
-appliquées à la main via le SQL Editor : la table `supabase_migrations` ne les
-connaît donc peut-être pas et un `db push` tenterait de les rejouer. Sans dommage
-— tout y est en `create or replace`, `drop … if exists` et `if not exists`.
+`0001` à `0022` sont **toutes présentes en production** (colonnes, index,
+fonctions et policies vérifiées par requêtes en lecture : `0018` a bien retiré
+la policy `INSERT` visiteur sur `realtime.messages` et posé les index, `0019`–`0021`
+sont en place, et `0022` a bien retiré la policy permissive sur `call_logs`).
+Certaines migrations avaient été appliquées à la main via le SQL Editor : la
+table `supabase_migrations` ne les connaît donc peut-être pas et un `db push`
+tenterait de les rejouer. Sans dommage — tout y est en `create or replace`,
+`drop … if exists` et `if not exists`.
 
 **Reste un prérequis de déploiement pour tout nouvel environnement** : toutes les
 migrations, dont `0016` (la lecture des messages filtre sur `deleted_at is null`).
@@ -292,10 +295,12 @@ Les comptes administrateurs doivent être liés à leur `auth_user_id` dans `pub
   réel. C'est ce désaccord qui avait conduit, en août 2026 (commit `f2eb6c4`),
   à repasser les canaux en public — ouvrant `inbox:all` et `conv:{id}` à
   quiconque détient la clé anonyme. Rétabli en novembre 2026.
-- **Le visiteur peut émettre sur `conv:{id}`** (saisie, co-écran) et la policy
-  ne filtre pas le nom d'événement. Côté conseiller, les événements de message
-  et de conversation ne sont qu'un signal : on relit l'API, on n'affiche jamais
-  la charge reçue (sinon un `message:new` forgé injecte du HTML).
+- **Le visiteur ne peut plus émettre directement sur `conv:{id}`** depuis la
+  migration `0018` (la policy `INSERT` visiteur sur `realtime.messages` a été
+  supprimée ; saisie, co-écran et signaux passent par les routes serveur
+  `/api/widget/*`). Par défense en profondeur, côté conseiller, les événements
+  de message et de conversation restent un simple signal : on relit toujours
+  l'API et on n'affiche jamais directement la charge reçue.
 
 - **Ne jamais rediriger vers `/login` sur une `AuthError` indifférenciée.**
   `/login` renvoie vers `/inbox` dès qu'une session existe : un compte
