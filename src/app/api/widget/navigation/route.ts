@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
+import { stripSensitiveUrlParams } from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
 
 export const maxDuration = 30;
@@ -39,7 +40,7 @@ export async function POST(req: Request) {
     if (!validatedUrl) {
       return NextResponse.json({ error: 'URL invalide ou non autorisée.' }, { status: 400 });
     }
-    const cleanUrl = validatedUrl.toString();
+    const cleanUrl = stripSensitiveUrlParams(validatedUrl.toString());
 
     const db = supabaseAdmin();
 

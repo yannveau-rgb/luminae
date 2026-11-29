@@ -111,6 +111,28 @@ export function MediaAssistOverlay({
   } | null>(null);
   const [speedError, setSpeedError] = useState<string | null>(null);
   const [speedSent, setSpeedSent] = useState(false);
+  const [sendingSpeed, setSendingSpeed] = useState(false);
+
+  const sendSpeedReportToAgent = useCallback(async () => {
+    if (!conversationId || !speedResult || sendingSpeed) return;
+    setSendingSpeed(true);
+    try {
+      const rep = await fetch('/api/widget/media-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: tokenRef.current,
+          conversationId,
+          speedTest: speedResult
+        })
+      });
+      if (rep.ok) setSpeedSent(true);
+    } catch {
+      setSpeedError('Impossible d’envoyer le résultat. Réessayez.');
+    } finally {
+      setSendingSpeed(false);
+    }
+  }, [conversationId, sendingSpeed, speedResult, tokenRef]);
 
   const runSpeedTest = useCallback(async () => {
     if (speedRunning) return;
@@ -179,35 +201,26 @@ export function MediaAssistOverlay({
             ? 'Correcte'
             : 'Faible / Instable';
 
+      // RGPD : résultat calculé localement, jamais transmis au conseiller sans clic explicite du correspondant.
       const result = { pingMs, jitterMs, downloadMbps, uploadMbps, connectionType, verdict };
       setSpeedResult(result);
       setSpeedProgress(100);
       setSpeedStep('Terminé');
-
-      if (conversationId) {
-        const rep = await fetch('/api/widget/media-report', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            token: tokenRef.current,
-            conversationId,
-            speedTest: result
-          })
-        });
-        if (rep.ok) setSpeedSent(true);
-      }
     } catch {
       setSpeedError('Impossible de terminer le test de débit. Vérifiez votre connexion.');
     } finally {
       setSpeedRunning(false);
     }
-  }, [conversationId, speedRunning, tokenRef]);
+  }, [speedRunning]);
 
   useEffect(() => {
-    if (speedTestOpen && !speedRunning && !speedResult) {
-      runSpeedTest().catch(() => {});
+    if (!speedTestOpen) {
+      setSpeedResult(null);
+      setSpeedError(null);
+      setSpeedSent(false);
+      setSpeedProgress(0);
     }
-  }, [speedTestOpen, speedRunning, speedResult, runSpeedTest]);
+  }, [speedTestOpen]);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -688,7 +701,7 @@ export function MediaAssistOverlay({
                   Test de débit internet
                 </h3>
                 <p className="text-[11px] text-ink-400">
-                  Demandé par {speedAgentName} · Envoi automatique du résultat
+                  Demandé par {speedAgentName} · Consentement préalable (RGPD)
                 </p>
               </div>
               <button
@@ -705,6 +718,14 @@ export function MediaAssistOverlay({
                 ✕
               </button>
             </div>
+
+            {!speedRunning && !speedResult && (
+              <p className="mt-3 text-xs leading-relaxed text-ink-600">
+                <span className="font-semibold text-ink">{speedAgentName}</span> vous propose de mesurer la qualité
+                de votre connexion (latence, débit descendant et montant). Aucune donnée personnelle n’est collectée et
+                vous choisirez ensuite d’envoyer ou non le résultat.
+              </p>
+            )}
 
             {speedRunning && (
               <div className="mt-4 space-y-2">
@@ -762,8 +783,8 @@ export function MediaAssistOverlay({
                 </div>
 
                 {speedSent && (
-                  <p className="text-[11px] font-medium text-lagoon-700">
-                    ✓ Résultat transmis instantanément à {speedAgentName}.
+                  <p className="rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
+                    ✓ Résultat envoyé à {speedAgentName}.
                   </p>
                 )}
               </div>
@@ -775,27 +796,79 @@ export function MediaAssistOverlay({
               </p>
             )}
 
-            <div className="mt-4 flex items-center justify-end gap-2">
-              <button
-                type="button"
-                disabled={speedRunning}
-                onClick={() => runSpeedTest()}
-                className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
-              >
-                Relancer
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setSpeedResult(null);
-                  setSpeedError(null);
-                  setSpeedSent(false);
-                  onCloseSpeedTest();
-                }}
-                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white hover:bg-lagoon-500"
-              >
-                Fermer
-              </button>
+            <div className="mt-4 flex items-center justify-between gap-2">
+              {!speedResult ? (
+                <>
+                  <button
+                    type="button"
+                    disabled={speedRunning}
+                    onClick={() => runSpeedTest()}
+                    className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                  >
+                    {speedRunning ? 'Mesure en cours…' : 'Lancer le test'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={speedRunning}
+                    onClick={() => {
+                      setSpeedResult(null);
+                      setSpeedError(null);
+                      setSpeedSent(false);
+                      onCloseSpeedTest();
+                    }}
+                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
+                  >
+                    Refuser
+                  </button>
+                </>
+              ) : speedSent ? (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSpeedResult(null);
+                      setSpeedError(null);
+                      setSpeedSent(false);
+                      onCloseSpeedTest();
+                    }}
+                    className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm hover:bg-lagoon-500"
+                  >
+                    Fermer
+                  </button>
+                  <button
+                    type="button"
+                    disabled={speedRunning}
+                    onClick={() => runSpeedTest()}
+                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
+                  >
+                    Retester
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    disabled={sendingSpeed}
+                    onClick={() => sendSpeedReportToAgent()}
+                    className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm hover:bg-lagoon-500 disabled:opacity-50"
+                  >
+                    {sendingSpeed ? 'Envoi…' : `Envoyer le résultat à ${speedAgentName}`}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={sendingSpeed}
+                    onClick={() => {
+                      setSpeedResult(null);
+                      setSpeedError(null);
+                      setSpeedSent(false);
+                      onCloseSpeedTest();
+                    }}
+                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
+                  >
+                    Fermer
+                  </button>
+                </>
+              )}
             </div>
           </div>
         </div>

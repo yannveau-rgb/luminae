@@ -91,6 +91,29 @@ export function inferTagsHeuristic(text: string): string[] {
   return tags.slice(0, 3);
 }
 
+const SENSITIVE_QUERY_PARAM = /(token|auth|key|secret|pass|pwd|email|mail|session|jwt|code|signature|sig|card|iban|phone|tel)/i;
+
+/** Retire les paramètres d'URL potentiellement personnels ou secrets (RGPD). */
+export function stripSensitiveUrlParams(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    for (const key of [...u.searchParams.keys()]) {
+      if (SENSITIVE_QUERY_PARAM.test(key)) {
+        u.searchParams.delete(key);
+      }
+    }
+    u.hash = '';
+    return u.toString();
+  } catch {
+    return rawUrl.split('?')[0].split('#')[0];
+  }
+}
+
+/** Masque aussi les adresses e-mail éventuelles dans un texte technique. */
+function maskTechPersonalData(text: string): string {
+  return maskSensitiveText(text).replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g, '[email masqué]');
+}
+
 /** Assainit et masque les données sensibles d'un diagnostic technique client (RGPD). */
 export function sanitizeDiagnostic(raw: unknown): DiagnosticSnapshot | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -99,8 +122,8 @@ export function sanitizeDiagnostic(raw: unknown): DiagnosticSnapshot | null {
     ? obj.console_errors.slice(0, 15).map((e) => {
         const rec = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
         return {
-          message: maskSensitiveText(String(rec.message ?? '').slice(0, 300)),
-          source: typeof rec.source === 'string' ? rec.source.slice(0, 200) : undefined,
+          message: maskTechPersonalData(String(rec.message ?? '').slice(0, 300)),
+          source: typeof rec.source === 'string' ? stripSensitiveUrlParams(rec.source).slice(0, 200) : undefined,
           at: typeof rec.at === 'string' ? rec.at.slice(0, 40) : undefined
         };
       })
@@ -111,7 +134,7 @@ export function sanitizeDiagnostic(raw: unknown): DiagnosticSnapshot | null {
         const rec = (e && typeof e === 'object' ? e : {}) as Record<string, unknown>;
         return {
           method: typeof rec.method === 'string' ? rec.method.slice(0, 10).toUpperCase() : 'GET',
-          url: maskSensitiveText(String(rec.url ?? '').slice(0, 260)),
+          url: maskTechPersonalData(stripSensitiveUrlParams(String(rec.url ?? ''))).slice(0, 260),
           status: typeof rec.status === 'number' && Number.isFinite(rec.status) ? Math.round(rec.status) : 0,
           at: typeof rec.at === 'string' ? rec.at.slice(0, 40) : undefined
         };
@@ -120,7 +143,7 @@ export function sanitizeDiagnostic(raw: unknown): DiagnosticSnapshot | null {
 
   return {
     captured_at: new Date().toISOString(),
-    url: typeof obj.url === 'string' ? obj.url.slice(0, 500) : undefined,
+    url: typeof obj.url === 'string' ? stripSensitiveUrlParams(obj.url).slice(0, 500) : undefined,
     user_agent: typeof obj.user_agent === 'string' ? obj.user_agent.slice(0, 260) : undefined,
     language: typeof obj.language === 'string' ? obj.language.slice(0, 32) : undefined,
     screen: typeof obj.screen === 'string' ? obj.screen.slice(0, 32) : undefined,
