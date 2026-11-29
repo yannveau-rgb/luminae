@@ -312,7 +312,8 @@ export function InboxShell({
     const res = await fetch(`/api/agent/inbox${resolved ? '?resolved=1' : ''}`, { cache: 'no-store' });
     if (res.ok) {
       const j = await res.json();
-      setItems(j.conversations ?? []);
+      const next = j.conversations ?? [];
+      setItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     }
     setLoading(false);
   }, []);
@@ -321,7 +322,8 @@ export function InboxShell({
     const res = await fetch('/api/agent/notifications', { cache: 'no-store' });
     if (res.ok) {
       const j = await res.json();
-      setNotifs(j.notifications ?? []);
+      const next = j.notifications ?? [];
+      setNotifs((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
     }
   }, []);
 

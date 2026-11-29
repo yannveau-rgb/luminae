@@ -280,16 +280,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       return;
     }
     const j = await res.json();
-    setConv(j.conversation);
-    setVisitor(j.visitor);
+    // Évite les re-rendus inutiles (et le saut de scroll) quand les données n'ont pas changé.
+    setConv((prev) => {
+      if (prev && j.conversation && JSON.stringify(prev) === JSON.stringify(j.conversation)) {
+        return prev;
+      }
+      return j.conversation;
+    });
+    setVisitor((prev) => {
+      if (prev && j.visitor && JSON.stringify(prev) === JSON.stringify(j.visitor)) {
+        return prev;
+      }
+      return j.visitor;
+    });
     if (Array.isArray(j.messages)) {
       setMessages((prev) => {
-        if (prev.length > 0 && j.messages.length > prev.length) {
-          const lastNew = j.messages[j.messages.length - 1];
-          if (lastNew?.sender === 'visitor') {
-            playAgentNotificationSound();
-          }
-        }
         // Déduplication stricte par ID pour éviter tout doublon transitoire
         const seen = new Set<string>();
         const deduped: Message[] = [];
@@ -300,12 +305,40 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           }
         }
         const pendingTemps = prev.filter((m) => m?.id?.startsWith('tmp-'));
-        return pendingTemps.length > 0 ? [...deduped, ...pendingTemps] : deduped;
+        const next = pendingTemps.length > 0 ? [...deduped, ...pendingTemps] : deduped;
+
+        // Si la liste est strictement identique, conserver la référence précédente (zéro re-rendu / zéro saut de scroll)
+        if (
+          prev.length === next.length &&
+          prev.every(
+            (m, idx) =>
+              m.id === next[idx].id &&
+              m.content === next[idx].content &&
+              m.content_html === next[idx].content_html &&
+              m.edited_at === next[idx].edited_at &&
+              (m.attachments?.length ?? 0) === (next[idx].attachments?.length ?? 0)
+          )
+        ) {
+          return prev;
+        }
+
+        if (prev.length > 0 && j.messages.length > prev.length) {
+          const lastNew = j.messages[j.messages.length - 1];
+          if (lastNew?.sender === 'visitor') {
+            playAgentNotificationSound();
+          }
+        }
+        return next;
       });
     }
-    setFeedback(j.feedback ?? {});
+    setFeedback((prev) => {
+      const next = j.feedback ?? {};
+      return JSON.stringify(prev) === JSON.stringify(next) ? prev : next;
+    });
     if (Array.isArray(j.visitor_history)) {
-      setVisitorHistory(j.visitor_history);
+      setVisitorHistory((prev) =>
+        JSON.stringify(prev) === JSON.stringify(j.visitor_history) ? prev : j.visitor_history
+      );
     }
     if (j.conversation.unread_count > 0) {
       fetch(`/api/agent/conversations/${conversationId}`, {
@@ -580,14 +613,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     };
   }, [supabase, conversationId]);
 
-  // Synchronisation de secours : allégée quand WebSocket est actif ou l'onglet en arrière-plan.
+  // Synchronisation de secours : active à 5 s uniquement si Realtime est coupé, sinon resync discret à 60 s + retour d'onglet.
   useEffect(() => {
-    const intervalMs = realtimeDown ? 4000 : 15000;
+    const intervalMs = realtimeDown ? 5000 : 60000;
     const id = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       load();
     }, intervalMs);
-    return () => clearInterval(id);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [load, realtimeDown]);
 
   // Une demande sans réponse ne bloque plus le bouton indéfiniment.
@@ -1566,7 +1606,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             isAtBottomRef.current = atBottom;
             if (atBottom && unreadWhileScrolled > 0) setUnreadWhileScrolled(0);
           }}
-          className="caustic-canvas min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-6"
+          className="caustic-canvas min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 [overflow-anchor:none] md:px-6"
         >
           <div className="mx-auto w-full max-w-3xl">
           {messages.length > visibleMsgLimit && (
