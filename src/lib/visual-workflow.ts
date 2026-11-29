@@ -49,6 +49,23 @@ export interface FlowEdge {
   target: string;
 }
 
+/**
+ * Sortie d'un bloc condition. Deux nommages ont coexisté pour les branches
+ * (`true`/`false` à l'ajout rapide et dans les modèles, `open`/`closed` dans le
+ * panneau latéral) : le moteur et le simulateur passent tous deux par ici pour
+ * suivre la même branche. Sans branche correspondante, seule une flèche sans
+ * nom est suivie — jamais la branche opposée.
+ */
+export function conditionEdge(edges: FlowEdge[], nodeId: string, pass: boolean): FlowEdge | null {
+  const handles = pass ? ['true', 'open'] : ['false', 'closed'];
+  const fromNode = edges.filter((e) => e.source === nodeId);
+  return (
+    fromNode.find((e) => e.sourceHandle !== undefined && handles.includes(e.sourceHandle)) ??
+    fromNode.find((e) => !e.sourceHandle || e.sourceHandle === 'default') ??
+    null
+  );
+}
+
 export interface VisualWorkflow {
   id: string;
   name: string;

@@ -7,7 +7,7 @@ import {
   type SingleWorkflowPackage,
   type MultiWorkflowPackage
 } from './workflow-schema.ts';
-import { VISUAL_WORKFLOW_TEMPLATES, type VisualWorkflow } from './visual-workflow.ts';
+import { VISUAL_WORKFLOW_TEMPLATES, conditionEdge, type FlowEdge, type VisualWorkflow } from './visual-workflow.ts';
 
 function testWorkflowValidation() {
   // 1. Template valide
@@ -95,7 +95,29 @@ function testWorkflowImportExport() {
   console.log('ok     rejet syntaxe invalide');
 }
 
+function testConditionBranches() {
+  // Les deux nommages de branches coexistent en base : ils doivent mener au même endroit.
+  const legacy: FlowEdge[] = [
+    { id: 'a', source: 'c', sourceHandle: 'open', target: 'day' },
+    { id: 'b', source: 'c', sourceHandle: 'closed', target: 'night' }
+  ];
+  const current: FlowEdge[] = [
+    { id: 'a', source: 'c', sourceHandle: 'true', target: 'day' },
+    { id: 'b', source: 'c', sourceHandle: 'false', target: 'night' }
+  ];
+  for (const edges of [legacy, current, [...current].reverse()]) {
+    assert.strictEqual(conditionEdge(edges, 'c', true)?.target, 'day');
+    assert.strictEqual(conditionEdge(edges, 'c', false)?.target, 'night');
+  }
+  // Branche manquante : ne jamais suivre la branche opposée.
+  assert.strictEqual(conditionEdge([current[0]], 'c', false), null);
+  // Flèche sans nom : suivie dans les deux cas.
+  assert.strictEqual(conditionEdge([{ id: 'x', source: 'c', target: 'next' }], 'c', false)?.target, 'next');
+  console.log('ok     branches de condition (true/false et open/closed)');
+}
+
 testWorkflowValidation();
 testWorkflowImportExport();
+testConditionBranches();
 
 console.log('\nTous les tests de validation de workflows passent avec succès.');

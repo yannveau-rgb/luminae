@@ -31,6 +31,7 @@ export function AiProviderPanel() {
   const [apiKeyInput, setApiKeyInput] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [hasSavedKey, setHasSavedKey] = useState(false);
+  const [savedProvider, setSavedProvider] = useState<AiProviderId | null>(null);
   const [maskedKey, setMaskedKey] = useState('');
   const [serverHasMistralKey, setServerHasMistralKey] = useState(true);
   const [modelOptsOpen, setModelOptsOpen] = useState(false);
@@ -41,6 +42,8 @@ export function AiProviderPanel() {
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   const preset = AI_PROVIDER_PRESETS[provider];
+  // La clé enregistrée n'appartient qu'au fournisseur enregistré.
+  const keyForProvider = hasSavedKey && provider === savedProvider;
 
   useEffect(() => {
     let cancelled = false;
@@ -52,6 +55,7 @@ export function AiProviderPanel() {
         if (cancelled) return;
         const p: AiProviderId = AI_PROVIDER_IDS.includes(j.provider) ? j.provider : 'mistral';
         setProvider(p);
+        setSavedProvider(p);
         setModel(j.model || AI_PROVIDER_PRESETS[p].defaultModel);
         setBaseUrl(j.base_url || AI_PROVIDER_PRESETS[p].defaultBaseUrl);
         setDisableMistral(Boolean(j.disable_mistral));
@@ -90,7 +94,7 @@ export function AiProviderPanel() {
           base_url: baseUrl,
           disable_mistral: disableMistral,
           api_key: apiKeyInput.trim(),
-          keep_existing_key: !apiKeyInput.trim() && hasSavedKey
+          keep_existing_key: !apiKeyInput.trim() && keyForProvider
         })
       });
       const j = await res.json().catch(() => ({}));
@@ -125,7 +129,7 @@ export function AiProviderPanel() {
           base_url: baseUrl,
           disable_mistral: disableMistral,
           api_key: clearKey ? '' : apiKeyInput.trim(),
-          keep_existing_key: !clearKey && !apiKeyInput.trim() && hasSavedKey,
+          keep_existing_key: !clearKey && !apiKeyInput.trim() && keyForProvider,
           clear_api_key: clearKey
         })
       });
@@ -135,6 +139,7 @@ export function AiProviderPanel() {
       } else {
         setHasSavedKey(Boolean(j.has_api_key));
         setMaskedKey(j.api_key_masked || '');
+        setSavedProvider(AI_PROVIDER_IDS.includes(j.provider) ? j.provider : provider);
         setApiKeyInput('');
         setNotice({
           kind: 'ok',
@@ -204,7 +209,7 @@ export function AiProviderPanel() {
               <h3 className="text-sm font-semibold text-ink">Connexion {preset.label}</h3>
               <p className="text-xs text-ink-500">Clé stockée uniquement côté serveur, jamais exposée au navigateur.</p>
             </div>
-            {hasSavedKey && (
+            {keyForProvider && (
               <Badge tone="success" dot>
                 Clé enregistrée ({maskedKey})
               </Badge>
@@ -227,13 +232,13 @@ export function AiProviderPanel() {
                 value={apiKeyInput}
                 onChange={(e) => setApiKeyInput(e.target.value)}
                 autoComplete="off"
-                placeholder={hasSavedKey ? `Clé enregistrée (${maskedKey})` : preset.keyPlaceholder}
+                placeholder={keyForProvider ? `Clé enregistrée (${maskedKey})` : preset.keyPlaceholder}
                 className="min-w-0 flex-1 font-mono text-xs"
               />
               <Button type="button" size="sm" onClick={() => setShowKey((v) => !v)} className="h-9">
                 {showKey ? 'Masquer' : 'Afficher'}
               </Button>
-              {hasSavedKey && (
+              {keyForProvider && (
                 <Button type="button" size="sm" variant="dangerGhost" disabled={saving} onClick={() => saveConfig(true)} className="h-9">
                   Effacer
                 </Button>

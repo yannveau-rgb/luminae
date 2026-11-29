@@ -11,7 +11,8 @@ import {
   type FlowEdge,
   type FlowNode,
   type FlowNodeType,
-  type VisualWorkflow
+  type VisualWorkflow,
+  conditionEdge
 } from '@/lib/visual-workflow';
 import { cn } from '@/lib/utils';
 import { BotOrb } from '@/components/widget/parts';
@@ -20,7 +21,8 @@ import { Icon, type IconName } from '@/components/icons';
 interface FlowCanvasProps {
   workflow: VisualWorkflow;
   initialAiPrompt?: string;
-  onSave: (wf: VisualWorkflow) => void;
+  /** Renvoie false si l'enregistrement a échoué (le canevas reste alors ouvert). */
+  onSave: (wf: VisualWorkflow) => Promise<boolean>;
   onClose: () => void;
 }
 
@@ -120,6 +122,20 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
   const [quickAddParentId, setQuickAddParentId] = useState<string | null>(null);
   const [diagnosticsOpen, setDiagnosticsOpen] = useState(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  // En cas de succès le parent ferme le canevas : seul l'échec s'affiche ici,
+  // jamais un « enregistré » annoncé avant la réponse du serveur.
+  async function persist(wf: VisualWorkflow) {
+    if (saving) return;
+    setSaving(true);
+    const ok = await onSave(wf);
+    setSaving(false);
+    if (!ok) {
+      setSaveFeedback('Échec de l’enregistrement : vos modifications sont conservées, réessayez.');
+      setTimeout(() => setSaveFeedback(null), 4000);
+    }
+  }
 
   // ── ARCHITECTE IA ─────────────────────────────────────────────────────────
   const [aiArchitectOpen, setAiArchitectOpen] = useState(Boolean(initialAiPrompt));
@@ -589,7 +605,9 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
     let sourceHandle: string | undefined;
     if (parent.type === 'condition') {
-      const hasTrue = workflow.edges.some((e) => e.source === parentId && e.sourceHandle === 'true');
+      const hasTrue = workflow.edges.some(
+        (e) => e.source === parentId && (e.sourceHandle === 'true' || e.sourceHandle === 'open')
+      );
       sourceHandle = hasTrue ? 'false' : 'true';
     }
 
@@ -705,9 +723,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
         }
       ]);
 
-      const matchingEdge =
-        workflow.edges.find((e) => e.source === node.id && e.sourceHandle === (isHoursOpen ? 'open' : 'closed')) ||
-        workflow.edges.find((e) => e.source === node.id);
+      const matchingEdge = conditionEdge(workflow.edges, node.id, isHoursOpen);
 
       if (matchingEdge) {
         setActiveEdgeId(matchingEdge.id);
@@ -923,10 +939,9 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                 setDiagnosticsOpen(true);
                 return;
               }
-              onSave(workflow);
-              setSaveFeedback(workflow.enabled ? 'Scénario publié !' : 'Brouillon enregistré !');
-              setTimeout(() => setSaveFeedback(null), 2000);
+              void persist(workflow);
             }}
+            disabled={saving}
             className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-2xs font-semibold text-white hover:bg-lagoon-500 transition"
           >
             <Icon name="check" className="h-3.5 w-3.5" />
@@ -937,7 +952,10 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
       {/* Toast confirmation */}
       {saveFeedback && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-50 rounded-xl border border-lagoon-500/50 bg-lagoon-700/90 px-3 py-1.5 text-xs font-semibold text-lagoon-100 shadow-pop backdrop-blur-md animate-slide-up">
+        <div
+          role="alert"
+          className="absolute top-14 left-1/2 -translate-x-1/2 z-50 rounded-xl border border-coral-500/50 bg-coral-600/90 px-3 py-1.5 text-xs font-semibold text-white shadow-pop backdrop-blur-md animate-slide-up"
+        >
           {saveFeedback}
         </div>
       )}
@@ -1598,7 +1616,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                           filtered.push({
                             id: `edge_${selectedNode.id}_open_${Date.now()}`,
                             source: selectedNode.id,
-                            sourceHandle: 'open',
+                            sourceHandle: 'true',
                             label: 'Ouvert',
                             target: targetId
                           });
@@ -1639,7 +1657,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                           filtered.push({
                             id: `edge_${selectedNode.id}_closed_${Date.now()}`,
                             source: selectedNode.id,
-                            sourceHandle: 'closed',
+                            sourceHandle: 'false',
                             label: 'Fermé',
                             target: targetId
                           });
@@ -1894,10 +1912,8 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                   onClick={() => {
                     const draft = { ...workflow, enabled: false };
                     setWorkflow(draft);
-                    onSave(draft);
                     setDiagnosticsOpen(false);
-                    setSaveFeedback('Enregistré en brouillon.');
-                    setTimeout(() => setSaveFeedback(null), 2500);
+                    void persist(draft);
                   }}
                   className="rounded-xl border border-sun-500/40 bg-sun-500/15 px-3 py-1.5 text-xs font-semibold text-sun-300 hover:bg-sun-500/25 transition"
                 >
@@ -1908,10 +1924,8 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                 type="button"
                 onClick={() => {
                   setWorkflow({ ...workflow, enabled: true });
-                  onSave({ ...workflow, enabled: true });
                   setDiagnosticsOpen(false);
-                  setSaveFeedback('Scénario publié et actif !');
-                  setTimeout(() => setSaveFeedback(null), 2500);
+                  void persist({ ...workflow, enabled: true });
                 }}
                 disabled={!workflow.nodes.some((n) => n.type === 'trigger')}
                 className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-500 transition disabled:opacity-50"

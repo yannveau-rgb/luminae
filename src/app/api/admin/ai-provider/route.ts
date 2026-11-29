@@ -60,7 +60,9 @@ export async function PUT(req: Request) {
     }
 
     const current = await getActiveAiProviderConfig();
-    const keepExisting = body.keep_existing_key === true;
+    // Une seule clé est stockée : elle appartient au fournisseur enregistré et ne
+    // doit jamais être réutilisée pour un autre (clé OpenAI envoyée à Anthropic…).
+    const keepExisting = body.keep_existing_key === true && body.provider === current.provider;
     const clearKey = body.clear_api_key === true;
     const submittedKey = typeof body.api_key === 'string' ? body.api_key.trim() : '';
 
@@ -160,7 +162,9 @@ export async function POST(req: Request) {
     const submittedKey = typeof body?.api_key === 'string' ? body.api_key.trim() : '';
     const testConfig = normalizeAiProviderConfig({
       provider: body?.provider ?? current.provider,
-      api_key: submittedKey || (body?.keep_existing_key ? current.api_key : ''),
+      api_key:
+        submittedKey ||
+        (body?.keep_existing_key && (body?.provider ?? current.provider) === current.provider ? current.api_key : ''),
       model: body?.model ?? current.model,
       base_url: body?.base_url ?? current.base_url,
       disable_mistral: body?.disable_mistral ?? current.disable_mistral

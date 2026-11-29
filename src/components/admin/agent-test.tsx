@@ -10,8 +10,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { Badge, Button, Card, Notice, Spinner, Textarea } from '@/components/ui';
 import { cn } from '@/lib/utils';
-import { DRAFT_KEY } from './agent-studio';
-import type { AdminTabKey } from '@/lib/navigation';
 
 interface Source {
   id: string;
@@ -61,9 +59,12 @@ const REASON_LABEL: Record<NonNullable<TestResponse['reason']>, string> = {
   ai_down: 'Le moteur de recherche ou le modèle est indisponible : transfert de sécurité.'
 };
 
-export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) => void }) {
-  const [draft, setDraft] = useState<Record<string, unknown> | null>(null);
-  const [useDraft, setUseDraft] = useState(false);
+/**
+ * `draft` : réglages non enregistrés du Studio, transmis en direct (null quand
+ * l'écran correspond à la configuration enregistrée).
+ */
+export function AgentTestPanel({ draft, onEdit }: { draft: Record<string, unknown> | null; onEdit: () => void }) {
+  const [useDraft, setUseDraft] = useState(true);
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
@@ -71,19 +72,6 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
   const [failure, setFailure] = useState<{ sources: Source[] } | null>(null);
   const [openSources, setOpenSources] = useState<string | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    try {
-      const raw = sessionStorage.getItem(DRAFT_KEY);
-      if (raw) {
-        const parsed = JSON.parse(raw) as Record<string, unknown>;
-        setDraft(parsed);
-        setUseDraft(true);
-      }
-    } catch {
-      /* brouillon illisible : on teste la configuration enregistrée */
-    }
-  }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end', behavior: 'smooth' });
@@ -162,31 +150,17 @@ export function AgentTestPanel({ onNavigate }: { onNavigate: (tab: AdminTabKey) 
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           {draft && (
-            <>
-              <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-ink-600">
-                <input
-                  type="checkbox"
-                  checked={useDraft}
-                  onChange={(e) => setUseDraft(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded accent-lagoon-600"
-                />
-                Utiliser le brouillon
-              </label>
-              <Button
-                size="sm"
-                variant="ghost"
-                onClick={() => {
-                  sessionStorage.removeItem(DRAFT_KEY);
-                  setDraft(null);
-                  setUseDraft(false);
-                }}
-                title="Retirer le brouillon de cette session"
-              >
-                Oublier
-              </Button>
-            </>
+            <label className="flex cursor-pointer items-center gap-2 text-xs font-medium text-ink-600">
+              <input
+                type="checkbox"
+                checked={useDraft}
+                onChange={(e) => setUseDraft(e.target.checked)}
+                className="h-3.5 w-3.5 rounded accent-lagoon-600"
+              />
+              Utiliser le brouillon
+            </label>
           )}
-          <Button size="sm" variant="ghost" onClick={() => onNavigate('bot')}>
+          <Button size="sm" variant="ghost" onClick={onEdit}>
             <Icon name="edit" className="h-3.5 w-3.5" />
             Modifier la configuration
           </Button>

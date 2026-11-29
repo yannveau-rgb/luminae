@@ -164,9 +164,28 @@ export async function POST(req: Request) {
     if (profile) {
       const { data: s } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
       const prof = resolveProfilesMap(s?.suggestions)[effectiveProfile];
+      // {{os}}, {{navigateur}}… sont proposés dans l'éditeur de profil : sans le
+      // contexte de la conversation ils restaient vides dans l'accueil.
+      const { data: convRow } = isUuid(conversationId)
+        ? await db
+            .from('conversations')
+            .select('*')
+            .eq('id', conversationId)
+            .eq('visitor_id', visitor.id)
+            .maybeSingle()
+        : { data: null };
+      const c = (convRow ?? {}) as Record<string, unknown>;
+      const str = (v: unknown) => (typeof v === 'string' && v ? v : null);
       profileWelcome = interpolateProfileText(prof.welcomeMessage, {
         name: cleanName || visitor.display_name,
-        metadata: cleanMetadata
+        metadata: cleanMetadata,
+        deviceContext: {
+          os: str(c.os),
+          browser: str(c.browser),
+          device: str(c.device_type),
+          pageUrl: str(c.source_url),
+          language: str(c.visitor_lang)
+        }
       });
       profileSuggestions = prof.suggestions;
     }

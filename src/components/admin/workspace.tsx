@@ -22,10 +22,16 @@ import type { Agent } from '@/lib/types';
 
 export function AdminWorkspace({
   tab,
+  rawTab,
   agent,
   onNavigate
 }: {
   tab: AdminTabKey;
+  /**
+   * Clé brute de l'URL. Les alias (`agent-test`, `workflows`) sont résolus vers
+   * `bot` pour la navigation ; on la garde pour ouvrir le bon sous-onglet.
+   */
+  rawTab?: string | null;
   agent: Agent;
   onNavigate: (tab: AdminTabKey) => void;
 }) {
@@ -39,8 +45,8 @@ export function AdminWorkspace({
         <div className={wide ? 'mx-auto w-full max-w-6xl' : 'mx-auto w-full max-w-3xl'}>
           <PageHeader eyebrow={group?.label ?? 'Pilotage'} title={meta.label} description={meta.description} />
           <div className="mt-5">
-            <PanelBoundary key={tab} onReset={() => onNavigate('overview')}>
-              <Panel tab={tab} agent={agent} onNavigate={onNavigate} />
+            <PanelBoundary key={rawTab ?? tab} onReset={() => onNavigate('overview')}>
+              <Panel tab={rawTab === 'agent-test' || rawTab === 'workflows' ? rawTab : tab} agent={agent} onNavigate={onNavigate} />
             </PanelBoundary>
           </div>
         </div>
@@ -63,8 +69,9 @@ function Panel({
     case 'health':
       return <OverviewPanel onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
     case 'bot':
-    case 'agent-test':
       return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
+    case 'agent-test':
+      return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="test" />;
     case 'workflows':
       return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="workflows" />;
     case 'kb':

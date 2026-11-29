@@ -1070,6 +1070,7 @@ export function InboxShell({
 
             <AdminWorkspace
               tab={currentView as AdminTabKey}
+              rawTab={queryTab}
               agent={agent}
               onNavigate={switchNav}
             />

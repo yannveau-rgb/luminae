@@ -57,7 +57,7 @@ export async function PUT(req: Request) {
           .filter((s: unknown): s is string => typeof s === 'string')
           .map((s: string) => s.trim().slice(0, 80))
           .filter(Boolean)
-          .slice(0, 6)
+          .slice(0, 4)
       : [];
 
     const companyInfo = {

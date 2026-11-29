@@ -19,11 +19,17 @@ import { ProfileStudio } from './profile-studio';
 import { AiProviderPanel } from './ai-provider-panel';
 import { WorkflowsPanel } from './workflows';
 import { AiCoachPanel } from './ai-coach-panel';
+import { AgentTestPanel } from './agent-test';
+import { DRAFT_KEY } from './agent-draft';
 import type { BotSettings } from '@/lib/types';
 
 type AgentSettings = BotSettings & { updated_at?: string };
 
-const DRAFT_KEY = 'luminae:agent-draft';
+type StudioMode = 'general' | 'test' | 'profiles' | 'workflows' | 'coach' | 'provider';
+
+// Le widget affiche 4 questions rapides : en accepter davantage en créait
+// d'invisibles pour le visiteur.
+const MAX_SUGGESTIONS = 4;
 
 const ACCENT_SWATCHES = ['#0B7A6E', '#0F2233', '#2563EB', '#7C3AED', '#C7452F', '#9A5B00'];
 
@@ -107,10 +113,10 @@ export function AgentStudio({
   initialMode = 'general'
 }: {
   onNavigate: (tab: string) => void;
-  initialMode?: 'profiles' | 'coach' | 'general' | 'provider' | 'workflows';
+  initialMode?: StudioMode;
 }) {
   void onNavigate;
-  const [studioMode, setStudioMode] = useState<'profiles' | 'coach' | 'general' | 'provider' | 'workflows'>(initialMode);
+  const [studioMode, setStudioMode] = useState<StudioMode>(initialMode);
   const [profilesDirty, setProfilesDirty] = useState(false);
   const inWorkspace = usePageChrome();
   const [saved, setSaved] = useState<AgentSettings | null>(null);
@@ -278,15 +284,10 @@ export function AgentStudio({
     setErrors({});
   }
 
-  function openTest(useDraft: boolean) {
-    if (useDraft && draft) {
-      try {
-        sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-      } catch {
-        /* ignore */
-      }
-    }
-    setStudioMode('profiles');
+  // Le banc de test reçoit le brouillon en direct (prop) : il teste exactement
+  // ce qui est à l'écran, enregistré ou non.
+  function openTest() {
+    setStudioMode('test');
   }
 
   if (loading) {
@@ -317,7 +318,7 @@ export function AgentStudio({
 
   const presetsActive = TONE_PRESETS.find((p) => p.vibe === draft.brand_vibe);
 
-  function switchStudioMode(next: 'profiles' | 'coach' | 'general' | 'provider' | 'workflows') {
+  function switchStudioMode(next: StudioMode) {
     if (next === studioMode) return;
     if (studioMode === 'profiles' && profilesDirty) {
       const ok = window.confirm(
@@ -331,11 +332,12 @@ export function AgentStudio({
 
   const modeSwitcher = (
     <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <Tabs<'general' | 'profiles' | 'workflows' | 'coach' | 'provider'>
+      <Tabs<StudioMode>
         value={studioMode}
         onChange={switchStudioMode}
         tabs={[
-          { key: 'general', label: 'Identité & Ton' },
+          { key: 'general', label: dirty ? 'Identité & Ton •' : 'Identité & Ton' },
+          { key: 'test', label: 'Tester' },
           { key: 'profiles', label: profilesDirty ? 'Profils & Règles •' : 'Profils & Règles' },
           { key: 'workflows', label: 'Automatisations' },
           { key: 'coach', label: 'Coach IA' },
@@ -344,6 +346,18 @@ export function AgentStudio({
       />
     </div>
   );
+
+  if (studioMode === 'test') {
+    return (
+      <div>
+        {modeSwitcher}
+        <AgentTestPanel
+          draft={dirty ? (draft as unknown as Record<string, unknown>) : null}
+          onEdit={() => setStudioMode('general')}
+        />
+      </div>
+    );
+  }
 
   if (studioMode === 'profiles') {
     return (
@@ -385,7 +399,7 @@ export function AgentStudio({
 
   function addSuggestionChip() {
     const clean = newSuggestion.trim();
-    if (!clean || cleanSuggestions.length >= 6) return;
+    if (!clean || cleanSuggestions.length >= MAX_SUGGESTIONS) return;
     set('suggestions', [...cleanSuggestions, clean]);
     setNewSuggestion('');
   }
@@ -598,7 +612,7 @@ export function AgentStudio({
 
               <div>
                 <label htmlFor="new-suggestion" className="mb-1.5 flex items-center gap-1 text-xs font-semibold text-ink-700">
-                  <span>Questions rapides ({cleanSuggestions.length}/6)</span>
+                  <span>Questions rapides ({cleanSuggestions.length}/{MAX_SUGGESTIONS})</span>
                   <InfoHint text="Boutons cliquables affichés dès l’ouverture pour guider le visiteur." />
                 </label>
                 {cleanSuggestions.length > 0 && (
@@ -621,7 +635,7 @@ export function AgentStudio({
                     ))}
                   </div>
                 )}
-                {cleanSuggestions.length < 6 && (
+                {cleanSuggestions.length < MAX_SUGGESTIONS && (
                   <div className="flex gap-2">
                     <Input
                       id="new-suggestion"
@@ -783,9 +797,9 @@ export function AgentStudio({
                     />
                   </Field>
                   <Field
-                    label="Avatar personnalisé"
+                    label="Logo du bouton flottant"
                     htmlFor="avatar_url"
-                    hint="URL https d’une image carrée. Vide = orbe Luminae."
+                    hint="Image https carrée affichée dans la bulle sur votre site. Vide = icône par défaut."
                     error={errors.avatar_url}
                   >
                     <Input
@@ -837,7 +851,7 @@ export function AgentStudio({
 
               {cleanSuggestions.length > 0 && (
                 <div className="flex flex-wrap gap-1.5">
-                  {cleanSuggestions.slice(0, 3).map((s, i) => (
+                  {cleanSuggestions.slice(0, MAX_SUGGESTIONS).map((s, i) => (
                     <span
                       key={`${s}-${i}`}
                       className="rounded-full border border-lagoon-200 bg-white px-2.5 py-1 text-2xs font-medium text-lagoon-700"
@@ -853,13 +867,29 @@ export function AgentStudio({
                   {TONE_PRESETS.find((p) => p.vibe === draft.brand_vibe)?.label ?? 'Personnalisé'} ·{' '}
                   {draft.reply_length === 'concise' ? 'Court' : draft.reply_length === 'detailed' ? 'Détaillé' : 'Équilibré'}
                 </span>
-                <Button size="sm" variant="ghost" onClick={() => openTest(dirty)} className="h-7 px-2 text-2xs">
+                <Button size="sm" variant="ghost" onClick={openTest} className="h-7 px-2 text-2xs">
                   <Icon name="play" className="h-3 w-3" />
                   Tester
                 </Button>
               </div>
             </div>
           </Card>
+
+          {/* Bulle flottante telle qu'elle apparaît sur le site client (embed.js) */}
+          <div className="flex items-center justify-end gap-2.5 pr-1">
+            <span className="text-2xs text-ink-500">Bouton sur votre site</span>
+            <span
+              className="flex h-12 w-12 items-center justify-center overflow-hidden rounded-full text-white shadow-card"
+              style={{ background: /^#[0-9a-fA-F]{6}$/.test(draft.accent_color) ? draft.accent_color : '#0B7A6E' }}
+            >
+              {/^https:\/\//i.test(draft.avatar_url?.trim() ?? '') ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img src={draft.avatar_url!.trim()} alt="" className="h-full w-full object-cover" />
+              ) : (
+                <Icon name="inbox" className="h-5 w-5" />
+              )}
+            </span>
+          </div>
         </aside>
       </div>
     </div>

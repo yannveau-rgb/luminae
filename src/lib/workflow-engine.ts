@@ -2,7 +2,7 @@
 
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { type WorkflowRule, WORKFLOW_TEMPLATES } from './workflow-types';
-import { type VisualWorkflow, type FlowNode } from './visual-workflow';
+import { type VisualWorkflow, type FlowNode, conditionEdge } from './visual-workflow';
 import { classifyConversationIntent } from './intent-classifier';
 import { teamAvailability } from './business-hours';
 import { safeFetch } from './ssrf';
@@ -98,9 +98,7 @@ function traverseVisualFlow(
       } else if (node.data.conditionType === 'page_url' && node.data.conditionValue) {
         condPass = sourceUrl.includes(node.data.conditionValue.toLowerCase());
       }
-      const handle = condPass ? 'true' : 'false';
-      const edge = vwf.edges.find((e) => e.source === node.id && e.sourceHandle === handle)
-        ?? vwf.edges.find((e) => e.source === node.id);
+      const edge = conditionEdge(vwf.edges, node.id, condPass);
       currentId = edge?.target ?? null;
       continue;
     } else if (node.type === 'end') {

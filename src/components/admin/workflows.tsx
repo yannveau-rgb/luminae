@@ -65,6 +65,11 @@ function summarizeRule(wf: WorkflowRule): string {
   return `${when} → ${actionLabels.join(' · ')}`;
 }
 
+/** Scénario visuel ouvert par la carte d'une règle (même règle de correspondance partout). */
+function linkedVisualOf(wf: WorkflowRule, visual: VisualWorkflow[]): VisualWorkflow | undefined {
+  return visual.find((v) => v.id === `vwf_${wf.id}` || v.id === wf.id || v.name === wf.name);
+}
+
 function createBlankDraftVisual(): VisualWorkflow {
   const now = Date.now();
   const trigId = `node_trig_${now}`;
@@ -97,8 +102,11 @@ function createBlankDraftVisual(): VisualWorkflow {
 }
 
 export function WorkflowsPanel() {
-  const [workflows, setWorkflows] = useState<WorkflowRule[]>(WORKFLOW_TEMPLATES);
-  const [visualWorkflows, setVisualWorkflows] = useState<VisualWorkflow[]>(VISUAL_WORKFLOW_TEMPLATES);
+  // Démarre vide : afficher les modèles ici les faisait passer pour des règles
+  // « En ligne » alors que le moteur n'exécute que ce qui est enregistré.
+  const [workflows, setWorkflows] = useState<WorkflowRule[]>([]);
+  const [visualWorkflows, setVisualWorkflows] = useState<VisualWorkflow[]>([]);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [activeVisualWf, setActiveVisualWf] = useState<VisualWorkflow | null>(null);
   const [initialAiPrompt, setInitialAiPrompt] = useState<string | undefined>(undefined);
   const [aiQuickPrompt, setAiQuickPrompt] = useState('');
@@ -113,47 +121,75 @@ export function WorkflowsPanel() {
     fetch('/api/admin/advanced-settings?section=workflows', { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
-        if (Array.isArray(j.workflows) && j.workflows.length > 0) {
-          setWorkflows(j.workflows);
-        }
-        if (Array.isArray(j.visualWorkflows) && j.visualWorkflows.length > 0) {
-          setVisualWorkflows(j.visualWorkflows);
-        }
+        if (Array.isArray(j.workflows)) setWorkflows(j.workflows);
+        if (Array.isArray(j.visualWorkflows)) setVisualWorkflows(j.visualWorkflows);
       })
-      .catch(() => {})
+      // Sans liste chargée, tout enregistrement écraserait les scénarios existants.
+      .catch(() => setLoadFailed(true))
       .finally(() => setLoading(false));
   }, []);
 
-  async function saveWorkflowsList(list: WorkflowRule[], vList?: VisualWorkflow[]) {
+  /** Enregistre puis met à jour l'écran ; renvoie false si rien n'a été écrit. */
+  async function saveWorkflowsList(list: WorkflowRule[], vList?: VisualWorkflow[]): Promise<boolean> {
+    if (loadFailed) {
+      setNotice({ kind: 'error', text: 'Scénarios non chargés : rechargez la page avant de modifier.' });
+      return false;
+    }
     setBusy(true);
     setNotice(null);
-    const res = await fetch('/api/admin/advanced-settings', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        section: 'workflows',
-        data: list,
-        visualWorkflows: vList || visualWorkflows
-      })
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch('/api/admin/advanced-settings', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          section: 'workflows',
+          data: list,
+          visualWorkflows: vList || visualWorkflows
+        })
+      });
+      if (!res.ok) {
+        setNotice({ kind: 'error', text: 'Impossible d’enregistrer les scénarios.' });
+        return false;
+      }
       setWorkflows(list);
       if (vList) setVisualWorkflows(vList);
-      setNotice({ kind: 'ok', text: 'Enregistré avec succès.' });
-    } else {
-      setNotice({ kind: 'error', text: 'Impossible d’enregistrer les workflows.' });
+      setNotice({ kind: 'ok', text: 'Enregistré.' });
+      return true;
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau : rien n’a été enregistré.' });
+      return false;
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
-  function handleSaveVisualWf(savedWf: VisualWorkflow) {
+  async function handleSaveVisualWf(savedWf: VisualWorkflow) {
     const exists = visualWorkflows.some((w) => w.id === savedWf.id);
     const updated = exists
       ? visualWorkflows.map((w) => (w.id === savedWf.id ? savedWf : w))
       : [savedWf, ...visualWorkflows];
-    setVisualWorkflows(updated);
-    saveWorkflowsList(workflows, updated);
-    setActiveVisualWf(null);
+    // Le canevas reste ouvert en cas d'échec (il l'affiche) : la saisie n'est pas perdue.
+    const ok = await saveWorkflowsList(workflows, updated);
+    if (ok) {
+      setInitialAiPrompt(undefined);
+      setActiveVisualWf(null);
+    }
+    return ok;
+  }
+
+  function toggleVisualWorkflow(id: string) {
+    saveWorkflowsList(
+      workflows,
+      visualWorkflows.map((v) => (v.id === id ? { ...v, enabled: !v.enabled } : v))
+    );
+  }
+
+  function removeVisualWorkflow(v: VisualWorkflow) {
+    if (!window.confirm(`Supprimer le scénario « ${v.name} » ?`)) return;
+    saveWorkflowsList(
+      workflows,
+      visualWorkflows.filter((w) => w.id !== v.id)
+    );
   }
 
   function toggleWorkflow(id: string) {
@@ -162,6 +198,8 @@ export function WorkflowsPanel() {
   }
 
   function removeWorkflow(id: string) {
+    const target = workflows.find((w) => w.id === id);
+    if (!window.confirm(`Supprimer le scénario « ${target?.name ?? ''} » ?`)) return;
     const updated = workflows.filter((w) => w.id !== id);
     saveWorkflowsList(updated);
   }
@@ -174,9 +212,9 @@ export function WorkflowsPanel() {
       execution_count: 0,
       last_executed_at: null
     };
-    const updated = [clone, ...workflows];
-    saveWorkflowsList(updated);
-    setNotice({ kind: 'ok', text: `Workflow « ${clone.name} » dupliqué.` });
+    void saveWorkflowsList([clone, ...workflows]).then((ok) => {
+      if (ok) setNotice({ kind: 'ok', text: `Scénario « ${clone.name} » dupliqué.` });
+    });
   }
 
   function exportAllWorkflows() {
@@ -242,10 +280,13 @@ export function WorkflowsPanel() {
 
           const mergedRules = [...newRules, ...workflows];
           const mergedVisual = [...newVisual, ...visualWorkflows];
-          saveWorkflowsList(mergedRules, mergedVisual);
-          setNotice({
-            kind: 'ok',
-            text: `Catalogue importé : +${newRules.length} règles et +${newVisual.length} scénarios visuels.`
+          void saveWorkflowsList(mergedRules, mergedVisual).then((ok) => {
+            if (ok) {
+              setNotice({
+                kind: 'ok',
+                text: `Catalogue importé : +${newRules.length} règles et +${newVisual.length} scénarios visuels.`
+              });
+            }
           });
           return;
         }
@@ -255,12 +296,14 @@ export function WorkflowsPanel() {
           if (parsed.type === 'visual' || Array.isArray(parsed.workflow.nodes)) {
             const vwf = { ...parsed.workflow, id: `vwf_${Date.now()}` };
             const mergedVisual = [vwf, ...visualWorkflows];
-            saveWorkflowsList(workflows, mergedVisual);
-            setActiveVisualWf(vwf);
+            void saveWorkflowsList(workflows, mergedVisual).then((ok) => {
+              if (ok) setActiveVisualWf(vwf);
+            });
           } else {
             const rule = { ...parsed.workflow, id: `wf_${Date.now()}` };
-            saveWorkflowsList([rule, ...workflows]);
-            setNotice({ kind: 'ok', text: `Scénario « ${rule.name} » importé avec succès.` });
+            void saveWorkflowsList([rule, ...workflows]).then((ok) => {
+              if (ok) setNotice({ kind: 'ok', text: `Scénario « ${rule.name} » importé.` });
+            });
           }
           return;
         }
@@ -268,8 +311,9 @@ export function WorkflowsPanel() {
         // Format hérité brut
         if (Array.isArray(parsed.nodes)) {
           const vwf = { ...parsed, id: `vwf_${Date.now()}` };
-          saveWorkflowsList(workflows, [vwf, ...visualWorkflows]);
-          setActiveVisualWf(vwf);
+          void saveWorkflowsList(workflows, [vwf, ...visualWorkflows]).then((ok) => {
+            if (ok) setActiveVisualWf(vwf);
+          });
           return;
         }
 
@@ -282,15 +326,15 @@ export function WorkflowsPanel() {
     e.target.value = '';
   }
 
-  function saveEdited(e: React.FormEvent) {
+  async function saveEdited(e: React.FormEvent) {
     e.preventDefault();
     if (!editingWf) return;
     const exists = workflows.some((w) => w.id === editingWf.id);
     const updated = exists
       ? workflows.map((w) => (w.id === editingWf.id ? editingWf : w))
       : [...workflows, editingWf];
-    saveWorkflowsList(updated);
-    setEditingWf(null);
+    // L'éditeur ne se ferme qu'une fois l'écriture confirmée.
+    if (await saveWorkflowsList(updated)) setEditingWf(null);
   }
 
   function createNew() {
@@ -344,17 +388,17 @@ export function WorkflowsPanel() {
     setEditingWf({ ...editingWf, actions: nextActions });
   }
 
+  // Un modèle s'ouvre en brouillon dans l'éditeur : rien n'est écrit ni mis en
+  // ligne tant que l'administrateur n'a pas enregistré.
   function addTemplate(template: WorkflowRule) {
-    const newWf: WorkflowRule = {
+    setTemplatePickerOpen(false);
+    setEditingWf({
       ...template,
       id: `wf_${Date.now()}`,
+      enabled: false,
       execution_count: 0,
       last_executed_at: null
-    };
-    const updated = [newWf, ...workflows];
-    saveWorkflowsList(updated);
-    setTemplatePickerOpen(false);
-    setEditingWf(newWf);
+    });
   }
 
   function openVisualTemplate(vTmpl: VisualWorkflow) {
@@ -376,16 +420,24 @@ export function WorkflowsPanel() {
     setAiQuickPrompt('');
   }
 
+  // Le bouton « Éditeur visuel » d'une règle ouvre le premier scénario qui lui
+  // correspond (même id ou même nom) : seul celui-là est masqué de la liste.
+  // Tous les autres ont leur propre carte — sinon un homonyme ou un scénario
+  // créé seul devenait introuvable tout en restant exécuté s'il était en ligne.
+  const linkedVisualIds = new Set(
+    workflows
+      .map((wf) => linkedVisualOf(wf, visualWorkflows)?.id)
+      .filter((id): id is string => Boolean(id))
+  );
+  const standaloneVisual = visualWorkflows.filter((v) => !linkedVisualIds.has(v.id));
+
   // ── VUE DU STUDIO VISUEL PLEIN ÉCRAN ──────────────────────────────────────
   if (activeVisualWf) {
     return (
       <FlowCanvas
         workflow={activeVisualWf}
         initialAiPrompt={initialAiPrompt}
-        onSave={(saved) => {
-          setInitialAiPrompt(undefined);
-          handleSaveVisualWf(saved);
-        }}
+        onSave={handleSaveVisualWf}
         onClose={() => {
           setInitialAiPrompt(undefined);
           setActiveVisualWf(null);
@@ -824,8 +876,30 @@ export function WorkflowsPanel() {
               </Button>
             </div>
           ))}
+          {WORKFLOW_TEMPLATES.map((tmpl) => (
+            <div
+              key={tmpl.id}
+              className="flex flex-col justify-between rounded-lg border border-mist-200 bg-mist-50 p-3 transition-colors hover:border-lagoon-300 hover:bg-white"
+            >
+              <div>
+                <Badge tone="neutral" className="mb-1.5">
+                  Règle simple
+                </Badge>
+                <h4 className="text-ui font-semibold text-ink">{tmpl.name}</h4>
+                <p className="mt-1 line-clamp-2 text-xs leading-relaxed text-ink-500">{tmpl.description}</p>
+              </div>
+              <Button type="button" size="sm" onClick={() => addTemplate(tmpl)} className="mt-2.5 w-full">
+                Utiliser
+                <Icon name="arrow-right" className="h-3.5 w-3.5" />
+              </Button>
+            </div>
+          ))}
         </div>
       </Modal>
+
+      {loadFailed && (
+        <FormNotice kind="error" text="Impossible de charger les scénarios. Rechargez la page : les modifications sont bloquées pour ne rien écraser." />
+      )}
 
       {loading && (
         <div className="space-y-2">
@@ -834,7 +908,7 @@ export function WorkflowsPanel() {
         </div>
       )}
 
-      {!loading && workflows.length === 0 && (
+      {!loading && !loadFailed && workflows.length === 0 && standaloneVisual.length === 0 && (
         <EmptyState
           icon={<Icon name="workflow" className="h-5 w-5" />}
           title="Aucun workflow actif"
@@ -846,6 +920,65 @@ export function WorkflowsPanel() {
             </Button>
           }
         />
+      )}
+
+      {/* ── SCÉNARIOS VISUELS (non rattachés à une règle) ─────────────────── */}
+      {!loading && standaloneVisual.length > 0 && (
+        <div className="space-y-2">
+          {standaloneVisual.map((v) => (
+            <Card key={v.id} className="p-3 transition-colors hover:border-mist-400">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span
+                      aria-hidden
+                      className={cn(
+                        'h-2 w-2 shrink-0 rounded-full',
+                        v.enabled ? 'bg-lagoon-500 ring-2 ring-lagoon-200' : 'bg-mist-400'
+                      )}
+                    />
+                    <h3 className="truncate text-ui font-semibold text-ink">{v.name}</h3>
+                    <Badge tone="info">Visuel · {v.nodes.length} blocs</Badge>
+                    <span className="text-2xs tabular-nums text-ink-500">
+                      · {v.execution_count ?? 0} {(v.execution_count ?? 0) > 1 ? 'déclenchements' : 'déclenchement'}
+                    </span>
+                  </div>
+                  {v.description && <p className="truncate text-2xs text-ink-500">{v.description}</p>}
+                </div>
+                <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      setInitialAiPrompt(undefined);
+                      setActiveVisualWf(v);
+                    }}
+                  >
+                    <Icon name="workflow" className="h-3.5 w-3.5" />
+                    Ouvrir
+                  </Button>
+                  <button
+                    type="button"
+                    aria-pressed={v.enabled}
+                    disabled={busy}
+                    onClick={() => toggleVisualWorkflow(v.id)}
+                    className={cn(
+                      'h-8 rounded-lg px-2.5 text-xs font-medium transition-colors',
+                      v.enabled
+                        ? 'bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
+                        : 'bg-mist-100 text-ink-600 hover:bg-mist-200'
+                    )}
+                  >
+                    {v.enabled ? 'En ligne' : 'Brouillon'}
+                  </button>
+                  <IconButton label="Supprimer" onClick={() => removeVisualWorkflow(v)} className="hover:text-coral-600">
+                    <Icon name="trash" />
+                  </IconButton>
+                </div>
+              </div>
+            </Card>
+          ))}
+        </div>
       )}
 
       {/* ── LISTE DES WORKFLOWS ───────────────────────────────────────────── */}
@@ -880,9 +1013,7 @@ export function WorkflowsPanel() {
                     size="sm"
                     onClick={() => {
                       setInitialAiPrompt(undefined);
-                      const exactMatch = visualWorkflows.find(
-                        (v) => v.id === `vwf_${wf.id}` || v.id === wf.id || v.name === wf.name
-                      );
+                      const exactMatch = linkedVisualOf(wf, visualWorkflows);
                       if (exactMatch) {
                         setActiveVisualWf(exactMatch);
                         return;
@@ -963,6 +1094,7 @@ export function WorkflowsPanel() {
                   <button
                     type="button"
                     aria-pressed={wf.enabled}
+                    disabled={busy}
                     onClick={() => toggleWorkflow(wf.id)}
                     className={cn(
                       'h-8 rounded-lg px-2.5 text-xs font-medium transition-colors',
