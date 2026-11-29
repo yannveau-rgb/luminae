@@ -88,14 +88,16 @@ export async function POST(req: Request) {
         .insert({
           conversation_id: conversationId,
           sender: 'system',
-          content: `Carte Assistance rapide Windows envoyée (code ${cleanCode}) par ${actorName}.`,
+          // Code partiel seulement : la note interne reste lisible de toute l'équipe.
+          content: `Carte Assistance rapide Windows envoyée (code ••••${cleanCode.slice(-2)}) par ${actorName}.`,
           internal_note: true
         })
         .select('*')
         .single();
       if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
 
-      return NextResponse.json({ ok: true, code: cleanCode });
+      // Le client connaît déjà le code (il vient de le saisir) : on ne le renvoie pas.
+      return NextResponse.json({ ok: true });
     }
 
     return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });

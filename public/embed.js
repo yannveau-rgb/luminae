@@ -369,19 +369,75 @@
 
   cobrowseBar.querySelector('#luminae-cobrowse-stop').addEventListener('click', stopCobrowse);
 
+  // Miroir de src/lib/cobrowse.ts (isSensitiveField) : sous-chaînes distinctives
+  // sur l'identifiant collé, sigles courts seulement en mots entiers (« exp »
+  // ne doit pas masquer « Exporter », « tel » pas « Hôtel »).
+  var SENSITIVE_SUBSTRINGS = [
+    'password', 'passwd', 'motdepasse', 'secret', 'cardnumber', 'creditcard', 'debitcard',
+    'cartebancaire', 'cartebleue', 'cartedecredit', 'numerodecarte', 'numerocarte',
+    'cryptogramme', 'codedesecurite', 'codesecurite', 'securitycode', 'dateexpiration',
+    'dateexp', 'expirationdate', 'expirydate', 'securitesociale', 'numerosecu',
+    'numerodesecu', 'codepin', 'onetimecode', 'ccnumber', 'ccexp', 'cccsc', 'ccname',
+    'cctype', 'iban', 'token', 'telephone'
+  ];
+  var SENSITIVE_WORDS = {
+    password: 1, passwd: 1, pwd: 1, mdp: 1, secret: 1, card: 1, carte: 1, cb: 1, cvv: 1, cvc: 1,
+    ccv: 1, cvn: 1, csc: 1, exp: 1, expiry: 1, expiration: 1, token: 1, ssn: 1, iban: 1, rib: 1,
+    bic: 1, otp: 1, pin: 1, '2fa': 1, secu: 1, nir: 1, phone: 1, tel: 1, telephone: 1, mobile: 1,
+    email: 1, mail: 1
+  };
+  function isSensitiveIdent(raw) {
+    if (!raw) return false;
+    var plain = String(raw);
+    try {
+      plain = plain.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    } catch (e) {}
+    plain = plain.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+    var glued = plain.replace(/[^a-z0-9]/g, '');
+    for (var i = 0; i < SENSITIVE_SUBSTRINGS.length; i++) {
+      if (glued.indexOf(SENSITIVE_SUBSTRINGS[i]) !== -1) return true;
+    }
+    var words = plain.split(/[^a-z0-9]+/);
+    for (var j = 0; j < words.length; j++) {
+      if (SENSITIVE_WORDS[words[j]] === 1) return true;
+    }
+    return false;
+  }
+
   function isSensitiveDomField(el) {
     var type = (el.getAttribute('type') || '').toLowerCase();
     if (type === 'password' || type === 'hidden' || type === 'email' || type === 'tel') return true;
-    var ident = (
-      (el.id || '') +
-      ' ' +
-      (el.getAttribute('name') || '') +
-      ' ' +
-      (el.getAttribute('autocomplete') || '') +
-      ' ' +
-      (el.getAttribute('placeholder') || '')
-    ).toLowerCase();
-    return /password|passwd|pwd|secret|card|cvv|cvc|cvn|iban|bic|rib|token|ssn|otp|pin|2fa|secu|nir|email|phone|tel/.test(ident);
+    var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (/(^|\s)cc-|current-password|new-password|one-time-code/.test(ac)) return true;
+    return (
+      isSensitiveIdent(el.id || '') ||
+      isSensitiveIdent(el.getAttribute('name') || '') ||
+      isSensitiveIdent(el.getAttribute('placeholder') || '') ||
+      isSensitiveIdent(el.getAttribute('aria-label') || '')
+    );
+  }
+
+  // Un clic à distance ne doit jamais soumettre un formulaire ni toucher un
+  // formulaire de paiement ou de mot de passe : le pointeur reste affiché, le
+  // clic est ignoré.
+  function isRemoteClickForbidden(el) {
+    if (!el || !el.closest) return true;
+    var tag = (el.tagName || '').toLowerCase();
+    var type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'submit' || type === 'image' || type === 'reset') return true;
+    if (tag === 'button' && (type === '' || type === 'submit') && el.closest('form')) return true;
+    var form = el.closest('form');
+    if (form) {
+      if (form.querySelector('input[type="password"]')) return true;
+      var fields = form.querySelectorAll('input, select, textarea');
+      for (var i = 0; i < fields.length; i++) {
+        var ac = (fields[i].getAttribute('autocomplete') || '').toLowerCase();
+        if (/(^|\s)cc-|current-password|new-password|one-time-code/.test(ac)) return true;
+        if (isSensitiveIdent((fields[i].id || '') + ' ' + (fields[i].getAttribute('name') || ''))) return true;
+      }
+      if (isSensitiveIdent(form.id || '') || isSensitiveIdent(form.getAttribute('action') || '')) return true;
+    }
+    return false;
   }
 
   function captureDomWireframe() {
@@ -700,7 +756,13 @@
             !isSensitiveDomField(targetEl)
           ) {
             var clickable = targetEl.closest('button, a, summary, [role="button"], label, input:not([type="password"])') || targetEl;
-            if (clickable && typeof clickable.click === 'function' && !isSensitiveDomField(clickable)) {
+            if (
+              clickable &&
+              typeof clickable.click === 'function' &&
+              !isSensitiveDomField(clickable) &&
+              !isRemoteClickForbidden(clickable) &&
+              !isRemoteClickForbidden(targetEl)
+            ) {
               clickable.click();
               setTimeout(sendViewportSync, 280);
             }

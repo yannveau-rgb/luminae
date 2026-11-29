@@ -99,11 +99,14 @@ export async function POST(req: Request) {
 
     if (action === 'hangup') {
       const mode = body.mode === 'screen_only' ? 'screen_only' : 'audio';
+      // Motif en liste fermée : le visiteur affiche un message, jamais un texte libre.
+      const reason = ['connection_failed', 'timeout', 'no_answer', 'device_lost', 'error'].includes(body.reason) ? body.reason : undefined;
       await broadcast(`conv:${conversationId}`, 'call:hangup', {
         call_id: resolvedCallId,
         by: 'agent',
         agent_name: publicAgentName,
-        mode
+        mode,
+        reason
       });
       const { data: sysMsg } = await supabaseAdmin()
         .from('messages')

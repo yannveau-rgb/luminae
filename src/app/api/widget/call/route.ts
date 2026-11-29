@@ -16,6 +16,20 @@ type VisitorCallAction =
   | 'screen_rejected'
   | 'hangup';
 
+/** Motifs de refus/abandon acceptés : liste fermée, jamais de texte libre diffusé au conseiller. */
+const ALLOWED_REASONS = [
+  'mic_denied',
+  'screen_cancelled',
+  'screen_unsupported',
+  'not_connected',
+  'unsupported',
+  'timeout',
+  'no_answer',
+  'connection_failed',
+  'device_lost',
+  'error'
+] as const;
+
 const ALLOWED_ACTIONS: readonly VisitorCallAction[] = [
   'accept',
   'reject',
@@ -41,13 +55,15 @@ const ALLOWED_ACTIONS: readonly VisitorCallAction[] = [
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, callId, action, sdp, candidates } = body as {
+    const { token, conversationId, callId, action, sdp, candidates, reason, mode } = body as {
       token?: string;
       conversationId?: string;
       callId?: string;
       action?: VisitorCallAction;
       sdp?: unknown;
       candidates?: unknown;
+      reason?: unknown;
+      mode?: unknown;
     };
 
     if (!isUuid(token) || !isUuid(conversationId) || !action || !ALLOWED_ACTIONS.includes(action)) {
@@ -55,7 +71,12 @@ export async function POST(req: Request) {
     }
 
     const isSignal = action === 'offer' || action === 'answer' || action === 'ice';
-    const limited = await enforce(isSignal ? WIDGET_RULES.callSignal : WIDGET_RULES.call, req, token);
+    // Les signaux de fin ont leur propre seau : dans `call`, ils pouvaient tomber en 429
+    // et laisser l'appel « en cours » côté conseiller.
+    const isEnd =
+      action === 'hangup' || action === 'screen_stopped' || action === 'reject' || action === 'screen_rejected';
+    const rule = isSignal ? WIDGET_RULES.callSignal : isEnd ? WIDGET_RULES.callEnd : WIDGET_RULES.call;
+    const limited = await enforce(rule, req, token);
     if (limited) return limited;
 
     const db = supabaseAdmin();
@@ -70,6 +91,9 @@ export async function POST(req: Request) {
 
     const safeCallId = typeof callId === 'string' && isUuid(callId) ? callId : '';
     const visitorName = visitor.display_name || 'Le visiteur';
+    const safeReason =
+      typeof reason === 'string' && (ALLOWED_REASONS as readonly string[]).includes(reason) ? reason : undefined;
+    const safeMode = mode === 'screen_only' ? 'screen_only' : 'audio';
 
     if (action === 'accept') {
       await broadcast(`conv:${conversationId}`, 'call:accept', {
@@ -93,7 +117,8 @@ export async function POST(req: Request) {
     if (action === 'reject') {
       await broadcast(`conv:${conversationId}`, 'call:reject', {
         call_id: safeCallId,
-        visitor_name: visitorName
+        visitor_name: visitorName,
+        reason: safeReason
       });
       return NextResponse.json({ ok: true });
     }
@@ -177,7 +202,8 @@ export async function POST(req: Request) {
     if (action === 'screen_rejected') {
       await broadcast(`conv:${conversationId}`, 'call:screen_rejected', {
         call_id: safeCallId,
-        visitor_name: visitorName
+        visitor_name: visitorName,
+        reason: safeReason
       });
       return NextResponse.json({ ok: true });
     }
@@ -186,14 +212,19 @@ export async function POST(req: Request) {
       await broadcast(`conv:${conversationId}`, 'call:hangup', {
         call_id: safeCallId,
         by: 'visitor',
-        visitor_name: visitorName
+        visitor_name: visitorName,
+        mode: safeMode,
+        reason: safeReason
       });
       const { data: sysMsg } = await db
         .from('messages')
         .insert({
           conversation_id: conversationId,
           sender: 'system',
-          content: `Appel audio terminé par ${visitorName}.`,
+          content:
+            safeMode === 'screen_only'
+              ? `Partage d’écran terminé par ${visitorName}.`
+              : `Appel audio terminé par ${visitorName}.`,
           internal_note: true
         })
         .select('*')

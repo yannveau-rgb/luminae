@@ -66,7 +66,21 @@ export const WIDGET_RULES = {
   /** Appel audio / partage d'écran : acceptation, refus, raccrochage. */
   call: { action: 'call', limit: 30, ipLimit: 200, windowSeconds: 600 },
   /** Signalisation WebRTC (SDP offer/answer + lots de candidats ICE). */
-  callSignal: { action: 'call_signal', limit: 240, ipLimit: 1200, windowSeconds: 600 }
+  callSignal: { action: 'call_signal', limit: 240, ipLimit: 1200, windowSeconds: 600 },
+  /**
+   * Fin d'appel ou de partage (raccrocher, arrêter le partage, refuser). Seau à
+   * part : dans le seau `call`, ces signaux pouvaient tomber en 429 et le
+   * conseiller continuait d'afficher un écran déjà arrêté.
+   */
+  callEnd: { action: 'call_end', limit: 120, ipLimit: 1200, windowSeconds: 600 },
+  /**
+   * Test de débit : pas de token (requêtes binaires brutes), quota par IP. Un test
+   * = ~6 requêtes. Auparavant une clé fixe partagée par TOUS les visiteurs
+   * bloquait la plateforme entière après ~5 tests en 10 min.
+   */
+  speedtest: { action: 'speedtest', limit: 60, ipLimit: 240, windowSeconds: 600 },
+  /** Envoi d'un bilan de diagnostic (micro/caméra, navigateur, débit) au conseiller. */
+  diagnostic: { action: 'diagnostic', limit: 30, ipLimit: 300, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
 /** Quotas appliqués aux routes agent / admin (back-office). */

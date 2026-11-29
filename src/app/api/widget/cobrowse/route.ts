@@ -3,6 +3,7 @@ import { broadcast } from '@/lib/broadcast';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { parseHttpUrl } from '@/lib/safe-url';
+import { stripSensitiveUrlParams } from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
 import { maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 
@@ -82,7 +83,13 @@ export async function POST(req: Request) {
     }
 
     if (action === 'sync' && viewport) {
-      const safeUrl = typeof viewport.url === 'string' ? parseHttpUrl(viewport.url)?.toString() ?? '' : '';
+      // Limite connue : aucun état serveur ne dit si une session a été acceptée
+      // (pas de migration), donc un visiteur peut émettre un `sync` hors session.
+      // C'est le conseiller qui s'en protège : il ignore `cobrowse:viewport` tant
+      // qu'il n'a pas demandé la co-navigation et reçu `cobrowse:accepted`.
+      // Paramètres sensibles (jetons, e-mails…) retirés avant diffusion au conseiller.
+      const parsedUrl = typeof viewport.url === 'string' ? parseHttpUrl(viewport.url)?.toString() ?? '' : '';
+      const safeUrl = parsedUrl ? stripSensitiveUrlParams(parsedUrl) : '';
       // Nettoyage et sécurisation RGPD du viewport + éléments DOM Wireframe
       const sanitizedViewport = {
         url: safeUrl.slice(0, 500),

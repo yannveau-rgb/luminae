@@ -206,6 +206,18 @@ export default function WidgetPage() {
   const [quickAssist, setQuickAssist] = useState<{ agentName: string; code: string } | null>(null);
   // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
   const lastCobrowseSyncRef = useRef(0);
+  // Synchro « trailing » : le dernier état capturé part toujours, même s'il
+  // arrive pendant la fenêtre de 1,2 s ou une pause après un 429.
+  const cobrowsePendingRef = useRef<{ conversationId: string; vp: Record<string, unknown> } | null>(null);
+  const cobrowseSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cobrowseBackoffRef = useRef(0);
+  const cobrowseBlockedUntilRef = useRef(0);
+  // Dernier signe de vie du conseiller (pointeur, clic, défilement, ping) :
+  // sans lui pendant ~10 min, la session est considérée abandonnée.
+  const lastAgentSignalRef = useRef(0);
+  const endCobrowseAsVisitorRef = useRef<() => void>(() => {});
+  const declineDiagRef = useRef<() => void>(() => {});
+  const rejectCobrowseRef = useRef<() => void>(() => {});
 
   // Dictée vocale « gérée par IA » : enregistrement → transcription Mistral
   // (Voxtral, UE) + nettoyage LLM. L'audio n'est jamais conservé.
@@ -239,14 +251,126 @@ export default function WidgetPage() {
     statusRef.current = status;
   }, [status]);
 
+  function resetCobrowseSync() {
+    if (cobrowseSyncTimerRef.current) clearTimeout(cobrowseSyncTimerRef.current);
+    cobrowseSyncTimerRef.current = null;
+    cobrowsePendingRef.current = null;
+    cobrowseBackoffRef.current = 0;
+    cobrowseBlockedUntilRef.current = 0;
+  }
+
+  function scheduleCobrowseSync() {
+    if (cobrowseSyncTimerRef.current) return;
+    const now = Date.now();
+    const wait = Math.max(0, 1200 - (now - lastCobrowseSyncRef.current), cobrowseBlockedUntilRef.current - now);
+    cobrowseSyncTimerRef.current = setTimeout(flushCobrowseSync, wait);
+  }
+
+  function flushCobrowseSync() {
+    cobrowseSyncTimerRef.current = null;
+    const pending = cobrowsePendingRef.current;
+    cobrowsePendingRef.current = null;
+    if (!pending || !isCobrowsingRef.current) return;
+    lastCobrowseSyncRef.current = Date.now();
+    fetch('/api/widget/cobrowse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: tokenRef.current,
+        conversationId: pending.conversationId,
+        action: 'sync',
+        viewport: pending.vp
+      })
+    })
+      .then((res) => {
+        if (res.ok) {
+          cobrowseBackoffRef.current = 0;
+          return;
+        }
+        if (res.status === 429) {
+          // Quota atteint : on ralentit (délai doublé, 5 à 30 s) au lieu d'insister,
+          // puis on renvoie une seule fois l'état le plus récent.
+          const retryAfter = Number(res.headers.get('Retry-After')) || 0;
+          cobrowseBackoffRef.current = Math.min(30000, Math.max(cobrowseBackoffRef.current * 2, retryAfter * 1000, 5000));
+          cobrowseBlockedUntilRef.current = Date.now() + cobrowseBackoffRef.current;
+          if (!cobrowsePendingRef.current) cobrowsePendingRef.current = pending;
+          scheduleCobrowseSync();
+        }
+      })
+      .catch(() => {});
+  }
+
+  // Fin de session décidée côté visiteur (bouton, expiration) : coupe l'hôte,
+  // les synchros en attente et prévient le conseiller.
+  function endCobrowseAsVisitor() {
+    isCobrowsingRef.current = false;
+    setIsCobrowsing(false);
+    resetCobrowseSync();
+    postToParent({ type: 'luminae:cobrowse_stop' });
+    if (!conversationId) return;
+    fetch('/api/widget/cobrowse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tokenRef.current, conversationId, action: 'stop' }),
+      keepalive: true
+    }).catch(() => {});
+  }
+
+  // Refus de la demande (bouton « Refuser » ou touche Échap).
+  async function rejectCobrowse() {
+    setCobrowseBusy(true);
+    try {
+      await fetch('/api/widget/cobrowse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: tokenRef.current,
+          conversationId,
+          action: 'reject'
+        })
+      });
+    } catch {}
+    setCobrowseBusy(false);
+    setCobrowseModalOpen(false);
+  }
+
+  // Refus du diagnostic : le conseiller en est informé (note interne).
+  function declineDiag() {
+    setDiagModalOpen(false);
+    if (!conversationId) return;
+    fetch('/api/widget/media-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tokenRef.current, conversationId, declined: 'diagnostic' })
+    }).catch(() => {});
+  }
+
+  useEffect(() => {
+    endCobrowseAsVisitorRef.current = endCobrowseAsVisitor;
+    rejectCobrowseRef.current = rejectCobrowse;
+    declineDiagRef.current = declineDiag;
+  });
+
+  useEffect(() => () => resetCobrowseSync(), []);
+
+  // Session fantôme : le conseiller a fermé son onglet sans arrêt propre.
+  useEffect(() => {
+    if (!isCobrowsing) return;
+    lastAgentSignalRef.current = Date.now();
+    const id = setInterval(() => {
+      if (Date.now() - lastAgentSignalRef.current > 10 * 60 * 1000) endCobrowseAsVisitorRef.current();
+    }, 30000);
+    return () => clearInterval(id);
+  }, [isCobrowsing]);
+
   // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing / Diagnostic).
   useEffect(() => {
     if (!rgpdModalOpen && !cobrowseModalOpen && !diagModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (rgpdModalOpen && !rgpdBusy) setRgpdModalOpen(false);
-        if (cobrowseModalOpen && !cobrowseBusy) setCobrowseModalOpen(false);
-        if (diagModalOpen && !diagBusy) setDiagModalOpen(false);
+        if (cobrowseModalOpen && !cobrowseBusy) rejectCobrowseRef.current();
+        if (diagModalOpen && !diagBusy) declineDiagRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -545,24 +669,14 @@ export default function WidgetPage() {
             ...(safeElements ? { elementsSummary: safeElements } : {})
           };
 
-          const nowMs = Date.now();
-          if (nowMs - lastCobrowseSyncRef.current < 1200) return;
-          lastCobrowseSyncRef.current = nowMs;
-          fetch('/api/widget/cobrowse', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              token: tokenRef.current,
-              conversationId,
-              action: 'sync',
-              viewport: vp
-            })
-          }).catch(() => {});
+          cobrowsePendingRef.current = { conversationId, vp };
+          scheduleCobrowseSync();
         }
       } else if (e.data.type === 'luminae:cobrowse_stop_from_host') {
         // Le visiteur a cliqué sur "Arrêter l'assistance" depuis la bannière hôte
         isCobrowsingRef.current = false;
         setIsCobrowsing(false);
+        resetCobrowseSync();
         if (conversationId) {
           fetch('/api/widget/cobrowse', {
             method: 'POST',
@@ -734,16 +848,23 @@ export default function WidgetPage() {
           // invisible et le conseiller attendrait indéfiniment.
           postToParent({ type: 'luminae:open' });
         })
+        .on('broadcast', { event: 'cobrowse:ping' }, () => {
+          lastAgentSignalRef.current = Date.now();
+        })
         .on('broadcast', { event: 'cobrowse:cursor' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
           postToParent({ type: 'luminae:cobrowse_cursor', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:click' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
           postToParent({ type: 'luminae:cobrowse_click', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:scroll' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
           postToParent({ type: 'luminae:cobrowse_scroll', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
+          resetCobrowseSync();
           isCobrowsingRef.current = false;
           setIsCobrowsing(false);
           setCobrowseModalOpen(false);
@@ -983,6 +1104,7 @@ export default function WidgetPage() {
 
   async function restartConversation() {
     if (isCobrowsing) {
+      resetCobrowseSync();
       isCobrowsingRef.current = false;
       setIsCobrowsing(false);
       setCobrowseModalOpen(false);
@@ -1766,22 +1888,7 @@ export default function WidgetPage() {
           </div>
           <button
             type="button"
-            onClick={async () => {
-              isCobrowsingRef.current = false;
-              setIsCobrowsing(false);
-              postToParent({ type: 'luminae:cobrowse_stop' });
-              try {
-                await fetch('/api/widget/cobrowse', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    token: tokenRef.current,
-                    conversationId,
-                    action: 'stop'
-                  })
-                });
-              } catch {}
-            }}
+            onClick={endCobrowseAsVisitor}
             className="rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
           >
             Arrêter
@@ -2187,7 +2294,7 @@ export default function WidgetPage() {
               <button
                 type="button"
                 disabled={diagBusy}
-                onClick={() => setDiagModalOpen(false)}
+                onClick={declineDiag}
                 className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-600 hover:bg-mist disabled:opacity-50"
               >
                 Refuser
@@ -2261,8 +2368,10 @@ export default function WidgetPage() {
                   <span>🛡️</span>
                   <span>Garanties de confidentialité :</span>
                 </div>
-                <p>• Vos mots de passe et données bancaires sont automatiquement masqués.</p>
-                <p>• Le conseiller peut pointer et suggérer des actions sans accéder à vos fichiers privés.</p>
+                <p>• Le conseiller voit une représentation simplifiée de votre page (titres, boutons, liens), pas une copie d’écran.</p>
+                <p>• Mots de passe et données bancaires sont masqués autant que possible : évitez de les saisir pendant la session.</p>
+                <p>• Il peut pointer des éléments et, s’il active l’option, cliquer sur des liens et boutons. Il ne peut pas valider un formulaire.</p>
+                <p>• Il n’accède pas à vos fichiers.</p>
                 <p>• Vous pouvez interrompre la session à tout instant en un clic.</p>
               </div>
 
@@ -2276,22 +2385,7 @@ export default function WidgetPage() {
                 <button
                   type="button"
                   disabled={cobrowseBusy}
-                  onClick={async () => {
-                    setCobrowseBusy(true);
-                    try {
-                      await fetch('/api/widget/cobrowse', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          token: tokenRef.current,
-                          conversationId,
-                          action: 'reject'
-                        })
-                      });
-                    } catch {}
-                    setCobrowseBusy(false);
-                    setCobrowseModalOpen(false);
-                  }}
+                  onClick={() => rejectCobrowse()}
                   className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-600 transition hover:bg-mist disabled:opacity-50"
                 >
                   Refuser
@@ -2317,6 +2411,7 @@ export default function WidgetPage() {
                       if (!res.ok) throw new Error(String(res.status));
                       isCobrowsingRef.current = true;
                       lastCobrowseSyncRef.current = 0;
+                      lastAgentSignalRef.current = Date.now();
                       setIsCobrowsing(true);
                       postToParent({ type: 'luminae:cobrowse_start' });
                       setCobrowseModalOpen(false);

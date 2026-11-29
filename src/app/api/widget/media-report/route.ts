@@ -21,9 +21,11 @@ function cleanList(raw: unknown): string[] {
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, report, speedTest } = body as {
+    const { token, conversationId, report, speedTest, declined } = body as {
       token?: string;
       conversationId?: string;
+      /** Le visiteur a refusé un test : seule une note interne est créée. */
+      declined?: 'media' | 'speed' | 'diagnostic';
       report?: {
         micPermission?: string;
         camPermission?: string;
@@ -45,11 +47,11 @@ export async function POST(req: Request) {
       };
     };
 
-    if (!isUuid(token) || !isUuid(conversationId) || (!report && !speedTest)) {
+    if (!isUuid(token) || !isUuid(conversationId) || (!report && !speedTest && !declined)) {
       return NextResponse.json({ error: 'Rapport invalide.' }, { status: 400 });
     }
 
-    const limited = await enforce(WIDGET_RULES.cobrowse, req, token);
+    const limited = await enforce(WIDGET_RULES.diagnostic, req, token);
     if (limited) return limited;
 
     const db = supabaseAdmin();
@@ -64,7 +66,11 @@ export async function POST(req: Request) {
 
     const lines: string[] = [];
 
-    if (speedTest && typeof speedTest === 'object') {
+    if (declined) {
+      const what =
+        declined === 'media' ? 'le test Micro & Caméra' : declined === 'speed' ? 'le test de débit' : 'le partage du diagnostic technique';
+      lines.push(`Le visiteur a refusé ${what}.`);
+    } else if (speedTest && typeof speedTest === 'object') {
       const ping = typeof speedTest.pingMs === 'number' && Number.isFinite(speedTest.pingMs) ? Math.round(speedTest.pingMs) : null;
       const jitter = typeof speedTest.jitterMs === 'number' && Number.isFinite(speedTest.jitterMs) ? Math.round(speedTest.jitterMs) : null;
       const down = typeof speedTest.downloadMbps === 'number' && Number.isFinite(speedTest.downloadMbps) ? Number(speedTest.downloadMbps.toFixed(1)) : null;
@@ -90,7 +96,7 @@ export async function POST(req: Request) {
       lines.push(
         `• Micro : ${permLabel(report.micPermission)} (${mics.length} détecté${mics.length > 1 ? 's' : ''})${
           report.activeMic ? ` · Sélectionné : ${String(report.activeMic).slice(0, 80)}` : ''
-        }${report.audioDetected ? ' · Signal vocal capté ✓' : ''}`
+        }${report.audioDetected ? ' · Son capté ✓' : ''}`
       );
       if (mics.length > 0) {
         lines.push(`  Liste micros : ${mics.join(' | ')}`);

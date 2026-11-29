@@ -13,6 +13,7 @@ import { sanitizeNormalizedCoords, formatAgentPublicName } from '@/lib/cobrowse'
  *  - 'request' : Demande d'assistance envoyée au visiteur (affiche la modale d'autorisation RGPD)
  *  - 'cursor'  : Déplacement du pointeur laser conseiller (x, y en %)
  *  - 'click'   : Mise en surbrillance d'une zone ou clic d'aide interactif
+ *  - 'ping'    : Signe de vie périodique d'une session active
  *  - 'stop'    : Fin immédiate de la session d'assistance
  */
 export async function POST(req: Request) {
@@ -33,7 +34,7 @@ export async function POST(req: Request) {
       targetText
     } = body as {
       conversationId?: string;
-      action?: 'request' | 'cursor' | 'click' | 'scroll' | 'stop';
+      action?: 'request' | 'cursor' | 'click' | 'scroll' | 'ping' | 'stop';
       x?: number;
       y?: number;
       deltaY?: number;
@@ -46,7 +47,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'ID de conversation invalide.' }, { status: 400 });
     }
 
-    if (!action || !['request', 'cursor', 'click', 'scroll', 'stop'].includes(action)) {
+    if (!action || !['request', 'cursor', 'click', 'scroll', 'ping', 'stop'].includes(action)) {
       return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });
     }
 
@@ -89,6 +90,12 @@ export async function POST(req: Request) {
         agent_name: publicAgentName,
         deltaY: dy
       });
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'ping') {
+      // Signe de vie : le widget abandonne la session après ~10 min sans signal du conseiller.
+      await broadcast(`conv:${conversationId}`, 'cobrowse:ping', {});
       return NextResponse.json({ ok: true });
     }
 

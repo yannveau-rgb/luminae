@@ -24,7 +24,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Requête de diagnostic invalide.' }, { status: 400 });
     }
 
-    const limited = await enforce(WIDGET_RULES.cobrowse, req, token);
+    const limited = await enforce(WIDGET_RULES.diagnostic, req, token);
     if (limited) return limited;
 
     const clean = sanitizeDiagnostic(diagnostic);

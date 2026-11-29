@@ -57,6 +57,27 @@ function browserUnblockGuide(ua: string): { name: string; steps: string[] } {
   };
 }
 
+/**
+ * Libellé générique d'un périphérique. Le libellé brut contient souvent un nom
+ * de personne (« AirPods de Camille », « Casque de Jean ») : seul le type utile
+ * au diagnostic quitte l'appareil du visiteur.
+ */
+function genericDeviceLabel(raw: string, kind: 'Microphone' | 'Caméra', index: number): string {
+  const n = index + 1;
+  if (/bluetooth|airpods|buds|headset|headphone|casque|hands-?free|jabra|bose|sony/i.test(raw)) return `${kind} Bluetooth / casque ${n}`;
+  if (/usb|logitech|webcam|razer|elgato|blue yeti|rode|samson/i.test(raw)) return `${kind} USB ${n}`;
+  if (/integr|intégr|built-?in|internal|interne|realtek|facetime|default|par défaut|array|matrix/i.test(raw)) return `${kind} intégré ${n}`;
+  return `${kind} ${n}`;
+}
+
+/** Windows 10/11 uniquement : Assistance rapide n'existe pas ailleurs. */
+function isWindowsDevice(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const uaData = (navigator as unknown as { userAgentData?: { platform?: string } }).userAgentData;
+  const platform = uaData?.platform || navigator.platform || navigator.userAgent || '';
+  return /win/i.test(platform) && !/darwin|mac/i.test(platform);
+}
+
 export function MediaAssistOverlay({
   tokenRef,
   conversationId,
@@ -94,6 +115,7 @@ export function MediaAssistOverlay({
   const [hasTested, setHasTested] = useState(false);
   const [testError, setTestError] = useState<string | null>(null);
   const [reportSent, setReportSent] = useState(false);
+  const [reportError, setReportError] = useState<string | null>(null);
   const [sendingReport, setSendingReport] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
@@ -112,6 +134,43 @@ export function MediaAssistOverlay({
   const [speedError, setSpeedError] = useState<string | null>(null);
   const [speedSent, setSpeedSent] = useState(false);
   const [sendingSpeed, setSendingSpeed] = useState(false);
+  // Annulation propre du test de débit (fermeture pendant la mesure).
+  const speedAbortRef = useRef<AbortController | null>(null);
+  // Jeton de génération : un getUserMedia qui aboutit après fermeture ou après
+  // un nouveau test doit libérer ses pistes au lieu de laisser micro/caméra allumés.
+  const testGenRef = useRef(0);
+
+  // Prévient le conseiller d'un refus (note interne), sans bloquer la fermeture.
+  const notifyDeclined = useCallback(
+    (kind: 'media' | 'speed') => {
+      if (!conversationId) return;
+      fetch('/api/widget/media-report', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tokenRef.current, conversationId, declined: kind })
+      }).catch(() => {});
+    },
+    [conversationId, tokenRef]
+  );
+
+  const resetSpeed = useCallback(() => {
+    speedAbortRef.current?.abort();
+    speedAbortRef.current = null;
+    setSpeedRunning(false);
+    setSpeedResult(null);
+    setSpeedError(null);
+    setSpeedSent(false);
+    setSpeedProgress(0);
+  }, []);
+
+  const closeSpeed = useCallback(
+    (declined = false) => {
+      if (declined) notifyDeclined('speed');
+      resetSpeed();
+      onCloseSpeedTest();
+    },
+    [notifyDeclined, onCloseSpeedTest, resetSpeed]
+  );
 
   const sendSpeedReportToAgent = useCallback(async () => {
     if (!conversationId || !speedResult || sendingSpeed) return;
@@ -127,6 +186,7 @@ export function MediaAssistOverlay({
         })
       });
       if (rep.ok) setSpeedSent(true);
+      else setSpeedError('Le résultat n’a pas pu être envoyé au conseiller. Réessayez.');
     } catch {
       setSpeedError('Impossible d’envoyer le résultat. Réessayez.');
     } finally {
@@ -136,6 +196,9 @@ export function MediaAssistOverlay({
 
   const runSpeedTest = useCallback(async () => {
     if (speedRunning) return;
+    const ctrl = new AbortController();
+    speedAbortRef.current = ctrl;
+    const { signal } = ctrl;
     setSpeedRunning(true);
     setSpeedError(null);
     setSpeedSent(false);
@@ -143,17 +206,21 @@ export function MediaAssistOverlay({
     setSpeedProgress(8);
 
     try {
-      // 1. Latence (Ping + gigue) : 4 mesures, on écarte la 1re (échauffement TLS)
+      // 1. Latence (Ping + gigue) : 5 mesures, on écarte la 1re (échauffement TLS
+      // et contrôle de quota côté serveur, qui ne se fait que sur ce premier ping).
       setSpeedStep('Mesure de la latence (ping)…');
       const rtts: number[] = [];
-      for (let i = 0; i < 4; i++) {
+      for (let i = 0; i < 5; i++) {
         const t0 = performance.now();
-        const res = await fetch(`/api/widget/speedtest?mode=ping&r=${Date.now()}-${i}`, { cache: 'no-store' });
+        const res = await fetch(`/api/widget/speedtest?mode=ping&r=${Date.now()}-${i}${i === 0 ? '&first=1' : ''}`, {
+          cache: 'no-store',
+          signal
+        });
         if (!res.ok) throw new Error('ping');
         await res.text();
         const dt = performance.now() - t0;
         if (i > 0) rtts.push(dt);
-        setSpeedProgress(12 + i * 6);
+        setSpeedProgress(12 + i * 5);
       }
       const pingMs = Math.round(rtts.reduce((a, b) => a + b, 0) / Math.max(1, rtts.length));
       const jitterMs =
@@ -167,7 +234,7 @@ export function MediaAssistOverlay({
       setSpeedStep('Mesure du débit descendant…');
       setSpeedProgress(45);
       const dlStart = performance.now();
-      const dlRes = await fetch(`/api/widget/speedtest?mode=download&kb=1024&r=${Date.now()}`, { cache: 'no-store' });
+      const dlRes = await fetch(`/api/widget/speedtest?mode=download&kb=1024&r=${Date.now()}`, { cache: 'no-store', signal });
       if (!dlRes.ok) throw new Error('download');
       const dlBuf = await dlRes.arrayBuffer();
       const dlSec = Math.max(0.02, (performance.now() - dlStart) / 1000);
@@ -183,7 +250,8 @@ export function MediaAssistOverlay({
       const ulRes = await fetch('/api/widget/speedtest', {
         method: 'POST',
         headers: { 'Content-Type': 'application/octet-stream' },
-        body: upPayload
+        body: upPayload,
+        signal
       });
       if (!ulRes.ok) throw new Error('upload');
       await ulRes.json().catch(() => {});
@@ -194,12 +262,15 @@ export function MediaAssistOverlay({
       const navConn = (navigator as unknown as { connection?: { effectiveType?: string } }).connection;
       const connectionType = navConn?.effectiveType ? String(navConn.effectiveType).toUpperCase() : '';
 
+      // Une gigue élevée rend l'audio/visio hachée même avec un bon débit.
       const verdict =
-        downloadMbps >= 15 && uploadMbps >= 5 && pingMs < 80
-          ? 'Excellente ✓'
-          : downloadMbps >= 5 && uploadMbps >= 1.5 && pingMs < 150
-            ? 'Correcte'
-            : 'Faible / Instable';
+        jitterMs > 30
+          ? 'Instable'
+          : downloadMbps >= 15 && uploadMbps >= 5 && pingMs < 80
+            ? 'Excellente ✓'
+            : downloadMbps >= 5 && uploadMbps >= 1.5 && pingMs < 150
+              ? 'Correcte'
+              : 'Faible';
 
       // RGPD : résultat calculé localement, jamais transmis au conseiller sans clic explicite du correspondant.
       const result = { pingMs, jitterMs, downloadMbps, uploadMbps, connectionType, verdict };
@@ -207,20 +278,19 @@ export function MediaAssistOverlay({
       setSpeedProgress(100);
       setSpeedStep('Terminé');
     } catch {
-      setSpeedError('Impossible de terminer le test de débit. Vérifiez votre connexion.');
+      // Annulation volontaire (fermeture) : pas de message d'erreur.
+      if (!signal.aborted) setSpeedError('Impossible de terminer le test de débit. Vérifiez votre connexion.');
     } finally {
-      setSpeedRunning(false);
+      if (speedAbortRef.current === ctrl) speedAbortRef.current = null;
+      if (!signal.aborted) setSpeedRunning(false);
     }
   }, [speedRunning]);
 
   useEffect(() => {
-    if (!speedTestOpen) {
-      setSpeedResult(null);
-      setSpeedError(null);
-      setSpeedSent(false);
-      setSpeedProgress(0);
-    }
-  }, [speedTestOpen]);
+    if (!speedTestOpen) resetSpeed();
+  }, [speedTestOpen, resetSpeed]);
+
+  useEffect(() => () => speedAbortRef.current?.abort(), []);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -228,6 +298,7 @@ export function MediaAssistOverlay({
   const rafRef = useRef<number>(0);
 
   const stopMedia = useCallback(() => {
+    testGenRef.current += 1;
     if (rafRef.current) {
       cancelAnimationFrame(rafRef.current);
       rafRef.current = 0;
@@ -296,14 +367,18 @@ export function MediaAssistOverlay({
     }) => {
       if (!conversationId) return;
       setSendingReport(true);
+      setReportError(null);
       try {
         const micList = override?.micList ?? mics;
         const camList = override?.camList ?? cams;
-        const activeMicLabel =
-          override?.activeMic ?? micList.find((m) => m.deviceId === selectedMic)?.label ?? micList[0]?.label ?? '';
-        const activeCamLabel =
-          override?.activeCam ?? camList.find((c) => c.deviceId === selectedCam)?.label ?? camList[0]?.label ?? '';
-        await fetch('/api/widget/media-report', {
+        // Libellés génériques (type de périphérique) : voir genericDeviceLabel.
+        const micLabels = micList.map((m, i) => genericDeviceLabel(m.label, 'Microphone', i));
+        const camLabels = camList.map((c, i) => genericDeviceLabel(c.label, 'Caméra', i));
+        const micIdx = Math.max(0, micList.findIndex((m) => m.deviceId === selectedMic));
+        const camIdx = Math.max(0, camList.findIndex((c) => c.deviceId === selectedCam));
+        const activeMicLabel = override?.activeMic ?? micLabels[micIdx] ?? '';
+        const activeCamLabel = override?.activeCam ?? camLabels[camIdx] ?? '';
+        const res = await fetch('/api/widget/media-report', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -312,8 +387,8 @@ export function MediaAssistOverlay({
             report: {
               micPermission: override?.mp ?? micPerm,
               camPermission: override?.cp ?? camPerm,
-              mics: micList.map((m) => m.label),
-              cams: camList.map((c) => c.label),
+              mics: micLabels,
+              cams: camLabels,
               activeMic: activeMicLabel,
               activeCam: activeCamLabel,
               audioDetected: override?.detected ?? audioDetected,
@@ -321,8 +396,11 @@ export function MediaAssistOverlay({
             }
           })
         });
+        if (!res.ok) throw new Error(String(res.status));
         setReportSent(true);
-      } catch {}
+      } catch {
+        setReportError('Le bilan n’a pas pu être envoyé au conseiller. Réessayez dans un instant.');
+      }
       setSendingReport(false);
     },
     [audioDetected, camPerm, cams, conversationId, micPerm, mics, selectedCam, selectedMic, testError, tokenRef]
@@ -331,9 +409,11 @@ export function MediaAssistOverlay({
   const runLiveTest = useCallback(
     async (micId?: string, camId?: string) => {
       stopMedia();
+      const gen = testGenRef.current;
       setTesting(true);
       setHasTested(true);
       setReportSent(false);
+      setReportError(null);
       setTestError(null);
       setAudioDetected(false);
 
@@ -371,7 +451,27 @@ export function MediaAssistOverlay({
         }
       }
 
+      // Overlay fermé ou autre test lancé pendant l'attente : on libère aussitôt
+      // les pistes obtenues, sinon micro et caméra restent allumés.
+      if (gen !== testGenRef.current) {
+        stream?.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
+        return;
+      }
+
       const { mp, cp, micList, camList } = await refreshPermissionsAndDevices();
+
+      if (gen !== testGenRef.current) {
+        stream?.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
+        return;
+      }
 
       if (stream) {
         streamRef.current = stream;
@@ -395,6 +495,8 @@ export function MediaAssistOverlay({
             if (AudioCtx) {
               const ctx = new AudioCtx();
               audioCtxRef.current = ctx;
+              // Safari crée le contexte « suspendu » : sans resume(), le VU-mètre reste muet.
+              ctx.resume?.().catch(() => {});
               const src = ctx.createMediaStreamSource(new MediaStream([audioTrack]));
               const analyser = ctx.createAnalyser();
               analyser.fftSize = 256;
@@ -440,8 +542,10 @@ export function MediaAssistOverlay({
       stopMedia();
       setHasTested(false);
       setReportSent(false);
+      setReportError(null);
       setAudioDetected(false);
       setTestError(null);
+      setTesting(false);
       return;
     }
     refreshPermissionsAndDevices().catch(() => {});
@@ -454,9 +558,11 @@ export function MediaAssistOverlay({
       if (e.key === 'Escape') {
         if (mediaTestOpen) {
           stopMedia();
+          if (!hasTested) notifyDeclined('media');
           onCloseMediaTest();
         } else if (speedTestOpen) {
-          onCloseSpeedTest();
+          // Annule proprement une mesure en cours ; refus si rien n'a été lancé.
+          closeSpeed(!speedRunning && !speedResult && !speedError);
         } else if (quickAssist) {
           onCloseQuickAssist();
         }
@@ -464,7 +570,19 @@ export function MediaAssistOverlay({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [mediaTestOpen, speedTestOpen, quickAssist, stopMedia, onCloseMediaTest, onCloseSpeedTest, onCloseQuickAssist]);
+  }, [
+    mediaTestOpen,
+    speedTestOpen,
+    quickAssist,
+    hasTested,
+    speedRunning,
+    speedResult,
+    stopMedia,
+    notifyDeclined,
+    closeSpeed,
+    onCloseMediaTest,
+    onCloseQuickAssist
+  ]);
 
   const guide = typeof navigator !== 'undefined' ? browserUnblockGuide(navigator.userAgent) : null;
   const isBlocked = micPerm === 'denied' || camPerm === 'denied' || Boolean(testError?.includes('bloqué'));
@@ -493,6 +611,7 @@ export function MediaAssistOverlay({
                 type="button"
                 onClick={() => {
                   stopMedia();
+                  if (!hasTested) notifyDeclined('media');
                   onCloseMediaTest();
                 }}
                 aria-label="Fermer"
@@ -537,7 +656,7 @@ export function MediaAssistOverlay({
             <div className="mt-3 space-y-1">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="font-medium text-ink-600">Niveau du micro (parlez pour tester)</span>
-                {audioDetected && <span className="font-semibold text-lagoon-700">Voix détectée ✓</span>}
+                {audioDetected && <span className="font-semibold text-lagoon-700">Son capté ✓</span>}
               </div>
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-mist-200">
                 <div
@@ -612,6 +731,12 @@ export function MediaAssistOverlay({
               </div>
             )}
 
+            {reportError && (
+              <p role="alert" className="mt-3 rounded-lg bg-coral-50 px-3 py-2 text-[11px] font-medium text-coral-600">
+                {reportError}
+              </p>
+            )}
+
             {reportSent && (
               <p className="mt-3 rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
                 ✓ Bilan envoyé à {mediaAgentName}.
@@ -633,6 +758,7 @@ export function MediaAssistOverlay({
                     type="button"
                     onClick={() => {
                       stopMedia();
+                      notifyDeclined('media');
                       onCloseMediaTest();
                     }}
                     className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist"
@@ -706,12 +832,7 @@ export function MediaAssistOverlay({
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setSpeedResult(null);
-                  setSpeedError(null);
-                  setSpeedSent(false);
-                  onCloseSpeedTest();
-                }}
+                onClick={() => closeSpeed(!speedRunning && !speedResult && !speedError)}
                 aria-label="Fermer"
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-400 hover:bg-mist hover:text-ink"
               >
@@ -723,7 +844,7 @@ export function MediaAssistOverlay({
               <p className="mt-3 text-xs leading-relaxed text-ink-600">
                 <span className="font-semibold text-ink">{speedAgentName}</span> vous propose de mesurer la qualité
                 de votre connexion (latence, débit descendant et montant). Aucune donnée personnelle n’est collectée et
-                vous choisirez ensuite d’envoyer ou non le résultat.
+                vous choisirez ensuite d’envoyer ou non le résultat. Le test échange environ 1,5 Mo de données.
               </p>
             )}
 
@@ -758,7 +879,7 @@ export function MediaAssistOverlay({
                   <span>{speedResult.verdict}</span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="grid grid-cols-4 gap-2 text-center">
                   <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5">
                     <span className="block text-[10px] text-ink-400">Descendant</span>
                     <span className="mt-0.5 block font-mono text-sm font-bold tabular-nums text-ink">
@@ -777,6 +898,13 @@ export function MediaAssistOverlay({
                     <span className="block text-[10px] text-ink-400">Ping</span>
                     <span className="mt-0.5 block font-mono text-sm font-bold tabular-nums text-ink">
                       {speedResult.pingMs}
+                    </span>
+                    <span className="text-[10px] text-ink-500">ms</span>
+                  </div>
+                  <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5">
+                    <span className="block text-[10px] text-ink-400">Gigue</span>
+                    <span className="mt-0.5 block font-mono text-sm font-bold tabular-nums text-ink">
+                      {speedResult.jitterMs}
                     </span>
                     <span className="text-[10px] text-ink-500">ms</span>
                   </div>
@@ -809,28 +937,17 @@ export function MediaAssistOverlay({
                   </button>
                   <button
                     type="button"
-                    disabled={speedRunning}
-                    onClick={() => {
-                      setSpeedResult(null);
-                      setSpeedError(null);
-                      setSpeedSent(false);
-                      onCloseSpeedTest();
-                    }}
-                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
+                    onClick={() => closeSpeed(!speedRunning && !speedResult && !speedError)}
+                    className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist"
                   >
-                    Refuser
+                    {speedRunning ? 'Annuler' : 'Refuser'}
                   </button>
                 </>
               ) : speedSent ? (
                 <>
                   <button
                     type="button"
-                    onClick={() => {
-                      setSpeedResult(null);
-                      setSpeedError(null);
-                      setSpeedSent(false);
-                      onCloseSpeedTest();
-                    }}
+                    onClick={() => closeSpeed()}
                     className="flex-1 rounded-xl bg-lagoon-600 px-3 py-2 text-xs font-semibold text-white shadow-glow-sm hover:bg-lagoon-500"
                   >
                     Fermer
@@ -857,12 +974,7 @@ export function MediaAssistOverlay({
                   <button
                     type="button"
                     disabled={sendingSpeed}
-                    onClick={() => {
-                      setSpeedResult(null);
-                      setSpeedError(null);
-                      setSpeedSent(false);
-                      onCloseSpeedTest();
-                    }}
+                    onClick={() => closeSpeed()}
                     className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist disabled:opacity-50"
                   >
                     Fermer
@@ -924,6 +1036,16 @@ export function MediaAssistOverlay({
               </button>
             </div>
 
+            <p className="mt-3 rounded-xl border border-coral-300 bg-coral-50 px-3 py-2 text-[11px] font-medium leading-relaxed text-coral-600">
+              N’utilisez l’Assistance rapide qu’avec le code affiché ici, dans cette conversation. Si quelqu’un vous
+              appelle pour vous faire saisir un code, raccrochez : notre conseiller ne vous demandera jamais d’argent.
+            </p>
+
+            {!isWindowsDevice() ? (
+              <p className="mt-3 rounded-xl bg-mist-50 px-3 py-2.5 text-center text-xs font-medium text-ink-700">
+                Disponible uniquement sur Windows 10/11.
+              </p>
+            ) : (
             <div className="mt-3 space-y-2">
               <button
                 type="button"
@@ -943,11 +1065,13 @@ export function MediaAssistOverlay({
                 Ouvrir Assistance rapide Windows
               </button>
               <p className="text-center text-[11px] text-ink-500">
-                Ou utilisez le raccourci clavier <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Ctrl</kbd> +{' '}
+                Si rien ne s’ouvre : touche <strong className="text-ink">Windows</strong>, tapez «&nbsp;Assistance rapide&nbsp;»,
+                ou utilisez le raccourci <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Ctrl</kbd> +{' '}
                 <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">⊞ Win</kbd> +{' '}
                 <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Q</kbd>
               </p>
             </div>
+            )}
           </div>
         </div>
       )}

@@ -93,7 +93,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }, [cobrowseStatus]);
   const cobrowseStoppedAtRef = useRef<number>(0);
   const lastScrollSentRef = useRef<number>(0);
-  const [cobrowseInteractive, setCobrowseInteractive] = useState(true);
+  // Clic à distance désactivé par défaut : le conseiller doit l'activer explicitement.
+  const [cobrowseInteractive, setCobrowseInteractive] = useState(false);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
   /** Horodatage ISO de la dernière lecture confirmée côté correspondant (visible uniquement côté agent). */
   const [visitorReadAt, setVisitorReadAt] = useState<string | null>(null);
@@ -515,14 +516,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           if (!payload) return;
           // Ignore les paquets résiduels en transit dans les 4 s suivant un arrêt explicite.
           if (Date.now() - cobrowseStoppedAtRef.current < 4000) return;
-          // Reprise automatique si le conseiller a rechargé pendant un co-écran déjà actif côté visiteur.
-          if (cobrowseStatusRef.current === 'idle') {
-            cobrowseStatusRef.current = 'active';
-            setCobrowseStatus('active');
-            setCobrowseFullscreen(true);
-          } else if (cobrowseStatusRef.current !== 'active') {
-            return;
-          }
+          // Seulement pendant une session que CE conseiller a demandée et que le
+          // visiteur a acceptée : un `sync` isolé (route publique) ne doit jamais
+          // ouvrir le plein écran sur un faux miroir.
+          if (cobrowseStatusRef.current !== 'active') return;
           // Le widget émet aussi directement sur le WebSocket, sans passer par
           // l'assainissement serveur : on applique le même filtre à la réception.
           setCobrowseViewport({
@@ -679,6 +676,36 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     },
     [conversationId]
   );
+
+  // Signe de vie toutes les 60 s pendant une session active : sans lui, le widget
+  // du visiteur la croit abandonnée au bout de 10 min.
+  useEffect(() => {
+    if (cobrowseStatus !== 'active') return;
+    const id = setInterval(() => {
+      fetch('/api/agent/cobrowse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, action: 'ping' })
+      }).catch(() => {});
+    }, 60000);
+    return () => clearInterval(id);
+  }, [cobrowseStatus, conversationId]);
+
+  // Fermeture de l'onglet / rechargement : le démontage React ne s'exécute pas
+  // toujours, et le visiteur resterait avec une session fantôme.
+  useEffect(() => {
+    const onPageHide = () => {
+      if (cobrowseStatusRef.current !== 'active' && cobrowseStatusRef.current !== 'requested') return;
+      fetch('/api/agent/cobrowse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, action: 'stop' }),
+        keepalive: true
+      }).catch(() => {});
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [conversationId]);
 
   // Parcours complet des pages consultées (tous les événements navigation + URL courante).
   const visitedPages = useMemo(() => {
@@ -1110,6 +1137,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       });
       if (!res.ok) throw new Error(String(res.status));
       cobrowseStatusRef.current = 'requested';
+      setCobrowseInteractive(false);
       setCobrowseStatus('requested');
     } catch {
       setCobrowseNotice('La demande de co-écran n’a pas pu être envoyée.');

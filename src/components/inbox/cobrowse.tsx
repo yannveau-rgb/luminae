@@ -18,7 +18,7 @@ import { useRef } from 'react';
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { safeHref } from '@/lib/safe-url';
-import type { CoBrowseElementSummary } from '@/lib/cobrowse';
+import { isPublicHttpsUrl, type CoBrowseElementSummary } from '@/lib/cobrowse';
 
 export interface CobrowseViewport {
   url?: string;
@@ -40,7 +40,7 @@ export function CobrowseStage({
   onToggleMode,
   onPoint,
   onScroll,
-  interactiveClick = true,
+  interactiveClick = false,
   onToggleInteractive,
   fullscreen = false
 }: {
@@ -59,6 +59,8 @@ export function CobrowseStage({
   const lastWheelAtRef = useRef(0);
   const hasMirror = Boolean(viewport?.elementsSummary && viewport.elementsSummary.length > 0);
   const previewUrl = viewport?.url || fallbackUrl;
+  // Cadre d'aperçu : https public seulement (voir isPublicHttpsUrl).
+  const framableUrl = previewUrl && isPublicHttpsUrl(previewUrl) ? previewUrl : null;
 
   // Snap-to-Element : identifie l'élément DOM survolé pour afficher une infobulle lisible en 12px.
   const hoveredEl =
@@ -184,10 +186,10 @@ export function CobrowseStage({
             viewportHeight={viewport?.viewportHeight}
             fullscreen={fullscreen}
           />
-        ) : mode === 'iframe' && previewUrl ? (
+        ) : mode === 'iframe' && framableUrl ? (
           <div className="pointer-events-none absolute inset-0 overflow-hidden">
             <iframe
-              src={safeHref(previewUrl)}
+              src={safeHref(framableUrl)}
               title="Aperçu indicatif de la page du visiteur"
               sandbox="allow-scripts"
               referrerPolicy="no-referrer"
@@ -204,7 +206,7 @@ export function CobrowseStage({
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 bg-mist-50 p-4 text-center">
             <Icon name="monitor" className="h-6 w-6 text-ink-400" />
             <p className="text-xs font-medium text-ink-700">
-              {mode === 'dom' ? 'En attente de la page du visiteur…' : 'Aucune adresse de page connue.'}
+              {mode === 'dom' ? 'En attente de la page du visiteur…' : 'Aucun aperçu possible (adresse inconnue ou non publique).'}
             </p>
             <p className="max-w-[260px] text-2xs text-ink-500">
               {mode === 'dom'

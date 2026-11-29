@@ -1,7 +1,37 @@
 import { NextResponse } from 'next/server';
-import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
+import { clientIp, enforce, WIDGET_RULES } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
+
+/**
+ * Le quota en base (WIDGET_RULES.speedtest) n'est appliqué qu'au premier ping de
+ * chaque test : un aller-retour en base à chaque requête gonflait les temps
+ * mesurés (ping, débits). Les requêtes suivantes sont bornées par un compteur
+ * mémoire par IP, sans I/O — approximatif (par instance) mais suffisant pour
+ * empêcher un usage en boucle de la route de téléchargement.
+ */
+const memoryHits = new Map<string, { count: number; resetAt: number }>();
+const MEMORY_LIMIT = 40;
+const MEMORY_WINDOW_MS = 60_000;
+
+function memoryAllow(req: Request): boolean {
+  const now = Date.now();
+  if (memoryHits.size > 5000) {
+    for (const [k, v] of memoryHits) if (v.resetAt < now) memoryHits.delete(k);
+  }
+  const ip = clientIp(req);
+  const entry = memoryHits.get(ip);
+  if (!entry || entry.resetAt < now) {
+    memoryHits.set(ip, { count: 1, resetAt: now + MEMORY_WINDOW_MS });
+    return true;
+  }
+  entry.count += 1;
+  return entry.count <= MEMORY_LIMIT;
+}
+
+function tooMany() {
+  return NextResponse.json({ error: 'Trop de requêtes de mesure. Réessayez dans un instant.' }, { status: 429 });
+}
 
 /**
  * GET /api/widget/speedtest?mode=ping | mode=download&kb=512
@@ -11,11 +41,15 @@ export const dynamic = 'force-dynamic';
  * directement dans la fenêtre du widget (zéro service tiers, Cache-Control: no-store).
  */
 export async function GET(req: Request) {
-  const limited = await enforce(WIDGET_RULES.cobrowse, req, 'speedtest');
-  if (limited) return limited;
-
   const { searchParams } = new URL(req.url);
   const mode = searchParams.get('mode') || 'ping';
+
+  if (mode === 'ping' && searchParams.get('first') === '1') {
+    const limited = await enforce(WIDGET_RULES.speedtest, req);
+    if (limited) return limited;
+  } else if (!memoryAllow(req)) {
+    return tooMany();
+  }
 
   if (mode === 'download') {
     const rawKb = Number(searchParams.get('kb') || '512');
@@ -46,8 +80,7 @@ export async function GET(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const limited = await enforce(WIDGET_RULES.cobrowse, req, 'speedtest');
-  if (limited) return limited;
+  if (!memoryAllow(req)) return tooMany();
 
   try {
     const buf = await req.arrayBuffer();

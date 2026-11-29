@@ -44,42 +44,49 @@ export interface CoBrowseCursor {
 }
 
 /**
- * Mots-clés désignant un champ sensible nécessitant un masquage absolu.
+ * Motifs reconnus comme sensibles, en deux familles :
+ * - sous-chaînes distinctives, cherchées dans l'identifiant « collé » (sans
+ *   séparateur ni accent) : « user_password_confirmation », « numéro de carte » ;
+ * - mots entiers, pour les sigles courts (exp, tel, pin…) : une sous-chaîne
+ *   masquait à tort « Exporter », « Hôtel » ou « Pinterest ».
  */
-const SENSITIVE_INPUT_PATTERNS = [
-  'password',
-  'passwd',
-  'pwd',
-  'secret',
-  'card',
-  'cardnumber',
-  'cvv',
-  'cvc',
-  'ccv',
-  'cvn',
-  'exp',
-  'token',
-  'ssn',
-  'iban',
-  'rib',
-  'bic',
-  'creditcard',
-  'otp',
-  'pin',
-  '2fa',
-  'secu',
-  'nir',
-  'phone',
-  'tel'
+const SENSITIVE_SUBSTRINGS = [
+  'password', 'passwd', 'motdepasse', 'secret', 'cardnumber', 'creditcard', 'debitcard',
+  'cartebancaire', 'cartebleue', 'cartedecredit', 'numerodecarte', 'numerocarte',
+  'cryptogramme', 'codedesecurite', 'codesecurite', 'securitycode', 'dateexpiration',
+  'dateexp', 'expirationdate', 'expirydate', 'securitesociale', 'numerosecu',
+  'numerodesecu', 'codepin', 'onetimecode', 'ccnumber', 'ccexp', 'cccsc', 'ccname',
+  'cctype', 'iban', 'token', 'telephone'
 ];
 
+const SENSITIVE_WORDS = new Set([
+  'password', 'passwd', 'pwd', 'mdp', 'secret', 'card', 'carte', 'cb', 'cvv', 'cvc', 'ccv',
+  'cvn', 'csc', 'exp', 'expiry', 'expiration', 'token', 'ssn', 'iban', 'rib', 'bic', 'otp',
+  'pin', '2fa', 'secu', 'nir', 'phone', 'tel', 'telephone', 'mobile'
+]);
+
 /**
- * Vérifie si un nom, ID ou attribut de champ fait référence à une donnée sensible.
+ * Valeurs de l'attribut HTML `autocomplete` qui désignent une donnée sensible.
+ */
+export function isSensitiveAutocomplete(value: string): boolean {
+  const v = (value || '').toLowerCase().trim();
+  return v.startsWith('cc-') || v.includes('current-password') || v.includes('new-password') || v.includes('one-time-code');
+}
+
+/**
+ * Vérifie si un nom, ID, libellé ou attribut de champ fait référence à une donnée sensible.
  */
 export function isSensitiveField(identifier: string): boolean {
   if (!identifier) return false;
-  const clean = identifier.toLowerCase().replace(/[^a-z0-9]/g, '');
-  return SENSITIVE_INPUT_PATTERNS.some((pattern) => clean.includes(pattern));
+  const plain = identifier
+    .normalize('NFD')
+    .replace(/\p{M}/gu, '')
+    // « cardNumber » → « card Number » avant de passer en minuscules
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase();
+  const glued = plain.replace(/[^a-z0-9]/g, '');
+  if (SENSITIVE_SUBSTRINGS.some((pattern) => glued.includes(pattern))) return true;
+  return plain.split(/[^a-z0-9]+/).some((word) => SENSITIVE_WORDS.has(word));
 }
 
 /**
@@ -87,9 +94,16 @@ export function isSensitiveField(identifier: string): boolean {
  */
 export function maskSensitiveText(text: string): string {
   if (!text) return '';
+  // IBAN avec ou sans espaces (« FR76 3000 6000 0112 3456 7890 189 ») : traité
+  // avant la carte, sinon ses chiffres seraient masqués par morceaux.
+  // Chaque groupe doit contenir un chiffre : « Vol AF12 pour Paris » n'est pas un IBAN.
+  let masked = text.replace(
+    /\b[A-Z]{2}\d{2}(?: ?(?=[A-Z0-9]{0,3}\d)[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,4})?\b/gi,
+    '•••• •••• •••• ••••'
+  );
   // Motif de carte bancaire (13 à 19 chiffres avec ou sans espaces/tirets)
-  let masked = text.replace(/\b(?:\d[ -]*?){13,19}\b/g, '•••• •••• •••• ••••');
-  // Motif IBAN
+  masked = masked.replace(/\b(?:\d[ -]*?){13,19}\b/g, '•••• •••• •••• ••••');
+  // Motif IBAN compact
   masked = masked.replace(/[A-Z]{2}\d{2}[A-Z0-9]{11,30}/gi, '•••• •••• •••• ••••');
   // Masquage générique des tokens longs (plus de 32 caractères hexadécimaux ou base64)
   masked = masked.replace(/\b[A-Za-z0-9_-]{36,}\b/g, '••••••••');
@@ -177,3 +191,24 @@ export function formatAgentPublicName(fullName?: string | null): string {
 }
 
 
+
+/**
+ * URL utilisable pour l'aperçu en cadre : https public uniquement. Le conseiller
+ * charge cette adresse depuis son navigateur ; on évite qu'une URL forgée vise
+ * son réseau interne (localhost, IP privées, noms internes). `ssrf.ts` n'est pas
+ * réutilisable ici : il dépend de `dns`/`net`, modules serveur.
+ */
+export function isPublicHttpsUrl(raw: unknown): boolean {
+  if (typeof raw !== 'string') return false;
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== 'https:' || u.username || u.password) return false;
+  const host = u.hostname.toLowerCase().replace(/\.$/, '');
+  if (!host.includes('.')) return false; // « localhost », noms de machine internes
+  if (host.startsWith('[') || /^[0-9.]+$/.test(host) || /^0x[0-9a-f]+$/i.test(host)) return false; // littéraux IP
+  return !/(^|\.)(localhost|local|internal|intranet|lan|home|corp|test|invalid|example)$/.test(host);
+}
