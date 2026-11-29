@@ -21,6 +21,11 @@ import { normalizeProfileKey, PROFILE_META } from '@/lib/profiles';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
 import { playAgentNotificationSound } from '@/lib/browser-notify';
 
+const TRANSLATION_FAILED_MSG =
+  'Traduction impossible : message non envoyé. Désactivez la traduction auto pour l’envoyer tel quel.';
+const LOAD_ERROR_NOT_FOUND = 'Conversation introuvable.';
+const LOAD_ERROR_NETWORK = 'Impossible de charger la conversation. Nouvelle tentative automatique…';
+
 interface TeamMember {
   id: string;
   full_name: string | null;
@@ -274,12 +279,24 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const composerRef = useRef<ComposerHandle>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch(`/api/agent/conversations/${conversationId}`, { cache: 'no-store' });
-    if (!res.ok) {
-      setError('Conversation introuvable.');
+    let res: Response;
+    let j: any;
+    try {
+      res = await fetch(`/api/agent/conversations/${conversationId}`, { cache: 'no-store' });
+      if (res.ok) j = await res.json();
+    } catch {
+      // Erreur réseau : distincte d'une conversation absente (le rechargement
+      // périodique retentera et effacera ce message au premier succès).
+      setError(LOAD_ERROR_NETWORK);
       return;
     }
-    const j = await res.json();
+    if (!res.ok) {
+      setError(res.status === 404 ? LOAD_ERROR_NOT_FOUND : LOAD_ERROR_NETWORK);
+      return;
+    }
+    // Succès : on n'efface que nos propres messages de chargement, pas une
+    // erreur d'envoi ou d'action encore à lire.
+    setError((e) => (e === LOAD_ERROR_NOT_FOUND || e === LOAD_ERROR_NETWORK ? null : e));
     // Évite les re-rendus inutiles (et le saut de scroll) quand les données n'ont pas changé.
     setConv((prev) => {
       if (prev && j.conversation && JSON.stringify(prev) === JSON.stringify(j.conversation)) {
@@ -386,7 +403,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
         setUnreadWhileScrolled(0);
       } else {
-        setUnreadWhileScrolled((n) => n + 1);
+        // Seuls les nouveaux messages du visiteur comptent : ni notes internes,
+        // ni événements système, ni les réponses de l'agent lui-même.
+        const prevIdx = prevLastId ? messages.findIndex((m) => m.id === prevLastId) : -1;
+        const fresh = prevIdx >= 0 ? messages.slice(prevIdx + 1) : [messages[messages.length - 1]];
+        const n = fresh.filter((m) => m && m.sender === 'visitor' && !m.internal_note).length;
+        if (n > 0) setUnreadWhileScrolled((c) => c + n);
       }
     } else if (visitorTyping && isAtBottomRef.current) {
       listRef.current?.scrollTo({ top: listRef.current.scrollHeight, behavior: 'smooth' });
@@ -588,15 +610,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             });
           }
         })
-        .on('broadcast', { event: 'note:new' }, ({ payload }: { payload: Message }) => append(payload))
-        .on('broadcast', { event: 'message:update' }, ({ payload }: { payload: Message }) => {
-          if (!payload?.id) return;
-          setMessages((ms) => ms.map((m) => (m.id === payload.id ? { ...m, ...payload } : m)));
-        })
-        .on('broadcast', { event: 'message:delete' }, ({ payload }: { payload: { id?: string } }) => {
-          if (!payload?.id) return;
-          setMessages((ms) => ms.filter((m) => m.id !== payload.id));
-        })
+        // Signal seulement : la charge reçue n'est jamais affichée (voir plus haut).
+        .on('broadcast', { event: 'note:new' }, reloadFromServer)
+        .on('broadcast', { event: 'message:update' }, reloadFromServer)
+        .on('broadcast', { event: 'message:delete' }, reloadFromServer)
         .subscribe((st) => {
           if (st === 'SUBSCRIBED') {
             internalCh?.track({ name: agent.full_name ?? agent.email }).catch(() => {});
@@ -706,17 +723,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }, [messages, conv?.source_url, conv?.updated_at]);
 
   async function doAction(action: string, agent_id?: string) {
-    const res = await fetch(`/api/agent/conversations/${conversationId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action, agent_id })
-    });
-    if (!res.ok) {
-      setError('L’action n’a pas pu être effectuée.');
-      return;
+    try {
+      const res = await fetch(`/api/agent/conversations/${conversationId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action, agent_id })
+      });
+      if (!res.ok) {
+        setError('L’action n’a pas pu être effectuée.');
+        return;
+      }
+      const j = await res.json();
+      setConv(j.conversation);
+    } catch {
+      setError('Erreur réseau : l’action n’a pas pu être effectuée.');
     }
-    const j = await res.json();
-    setConv(j.conversation);
   }
 
   function emitTyping(on: boolean) {
@@ -768,6 +789,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
     // Traduction automatique sortante (français → langue du correspondant) hors note interne
     let outgoingHtml = payload.contentHtml;
+    let translationFailed = false;
     const plainSource = payload.contentHtml.replace(/<[^>]*>/g, '').trim();
     if (!isInternal && autoTranslateLang !== 'off' && plainSource.length > 0) {
       try {
@@ -785,9 +807,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             .replace(/>/g, '&gt;')
             .replace(/\n/g, '<br>');
           outgoingHtml = escaped;
+        } else {
+          translationFailed = true;
         }
       } catch {
-        // Repli sur le texte original si la traduction échoue
+        translationFailed = true;
+      }
+      // Le bandeau annonce « Traduction auto active » : envoyer le français tel
+      // quel contredirait cette promesse. On n'envoie pas et le texte reste dans
+      // le composer (retour `false`).
+      if (translationFailed) {
+        setError(TRANSLATION_FAILED_MSG);
+        setSending(false);
+        return false;
       }
     }
 
@@ -993,11 +1025,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }
 
   function insertCopilot() {
-    if (copilotMode === 'handoff_note') {
-      setNoteMode(true);
-    } else {
-      setNoteMode(false);
-    }
+    // La note de passation est toujours interne. Les autres modes sont des réponses
+    // au visiteur : on repasse en public, sauf si une note est déjà en cours de
+    // rédaction (elle ne doit pas devenir publique en y insérant la suggestion).
+    if (copilotMode === 'handoff_note') setNoteMode(true);
+    else if (!composerRef.current?.getText()) setNoteMode(false);
     composerRef.current?.insertText(copilotText);
     composerRef.current?.focus();
     setCopilotOpen(false);
@@ -1012,7 +1044,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/\n/g, '<br/>');
-    await send({ contentHtml: `<p>${escaped}</p>`, attachments: [], forcePublic: true });
+    const ok = await send({ contentHtml: `<p>${escaped}</p>`, attachments: [], forcePublic: true });
+    // Échec (traduction, réseau…) : le panneau est déjà fermé, on remet le texte
+    // dans le composer pour qu'il ne soit pas perdu.
+    if (ok === false) composerRef.current?.insertText(copilotText);
   }
 
   // Transformer en article
@@ -1037,23 +1072,28 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     if (!articleDraft) return;
     setSending(true);
     setError(null);
-    const res = await fetch('/api/agent/articles', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        title: articleDraft.title,
-        content: articleDraft.content,
-        category: articleDraft.category,
-        tags: articleDraft.tags.split(',').map((t) => t.trim()).filter(Boolean)
-      })
-    });
-    const j = await res.json().catch(() => ({}));
-    setSending(false);
-    if (res.ok) {
-      setArticleDraft(null);
-      setError(j.indexError ? 'Article créé (indexation à refaire plus tard).' : null);
-    } else {
-      setError(j.error ?? 'L’article n’a pas pu être créé.');
+    try {
+      const res = await fetch('/api/agent/articles', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: articleDraft.title,
+          content: articleDraft.content,
+          category: articleDraft.category,
+          tags: articleDraft.tags.split(',').map((t) => t.trim()).filter(Boolean)
+        })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setArticleDraft(null);
+        setError(j.indexError ? 'Article créé (indexation à refaire plus tard).' : null);
+      } else {
+        setError(j.error ?? 'L’article n’a pas pu être créé.');
+      }
+    } catch {
+      setError('Erreur réseau : l’article n’a pas pu être créé.');
+    } finally {
+      setSending(false);
     }
   }
 
@@ -1355,7 +1395,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <option value="">Assigner…</option>
                   {team.map((t) => (
                     <option key={t.id} value={t.id}>
-                      {t.full_name ?? t.id}
+                      {t.full_name ?? 'Conseiller'}
                     </option>
                   ))}
                 </select>
@@ -1918,6 +1958,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 visitorEmail={visitor?.email ?? null}
                 visitorCompany={(visitor as any)?.company ?? null}
                 visitorPageUrl={conv?.source_url ?? null}
+                ticketNumber={conv?.ticket_number ?? null}
                 agentName={agent.full_name ?? ''}
                 noteMode={noteMode}
                 onToggleNoteMode={setNoteMode}
@@ -2029,7 +2070,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     <option value="">Personne</option>
                     {team.map((t) => (
                       <option key={t.id} value={t.id}>
-                        {t.full_name ?? t.id}
+                        {t.full_name ?? 'Conseiller'}
                       </option>
                     ))}
                   </select>

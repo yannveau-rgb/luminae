@@ -3,7 +3,7 @@
 /**
  * Base de connaissances professionnelle :
  * Éditeur Markdown avec prévisualisation en direct, barre d'outils riche,
- * assistant IA Mistral (polissage, génération FAQ, tags), import/export complet,
+ * assistant IA (polissage, génération FAQ, tags), import/export complet,
  * recherche instantanée et filtres par catégories.
  */
 
@@ -52,9 +52,14 @@ interface ImportState {
 
 const EMPTY: FormState = { id: null, title: '', category: '', tags: '', audiences: ['all'], content: '' };
 
+
+/** Limite appliquée par le serveur (troncature au-delà). */
+const MAX_CONTENT = 12000;
+
 export function ArticlesPanel() {
   const [articles, setArticles] = useState<ArticleRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'warn'; text: string } | null>(null);
   const [form, setForm] = useState<FormState | null>(null);
   const [importer, setImporter] = useState<ImportState | null>(null);
@@ -70,7 +75,7 @@ export function ArticlesPanel() {
   const [renamingTheme, setRenamingTheme] = useState<{ from: string; value: string } | null>(null);
   const [movingArticleId, setMovingArticleId] = useState<string | null>(null);
   const [previewTab, setPreviewTab] = useState<'edit' | 'preview'>('edit');
-  const [aiBusy, setAiBusy] = useState<'improve' | 'faq' | 'tags' | null>(null);
+  const [aiBusy, setAiBusy] = useState<'improve' | 'generate_faq' | 'extract_tags' | null>(null);
   const [urlModalOpen, setUrlModalOpen] = useState(false);
   const [urlInput, setUrlInput] = useState('');
   const [urlBusy, setUrlBusy] = useState(false);
@@ -78,6 +83,9 @@ export function ArticlesPanel() {
   const [gapsModalOpen, setGapsModalOpen] = useState(false);
   const [gaps, setGaps] = useState<Array<{ id: string; question: string; occurrences: number; lastSeenAt: string; reason: string; suggestedCategory: string; coverageScore: number }>>([]);
   const [gapsBusy, setGapsBusy] = useState(false);
+  const [gapsError, setGapsError] = useState<string | null>(null);
+  // Erreur propre à la génération d'un brouillon : ne doit pas masquer la liste des lacunes.
+  const [gapDraftError, setGapDraftError] = useState<string | null>(null);
   const [generatingGapId, setGeneratingGapId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -134,26 +142,30 @@ export function ArticlesPanel() {
     }
     setBusy(true);
     setNotice(null);
-    const hasArticlesInTheme = articles.some((a) => (a.category ?? '').trim() === from);
-    if (hasArticlesInTheme) {
-      const res = await fetch('/api/admin/articles/themes', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromName: from, nextName: next })
-      });
-      if (!res.ok) {
-        const j = await res.json().catch(() => ({}));
-        setNotice({ kind: 'error', text: j.error ?? 'Impossible de renommer ce thème.' });
-        setBusy(false);
-        return;
+    try {
+      const hasArticlesInTheme = articles.some((a) => (a.category ?? '').trim() === from);
+      if (hasArticlesInTheme) {
+        const res = await fetch('/api/admin/articles/themes', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fromName: from, nextName: next })
+        });
+        if (!res.ok) {
+          const j = await res.json().catch(() => ({}));
+          setNotice({ kind: 'error', text: j.error ?? 'Impossible de renommer ce thème.' });
+          return;
+        }
+        setArticles((list) => list.map((a) => ((a.category ?? '').trim() === from ? { ...a, category: next } : a)));
       }
-      setArticles((list) => list.map((a) => ((a.category ?? '').trim() === from ? { ...a, category: next } : a)));
+      setCustomThemes((prev) => prev.map((t) => (t === from ? next : t)));
+      if (selectedCat === from) setSelectedCat(next);
+      setRenamingTheme(null);
+      setNotice({ kind: 'ok', text: `Thème renommé en « ${next} ».` });
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau : le thème n’a pas pu être renommé.' });
+    } finally {
+      setBusy(false);
     }
-    setCustomThemes((prev) => prev.map((t) => (t === from ? next : t)));
-    if (selectedCat === from) setSelectedCat(next);
-    setRenamingTheme(null);
-    setNotice({ kind: 'ok', text: `Thème renommé en « ${next} ».` });
-    setBusy(false);
   }
 
   async function dissolveTheme(themeName: string) {
@@ -167,42 +179,51 @@ export function ArticlesPanel() {
       return;
     }
     setBusy(true);
-    if (count > 0) {
-      const res = await fetch('/api/admin/articles/themes', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fromName: themeName, nextName: '' })
-      });
-      if (!res.ok) {
-        setNotice({ kind: 'error', text: 'Impossible de retirer ce thème.' });
-        setBusy(false);
-        return;
+    try {
+      if (count > 0) {
+        const res = await fetch('/api/admin/articles/themes', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ fromName: themeName, nextName: '' })
+        });
+        if (!res.ok) {
+          setNotice({ kind: 'error', text: 'Impossible de retirer ce thème.' });
+          return;
+        }
+        setArticles((list) => list.map((a) => ((a.category ?? '').trim() === themeName ? { ...a, category: '' } : a)));
       }
-      setArticles((list) => list.map((a) => ((a.category ?? '').trim() === themeName ? { ...a, category: '' } : a)));
+      setCustomThemes((prev) => prev.filter((t) => t !== themeName));
+      if (selectedCat === themeName) setSelectedCat('all');
+      setNotice({ kind: 'ok', text: `Thème « ${themeName} » retiré.` });
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau : le thème n’a pas pu être retiré.' });
+    } finally {
+      setBusy(false);
     }
-    setCustomThemes((prev) => prev.filter((t) => t !== themeName));
-    if (selectedCat === themeName) setSelectedCat('all');
-    setNotice({ kind: 'ok', text: `Thème « ${themeName} » retiré.` });
-    setBusy(false);
   }
 
   async function moveArticleToTheme(articleId: string, nextTheme: string) {
     setMovingArticleId(articleId);
-    const res = await fetch(`/api/admin/articles/${articleId}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ category: nextTheme })
-    });
-    if (res.ok) {
-      setArticles((list) => list.map((a) => (a.id === articleId ? { ...a, category: nextTheme } : a)));
-      setNotice({
-        kind: 'ok',
-        text: nextTheme ? `Article déplacé dans « ${nextTheme} ».` : 'Article déplacé dans « Sans thème ».'
+    try {
+      const res = await fetch(`/api/admin/articles/${articleId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ category: nextTheme })
       });
-    } else {
-      setNotice({ kind: 'error', text: 'Impossible de changer le thème de cet article.' });
+      if (res.ok) {
+        setArticles((list) => list.map((a) => (a.id === articleId ? { ...a, category: nextTheme } : a)));
+        setNotice({
+          kind: 'ok',
+          text: nextTheme ? `Article déplacé dans « ${nextTheme} ».` : 'Article déplacé dans « Sans thème ».'
+        });
+      } else {
+        setNotice({ kind: 'error', text: 'Impossible de changer le thème de cet article.' });
+      }
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau : le thème de l’article n’a pas été modifié.' });
+    } finally {
+      setMovingArticleId(null);
     }
-    setMovingArticleId(null);
   }
 
   function openNewArticle(prefillTheme?: string) {
@@ -215,12 +236,21 @@ export function ArticlesPanel() {
   }
 
   const load = useCallback(async () => {
-    const res = await fetch('/api/admin/articles', { cache: 'no-store' });
-    if (res.ok) {
-      const j = await res.json();
-      setArticles(j.articles ?? []);
+    try {
+      const res = await fetch('/api/admin/articles', { cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        setArticles(j.articles ?? []);
+        setLoadError(null);
+      } else {
+        const j = await res.json().catch(() => ({}));
+        setLoadError(j.error ?? 'Impossible de charger les articles.');
+      }
+    } catch {
+      setLoadError('Erreur réseau : impossible de charger les articles.');
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -230,17 +260,25 @@ export function ArticlesPanel() {
   async function openKnowledgeGaps() {
     setGapsModalOpen(true);
     setGapsBusy(true);
+    setGapsError(null);
     try {
       const res = await fetch('/api/admin/articles/gaps', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setGaps(data.gaps ?? []);
+      } else {
+        const j = await res.json().catch(() => ({}));
+        setGapsError(j.error ?? 'La détection des lacunes a échoué.');
       }
-    } catch {}
-    setGapsBusy(false);
+    } catch {
+      setGapsError('Erreur réseau : la détection des lacunes a échoué.');
+    } finally {
+      setGapsBusy(false);
+    }
   }
 
   async function generateArticleFromGap(gap: { id: string; question: string; suggestedCategory: string }) {
+    setGapDraftError(null);
     setGeneratingGapId(gap.id);
     try {
       const res = await fetch('/api/admin/articles/gaps', {
@@ -248,7 +286,7 @@ export function ArticlesPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ question: gap.question, suggestedCategory: gap.suggestedCategory })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok && data.draft) {
         setGapsModalOpen(false);
         setForm({
@@ -260,40 +298,63 @@ export function ArticlesPanel() {
           content: data.draft.content || ''
         });
         setPreviewTab('edit');
-        setNotice({
-          kind: 'ok',
-          text: 'Brouillon généré par Mistral pour combler cette lacune documentaire. Vérifiez et enregistrez !'
-        });
+        setNotice(
+          data.fallback
+            ? { kind: 'warn', text: 'Gabarit à compléter (l’IA n’a pas répondu). Rédigez la réponse puis enregistrez.' }
+            : {
+                kind: 'ok',
+                text: 'Brouillon généré par l’IA pour combler cette lacune documentaire. Vérifiez et enregistrez !'
+              }
+        );
+      } else {
+        setGapDraftError(data.error ?? 'Le brouillon n’a pas pu être généré.');
       }
-    } catch {}
-    setGeneratingGapId(null);
+    } catch {
+      setGapDraftError('Erreur réseau : le brouillon n’a pas pu être généré.');
+    } finally {
+      setGeneratingGapId(null);
+    }
   }
 
   async function startEdit(id: string) {
     setBusy(true);
-    const res = await fetch(`/api/admin/articles/${id}`, { cache: 'no-store' });
-    if (res.ok) {
-      const j = await res.json();
-      const a = j.article;
-      setForm({
-        id: a.id,
-        title: a.title,
-        category: a.category ?? '',
-        tags: (a.tags ?? []).join(', '),
-        audiences: Array.isArray(a.audiences) && a.audiences.length > 0 ? a.audiences : ['all'],
-        content: a.content
-      });
-      setPreviewTab('edit');
-      setNotice(null);
-    } else {
-      setNotice({ kind: 'error', text: 'Impossible de charger l’article.' });
+    try {
+      const res = await fetch(`/api/admin/articles/${id}`, { cache: 'no-store' });
+      if (res.ok) {
+        const j = await res.json();
+        const a = j.article;
+        setForm({
+          id: a.id,
+          title: a.title,
+          category: a.category ?? '',
+          tags: (a.tags ?? []).join(', '),
+          audiences: Array.isArray(a.audiences) && a.audiences.length > 0 ? a.audiences : ['all'],
+          content: a.content
+        });
+        setPreviewTab('edit');
+        setNotice(null);
+      } else {
+        setNotice({ kind: 'error', text: 'Impossible de charger l’article.' });
+      }
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau : impossible de charger l’article.' });
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   async function save(e: React.FormEvent) {
     e.preventDefault();
     if (!form) return;
+    // Le champ limite la frappe, mais l'IA (FAQ, Structurer) peut dépasser : le serveur
+    // tronquerait alors en silence la fin de l'article.
+    if (form.content.length > MAX_CONTENT) {
+      setNotice({
+        kind: 'error',
+        text: `Contenu trop long (${form.content.length.toLocaleString('fr-FR')} / 12 000 caractères) : raccourcissez-le avant d’enregistrer.`
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     const payload = {
@@ -303,27 +364,35 @@ export function ArticlesPanel() {
       audiences: form.audiences.length > 0 ? form.audiences : ['all'],
       content: form.content
     };
-    const res = await fetch(form.id ? `/api/admin/articles/${form.id}` : '/api/admin/articles', {
-      method: form.id ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const j = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setForm(null);
-      if (j.indexError) {
-        setNotice({ kind: 'warn', text: 'Article enregistré mais non indexé (Mistral indisponible). Réenregistrez-le plus tard.' });
+    try {
+      const res = await fetch(form.id ? `/api/admin/articles/${form.id}` : '/api/admin/articles', {
+        method: form.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setForm(null);
+        if (j.indexError) {
+          setNotice({ kind: 'warn', text: 'Article enregistré mais non indexé (IA indisponible). Utilisez « Réindexer » plus tard.' });
+        } else if (j.article && j.article.indexed === false) {
+          setNotice({ kind: 'warn', text: 'Article enregistré mais non indexé. Utilisez « Réindexer » pour le rendre disponible au bot.' });
+        } else {
+          setNotice({ kind: 'ok', text: 'Article enregistré et indexé avec succès.' });
+        }
+        load();
       } else {
-        setNotice({ kind: 'ok', text: 'Article enregistré et indexé avec succès.' });
+        setNotice({ kind: 'error', text: j.error ?? 'L’enregistrement a échoué.' });
       }
-      load();
-    } else {
-      setNotice({ kind: 'error', text: j.error ?? 'L’enregistrement a échoué.' });
+    } catch {
+      // Le formulaire reste ouvert : le brouillon de l'utilisateur n'est pas perdu.
+      setNotice({ kind: 'error', text: 'Erreur réseau : l’enregistrement a échoué, votre saisie est conservée.' });
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
-  async function runAiAssist(mode: 'improve' | 'faq' | 'tags') {
+  async function runAiAssist(mode: 'improve' | 'generate_faq' | 'extract_tags') {
     if (!form || !form.content.trim() || aiBusy) return;
     setAiBusy(mode);
     try {
@@ -332,19 +401,32 @@ export function ArticlesPanel() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ mode, title: form.title, content: form.content })
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
       if (res.ok) {
+        // Mises à jour fonctionnelles : l'utilisateur a pu continuer à saisir pendant l'appel.
         if (mode === 'improve' && data.result) {
-          setForm({ ...form, content: data.result });
-          setNotice({ kind: 'ok', text: 'Article amélioré et structuré avec succès par l’IA Mistral.' });
-        } else if (mode === 'faq' && data.result) {
-          setForm({ ...form, content: `${form.content.trim()}\n\n---\n\n## ❓ Questions Fréquentes Associées\n\n${data.result}` });
+          setForm((f) => (f ? { ...f, content: data.result } : f));
+          setNotice({ kind: 'ok', text: 'Article amélioré et structuré avec succès par l’IA.' });
+        } else if (mode === 'generate_faq' && data.result) {
+          setForm((f) =>
+            f ? { ...f, content: `${f.content.trim()}\n\n---\n\n## ❓ Questions Fréquentes Associées\n\n${data.result}` } : f
+          );
           setNotice({ kind: 'ok', text: 'FAQ générée et ajoutée à l’article.' });
-        } else if (mode === 'tags') {
-          setForm({
-            ...form,
-            category: data.category || form.category,
-            tags: data.tags ? (form.tags ? `${form.tags}, ${data.tags}` : data.tags) : form.tags
+        } else if (mode === 'extract_tags') {
+          setForm((f) => {
+            if (!f) return f;
+            // Fusion dédupliquée (casse et espaces ignorés) des tags existants et suggérés.
+            const seen = new Set<string>();
+            const merged = `${f.tags},${typeof data.tags === 'string' ? data.tags : ''}`
+              .split(',')
+              .map((t) => t.trim())
+              .filter((t) => {
+                const k = t.toLowerCase();
+                if (!k || seen.has(k)) return false;
+                seen.add(k);
+                return true;
+              });
+            return { ...f, category: data.category || f.category, tags: merged.join(', ') };
           });
           setNotice({ kind: 'ok', text: 'Catégorie et mots-clés suggérés avec succès.' });
         }
@@ -378,8 +460,18 @@ export function ArticlesPanel() {
     }, 50);
   }
 
-  function exportKnowledgeBase() {
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(articles, null, 2));
+  async function exportKnowledgeBase() {
+    // La liste affichée est volontairement légère (sans contenu) : on relit la version complète.
+    let full: unknown[];
+    try {
+      const res = await fetch('/api/admin/articles?full=1', { cache: 'no-store' });
+      if (!res.ok) throw new Error('http');
+      full = (await res.json()).articles ?? [];
+    } catch {
+      setNotice({ kind: 'error', text: 'L’export a échoué : impossible de récupérer le contenu des articles.' });
+      return;
+    }
+    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(full, null, 2));
     const downloadAnchor = document.createElement('a');
     downloadAnchor.setAttribute('href', dataStr);
     downloadAnchor.setAttribute('download', `luminae-knowledge-base-${new Date().toISOString().slice(0, 10)}.json`);
@@ -390,40 +482,78 @@ export function ArticlesPanel() {
 
   async function reindex() {
     setBusy(true);
-    setNotice({ kind: 'ok', text: 'Indexation en cours… (embeddings Mistral)' });
-    const res = await fetch('/api/admin/articles/reindex', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({})
-    });
-    const j = await res.json().catch(() => ({}));
-    if (res.ok) {
-      if (j.indexed === 0 && j.total === 0) {
-        setNotice({ kind: 'ok', text: 'Tous les articles sont déjà indexés.' });
-      } else if (j.failed > 0) {
-        setNotice({ kind: 'warn', text: `${j.indexed} indexé(s), ${j.failed} en échec (Mistral). Réessayez plus tard.` });
+    setNotice({ kind: 'ok', text: 'Indexation en cours… (embeddings IA)' });
+    try {
+      const res = await fetch('/api/admin/articles/reindex', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        if (j.indexed === 0 && j.total === 0) {
+          setNotice({ kind: 'ok', text: 'Tous les articles sont déjà indexés.' });
+        } else if (j.failed > 0) {
+          setNotice({ kind: 'warn', text: `${j.indexed} indexé(s), ${j.failed} en échec (IA). Réessayez plus tard.` });
+        } else {
+          setNotice({ kind: 'ok', text: `${j.indexed} article(s) indexé(s) pour la recherche sémantique.` });
+        }
+        load();
       } else {
-        setNotice({ kind: 'ok', text: `${j.indexed} article(s) indexé(s) pour la recherche sémantique.` });
+        setNotice({ kind: 'error', text: j.error ?? 'La réindexation a échoué.' });
       }
-      load();
-    } else {
-      setNotice({ kind: 'error', text: j.error ?? 'La réindexation a échoué.' });
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau : la réindexation a échoué.' });
+    } finally {
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   async function remove(id: string) {
-    const res = await fetch(`/api/admin/articles/${id}`, { method: 'DELETE' });
-    if (res.ok) {
-      setArticles((list) => list.filter((a) => a.id !== id));
-      setNotice({ kind: 'ok', text: 'Article supprimé.' });
-    } else {
-      setNotice({ kind: 'error', text: 'La suppression a échoué.' });
+    const title = articles.find((a) => a.id === id)?.title ?? 'cet article';
+    if (!window.confirm(`Supprimer définitivement « ${title} » ? Cette suppression est physique et irréversible.`)) {
+      return;
     }
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/admin/articles/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setArticles((list) => list.filter((a) => a.id !== id));
+        setNotice({ kind: 'ok', text: 'Article supprimé.' });
+      } else {
+        setNotice({ kind: 'error', text: 'La suppression a échoué.' });
+      }
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau : la suppression a échoué.' });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  /** Message de bilan d'un import : reflète les échecs d'indexation, d'insertion et le plafonnement. */
+  function importSummary(j: any, sent: number, suffix = ''): { kind: 'ok' | 'warn' | 'error'; text: string } {
+    const count = Number(j.count) || 0;
+    const failedIndex = Number(j.failedIndex) || 0;
+    const notInserted = Math.max(0, Math.min(sent, Number(j.max) || sent) - count);
+    const parts = [`${count} importé(s)${suffix}`];
+    if (failedIndex > 0) parts.push(`${failedIndex} non indexé(s) — utilisez « Réindexer »`);
+    if (notInserted > 0) parts.push(`${notInserted} non enregistré(s)`);
+    if (j.truncated) parts.push(`import plafonné à ${j.max} articles sur ${j.detected} détectés`);
+    const detail = Array.isArray(j.errors) && j.errors.length > 0 ? ` (${j.errors[0]})` : '';
+    const problem = failedIndex > 0 || notInserted > 0 || j.truncated;
+    return {
+      kind: count === 0 && problem ? 'error' : problem ? 'warn' : 'ok',
+      text: `${parts.join(', ')}.${problem ? detail : ''}`
+    };
   }
 
   // ── Traitement du fichier importé ──────────────────────────────────────────
   async function processFile(file: File) {
+    // Même filtre que le sélecteur de fichiers : le glisser-déposer l'ignorait.
+    if (!/\.(md|json|csv|tsv|txt)$/i.test(file.name)) {
+      setNotice({ kind: 'error', text: 'Format non pris en charge : utilisez un fichier .md, .json, .csv, .tsv ou .txt.' });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     try {
@@ -439,6 +569,12 @@ export function ArticlesPanel() {
       });
       const j = await res.json();
       if (res.ok && j.articles && j.articles.length > 0) {
+        if (j.truncated) {
+          setNotice({
+            kind: 'warn',
+            text: `${j.detected} articles détectés : seuls les ${j.max} premiers seront importés.`
+          });
+        }
         setImporter({
           stage: 'preview',
           fileName: file.name,
@@ -457,6 +593,14 @@ export function ArticlesPanel() {
 
   async function executeImport() {
     if (!importer || importer.articles.length === 0) return;
+    if (
+      importer.mode === 'replace' &&
+      !window.confirm(
+        `Remplacer toute la base ? Les ${articles.length} article(s) existant(s) seront supprimés définitivement avant l’import de ${importer.articles.length} nouvel(s) article(s).`
+      )
+    ) {
+      return;
+    }
     setBusy(true);
     setImporter({ ...importer, stage: 'importing' });
     try {
@@ -471,10 +615,7 @@ export function ArticlesPanel() {
       });
       const j = await res.json();
       if (res.ok) {
-        setNotice({
-          kind: 'ok',
-          text: `${j.count} articles importés avec succès (${j.indexed} indexés pour la recherche sémantique).`
-        });
+        setNotice(importSummary(j, importer.articles.length, ` (${j.indexed} indexé(s))`));
         setImporter(null);
         load();
       } else {
@@ -527,10 +668,7 @@ export function ArticlesPanel() {
       });
       const j = await res.json();
       if (res.ok) {
-        setNotice({
-          kind: 'ok',
-          text: `${j.count} articles importés et indexés depuis le web !`
-        });
+        setNotice(importSummary(j, urlResults.length, ' depuis le web'));
         setUrlModalOpen(false);
         setUrlResults(null);
         setUrlInput('');
@@ -665,14 +803,14 @@ export function ArticlesPanel() {
             </div>
           </div>
 
-          {/* Assistant IA Mistral pour la rédaction */}
+          {/* Assistant IA pour la rédaction */}
           <div className="rounded-lg border border-mist-200 bg-mist-50 p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <span className="flex h-6 w-6 items-center justify-center rounded-lg bg-aurora-100 text-aurora-600">
                   <Icon name="sparkles" className="h-3.5 w-3.5" />
                 </span>
-                <span className="text-ui font-semibold text-ink">Assistant IA Mistral</span>
+                <span className="text-ui font-semibold text-ink">Assistant IA</span>
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -689,19 +827,19 @@ export function ArticlesPanel() {
                   type="button"
                   size="sm"
                   disabled={!form.content.trim() || aiBusy !== null}
-                  loading={aiBusy === 'faq'}
-                  onClick={() => runAiAssist('faq')}
+                  loading={aiBusy === 'generate_faq'}
+                  onClick={() => runAiAssist('generate_faq')}
                 >
-                  {aiBusy === 'faq' ? 'Génération…' : 'Générer FAQ associée'}
+                  {aiBusy === 'generate_faq' ? 'Génération…' : 'Générer FAQ associée'}
                 </Button>
                 <Button
                   type="button"
                   size="sm"
                   disabled={!form.content.trim() || aiBusy !== null}
-                  loading={aiBusy === 'tags'}
-                  onClick={() => runAiAssist('tags')}
+                  loading={aiBusy === 'extract_tags'}
+                  onClick={() => runAiAssist('extract_tags')}
                 >
-                  {aiBusy === 'tags' ? 'Analyse…' : 'Suggérer Catégorie & Tags'}
+                  {aiBusy === 'extract_tags' ? 'Analyse…' : 'Suggérer Catégorie & Tags'}
                 </Button>
               </div>
             </div>
@@ -818,8 +956,17 @@ export function ArticlesPanel() {
                   value={form.content}
                   onChange={(e) => setForm({ ...form, content: e.target.value })}
                   placeholder="Rédigez ici le contenu de l'article en Markdown..."
+                  maxLength={MAX_CONTENT}
                   required
                 />
+                <p
+                  className={cn(
+                    'mt-1 text-right text-2xs',
+                    form.content.length > MAX_CONTENT ? 'font-semibold text-coral-600' : 'text-ink-600'
+                  )}
+                >
+                  {form.content.length.toLocaleString('fr-FR')} / 12 000
+                </p>
               </div>
             ) : (
               <div className="min-h-[320px] space-y-2.5 rounded-lg border border-mist-300 bg-white p-5 text-xs leading-relaxed text-ink">
@@ -1387,7 +1534,26 @@ export function ArticlesPanel() {
 
           {loading && <SkeletonList count={4} />}
 
-          {!loading && articles.length === 0 && (
+          {!loading && loadError && (
+            <EmptyState
+              icon={<Icon name="alert" className="h-5 w-5" />}
+              title="Chargement impossible"
+              description={loadError}
+              action={
+                <Button
+                  size="sm"
+                  onClick={() => {
+                    setLoading(true);
+                    load();
+                  }}
+                >
+                  Réessayer
+                </Button>
+              }
+            />
+          )}
+
+          {!loading && !loadError && articles.length === 0 && (
             <EmptyState
               icon={<Icon name="knowledge" className="h-5 w-5" />}
               title="Aucun article pour l'instant"
@@ -1490,7 +1656,7 @@ export function ArticlesPanel() {
                 <div>
                   <h3 className="text-sm font-semibold text-ink">Importer depuis un site web ou une FAQ existante</h3>
                   <p className="text-xs text-ink-500">
-                    Luminae récupère la page, puis l’IA (Mistral) la découpe en articles à relire avant publication.
+                    Luminae récupère la page, puis l’IA la découpe en articles à relire avant publication.
                   </p>
                 </div>
               </div>
@@ -1583,8 +1749,20 @@ export function ArticlesPanel() {
               </IconButton>
             </div>
 
+            {gapDraftError && !gapsBusy && (
+              <p role="alert" className="mb-2 rounded-lg border border-coral-300 bg-coral-50 px-3 py-2 text-xs font-medium text-coral-600">
+                {gapDraftError}
+              </p>
+            )}
             {gapsBusy ? (
               <SkeletonList count={3} />
+            ) : gapsError ? (
+              <div className="space-y-2 rounded-xl border border-coral-300 bg-coral-50 p-6 text-center">
+                <p className="text-ui font-semibold text-coral-600">{gapsError}</p>
+                <Button type="button" size="sm" onClick={openKnowledgeGaps}>
+                  Réessayer
+                </Button>
+              </div>
             ) : gaps.length === 0 ? (
               <div className="space-y-1.5 rounded-xl border border-lagoon-200/80 bg-lagoon-50 p-6 text-center">
                 <span className="mx-auto flex h-8 w-8 items-center justify-center rounded-lg bg-white/80 text-lagoon-700 shadow-card">

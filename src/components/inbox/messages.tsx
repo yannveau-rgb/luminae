@@ -461,10 +461,12 @@ export function MessageRow({
               title={
                 readByVisitor
                   ? 'Lu par le correspondant (visible uniquement par vous)'
-                  : 'Envoyé au correspondant'
+                  : m.id.startsWith('tmp-')
+                    ? 'Envoi en cours'
+                    : 'Envoyé au correspondant'
               }
             >
-              {readByVisitor ? '✓✓ Lu' : '✓ Envoyé'}
+              {m.id.startsWith('tmp-') ? 'Envoi…' : readByVisitor ? '✓✓ Lu' : '✓ Envoyé'}
             </span>
           )}
           {isAgent && m.edited_at && (

@@ -4,7 +4,7 @@ import { origineEtrangere } from '@/lib/csrf';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
-import { parseKnowledgeFile, type ParsedArticle } from '@/lib/knowledge-importer';
+import { normalizeAudiences, parseKnowledgeFile, type ParsedArticle } from '@/lib/knowledge-importer';
 
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
@@ -45,7 +45,9 @@ export async function POST(req: Request) {
     if (parsedArticles.length === 0) {
       return NextResponse.json({ error: 'Aucun article n’a pu être extrait de ce document.' }, { status: 400 });
     }
-    if (parsedArticles.length > MAX_IMPORT_ARTICLES) {
+    const detectedCount = parsedArticles.length;
+    const truncated = detectedCount > MAX_IMPORT_ARTICLES;
+    if (truncated) {
       parsedArticles = parsedArticles.slice(0, MAX_IMPORT_ARTICLES);
     }
 
@@ -54,6 +56,9 @@ export async function POST(req: Request) {
       return NextResponse.json({
         success: true,
         count: parsedArticles.length,
+        detected: detectedCount,
+        truncated,
+        max: MAX_IMPORT_ARTICLES,
         articles: parsedArticles
       });
     }
@@ -65,7 +70,12 @@ export async function POST(req: Request) {
       // Suppression de tous les anciens articles pour remplacement intégral
       const { error: delErr } = await db.from('articles').delete().neq('id', '00000000-0000-0000-0000-000000000000');
       if (delErr) {
-        console.warn('[import] Erreur lors de la suppression des anciens articles:', delErr.message);
+        // Ne rien insérer : on cumulerait anciens et nouveaux articles au lieu de remplacer.
+        console.error('[import] Erreur lors de la suppression des anciens articles:', delErr.message);
+        return NextResponse.json(
+          { error: 'La suppression des anciens articles a échoué : rien n’a été importé.' },
+          { status: 500 }
+        );
       }
     }
 
@@ -79,6 +89,8 @@ export async function POST(req: Request) {
       const content = item.content.slice(0, 12000);
       const category = (item.category || 'Général').slice(0, 80);
       const tags = (item.tags || []).slice(0, 10);
+      // Les articles reviennent du client (aperçu) : on re-valide les profils côté serveur.
+      const audiences = normalizeAudiences(item.audiences);
 
       // Calcul de l'embedding Mistral
       let embedding: number[] | null = null;
@@ -92,18 +104,20 @@ export async function POST(req: Request) {
         }
       }
 
-      const { data: inserted, error: insErr } = await db
+      const basePayload = { title, content, category, tags, embedding, created_by: admin.id };
+      let { data: inserted, error: insErr } = await db
         .from('articles')
-        .insert({
-          title,
-          content,
-          category,
-          tags,
-          embedding,
-          created_by: admin.id
-        })
+        .insert((audiences ? { ...basePayload, audiences } : basePayload) as any)
         .select('id, title, category')
         .single();
+      // Base antérieure à la migration 0020 (pas de colonne audiences) : on importe sans profils.
+      if (insErr && audiences && /column|audiences|schema cache/i.test(insErr.message)) {
+        ({ data: inserted, error: insErr } = await db
+          .from('articles')
+          .insert(basePayload as any)
+          .select('id, title, category')
+          .single());
+      }
 
       if (insErr) {
         errors.push(`Erreur insertion '${title}': ${insErr.message}`);
@@ -117,6 +131,9 @@ export async function POST(req: Request) {
       count: insertedArticles.length,
       indexed: indexedCount,
       failedIndex: failedIndexCount,
+      detected: detectedCount,
+      truncated,
+      max: MAX_IMPORT_ARTICLES,
       errors: errors.slice(0, 5)
     });
   } catch (err) {

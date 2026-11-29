@@ -25,7 +25,10 @@ export async function POST(req: Request) {
 
   try {
     const body = await req.json();
-    const { mode, title, content } = body;
+    const { title, content } = body;
+    // Alias « faq » / « tags » : anciens noms envoyés par le client, conservés pour rester compatible.
+    const MODE_ALIASES: Record<string, string> = { faq: 'generate_faq', tags: 'extract_tags' };
+    const mode: unknown = typeof body.mode === 'string' ? (MODE_ALIASES[body.mode] ?? body.mode) : body.mode;
 
     if (!content || typeof content !== 'string') {
       return NextResponse.json({ error: 'Contenu manquant' }, { status: 400 });

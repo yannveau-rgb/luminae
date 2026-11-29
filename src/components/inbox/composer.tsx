@@ -13,6 +13,7 @@ import { VideoClipButton } from './video-clip-button';
 import { cn } from '@/lib/utils';
 import { decodeCannedContent, type CannedMediaItem } from '@/lib/canned-format';
 import { sanitizeHtml } from '@/lib/sanitize';
+import { formatTicketRef } from '@/lib/support-helpers';
 import type { CannedResponse } from '@/lib/types';
 
 type EnrichedCanned = CannedResponse & { media?: CannedMediaItem[] };
@@ -40,6 +41,8 @@ interface ComposerProps {
   visitorEmail?: string | null;
   visitorCompany?: string | null;
   visitorPageUrl?: string | null;
+  /** Numéro de ticket (affiché à l'écran) : sert à la variable {{ticket}}. */
+  ticketNumber?: number | null;
   agentName: string;
   noteMode: boolean;
   onToggleNoteMode?: (note: boolean) => void;
@@ -82,6 +85,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     visitorEmail,
     visitorCompany,
     visitorPageUrl,
+    ticketNumber,
     agentName,
     noteMode,
     onToggleNoteMode,
@@ -142,6 +146,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       .then((j) => j && setCanned(j.canned ?? []))
       .catch(() => {});
   }, []);
+
+  // Conversation courante, lue après un `await` : un upload lancé dans A et
+  // terminé après passage à B ne doit pas ajouter sa pièce jointe à B.
+  const currentConvRef = useRef(conversationId);
+  useEffect(() => {
+    currentConvRef.current = conversationId;
+  }, [conversationId]);
 
   // Restauration / isolation du brouillon par conversation (empêche toute fuite entre deux tickets).
   useEffect(() => {
@@ -220,8 +231,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         }
       }
       syncEmpty();
+      // Sans cela, un texte inséré (Copilot, dictée, extrait) était perdu au
+      // changement de conversation faute de brouillon enregistré.
+      saveDraft(el.innerHTML, (el.textContent ?? '').trim().length);
     },
-    [syncEmpty]
+    [syncEmpty, saveDraft]
   );
 
   const stopRecording = useCallback(() => {
@@ -363,7 +377,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const resolvedHtml = resolveVariables(decoded.html, {
       contact: visitorName || 'vous',
       agent: agentName || '',
-      ticket: `#LUM-${conversationId.slice(0, 6).toUpperCase()}`,
+      // Même référence que l'écran ; ancienne forme seulement sans numéro.
+      ticket:
+        typeof ticketNumber === 'number' && ticketNumber > 0
+          ? formatTicketRef(ticketNumber, conversationId)
+          : `#LUM-${conversationId.slice(0, 6).toUpperCase()}`,
       email: visitorEmail || '',
       entreprise: visitorCompany || '',
       page: visitorPageUrl || ''
@@ -457,19 +475,24 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     if (list.length === 0) return;
     setUploading(true);
     setUploadError(null);
+    const startedFor = conversationId;
     for (const file of list) {
+      if (currentConvRef.current !== startedFor) break;
       const fd = new FormData();
       fd.append('file', file);
-      fd.append('conversationId', conversationId);
+      fd.append('conversationId', startedFor);
       try {
         const res = await fetch('/api/agent/attachments', { method: 'POST', body: fd });
         const j = await res.json();
+        // Résultat ignoré si l'agent a changé de conversation entre-temps.
+        if (currentConvRef.current !== startedFor) break;
         if (res.ok && j.attachment) {
           setAttachments((a) => [...a, j.attachment]);
         } else {
           setUploadError(j.error ?? `Échec de l'envoi de ${file.name}`);
         }
       } catch {
+        if (currentConvRef.current !== startedFor) break;
         setUploadError(`Erreur réseau lors de l'envoi de ${file.name}`);
       }
     }
@@ -588,7 +611,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       submit(true);
       return;
     }
-    if (e.key === 'Enter' && !e.shiftKey) {
+    // Pendant une composition IME, Entrée valide la saisie du clavier : ne pas envoyer.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       submit(false);
     }

@@ -8,19 +8,22 @@ import { embedText } from '@/lib/mistral';
 export const maxDuration = 60;
 
 /** GET /api/admin/articles — liste des articles + statut d'indexation. */
-export async function GET() {
+export async function GET(req: Request) {
   try {
     await requireAgent('admin');
     const db = supabaseAdmin();
+    // `?full=1` inclut le contenu (export) ; par défaut la liste reste légère.
+    const full = new URL(req.url).searchParams.get('full') === '1';
+    const base = full ? 'id, title, content, category, tags' : 'id, title, category, tags';
     const withAud = await db
       .from('articles')
-      .select('id, title, category, tags, audiences, created_at, updated_at')
+      .select(`${base}, audiences, created_at, updated_at`)
       .order('updated_at', { ascending: false });
     const articles = withAud.error
       ? (
           await db
             .from('articles')
-            .select('id, title, category, tags, created_at, updated_at')
+            .select(`${base}, created_at, updated_at`)
             .order('updated_at', { ascending: false })
         ).data
       : withAud.data;

@@ -81,11 +81,30 @@ export async function retrieveContext(
         rows = fallbackRes.data ?? [];
       }
 
-      if (allowedAudiences && allowedAudiences.length > 0 && rows) {
+      if (allowedAudiences && allowedAudiences.length > 0 && rows && rows.length > 0) {
+        // Ces RPC ne renvoient pas `audiences` : sans relecture, le filtre laisserait tout passer
+        // (articles réservés compris). On relit donc la colonne et on échoue en fermé.
+        const ids = rows.map((r) => r.id);
+        const audRes = await db.from('articles').select('id, audiences').in('id', ids);
+        const columnMissing = !!audRes.error && /audiences|column|schema cache/i.test(audRes.error.message);
+        if (audRes.error && !columnMissing) {
+          console.error('[rag] relecture des audiences impossible — résultats écartés', audRes.error.message);
+          return [];
+        }
+        // Sans la colonne (base antérieure à la migration 0020), aucun article n'est
+        // réservé : on garde les résultats au lieu de faire escalader toutes les questions.
+        const audById = new Map<string, unknown>(
+          columnMissing ? [] : (audRes.data ?? []).map((r: any) => [r.id, r.audiences])
+        );
         const allowedSet = new Set(allowedAudiences);
-        rows = rows.filter((r) => {
-          if (!Array.isArray(r.audiences) || r.audiences.length === 0) return true;
-          return r.audiences.some((a: string) => allowedSet.has(a));
+        if (!columnMissing) rows = rows.filter((r) => {
+          // Article introuvable à la relecture : on l'écarte plutôt que de le laisser passer.
+          if (!audById.has(r.id)) return false;
+          const aud = audById.get(r.id);
+          // Recouvrement comme `match_articles_scoped` ; un tableau vide (normalement impossible,
+          // la colonne vaut ['all'] par défaut) est traité comme commun, comme dans la liste admin.
+          if (!Array.isArray(aud) || aud.length === 0) return true;
+          return aud.some((a: string) => allowedSet.has(a));
         });
       }
     }

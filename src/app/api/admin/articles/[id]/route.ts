@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
@@ -55,11 +56,11 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
   }
   try {
-    await requireAgent('admin');
+    const admin = await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
     const db = supabaseAdmin();
 
-    const { data: current } = await db.from('articles').select('id, title, content').eq('id', (await params).id).maybeSingle();
+    const { data: current } = await db.from('articles').select('id, title, content, embedding').eq('id', (await params).id).maybeSingle();
     if (!current) return NextResponse.json({ error: 'Article introuvable.' }, { status: 404 });
 
     const patch: {
@@ -93,6 +94,9 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       (patch.title !== undefined && patch.title !== current.title) ||
       (patch.content !== undefined && patch.content !== current.content);
     if (textChanged) {
+      // Un ré-embedding est un appel IA payant : même quota que la création.
+      const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
+      if (limited) return limited;
       try {
         patch.embedding = await embedText(`${patch.title ?? current.title}\n\n${patch.content ?? current.content}`);
       } catch (e) {
@@ -118,7 +122,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         .single();
     }
     if (res.error) throw new Error(res.error.message);
-    return NextResponse.json({ article: { ...(res.data as any), indexed: patch.embedding !== null }, indexError });
+    return NextResponse.json({ article: { ...(res.data as any), indexed: patch.embedding !== undefined ? patch.embedding !== null : !!(current as any).embedding }, indexError });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[admin/articles]', err);

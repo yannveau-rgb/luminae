@@ -228,27 +228,38 @@ export function CannedPanel({
       })),
       visibility: form.visibility
     };
-    const res = await fetch(form.id ? `/api/agent/canned/${form.id}` : '/api/agent/canned', {
-      method: form.id ? 'PATCH' : 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    });
-    const j = await res.json().catch(() => ({}));
-    if (res.ok) {
-      setForm(null);
-      load();
-    } else {
-      setError(j.error ?? 'L’enregistrement a échoué.');
+    try {
+      const res = await fetch(form.id ? `/api/agent/canned/${form.id}` : '/api/agent/canned', {
+        method: form.id ? 'PATCH' : 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setForm(null);
+        load();
+      } else {
+        setError(j.error ?? 'L’enregistrement a échoué.');
+      }
+    } catch {
+      setError('Erreur réseau : l’enregistrement a échoué.');
+    } finally {
+      // Sans finally, une erreur réseau laissait le bouton bloqué sur « busy ».
+      setBusy(false);
     }
-    setBusy(false);
   }
 
   async function remove(id: string) {
-    const res = await fetch(`/api/agent/canned/${id}`, { method: 'DELETE' });
-    if (res.ok) {
-      setItems((list) => list.filter((c) => c.id !== id));
-    } else {
-      setError('La suppression a échoué.');
+    if (!window.confirm('Supprimer cette réponse prédéfinie ? Cette action est définitive.')) return;
+    try {
+      const res = await fetch(`/api/agent/canned/${id}`, { method: 'DELETE' });
+      if (res.ok) {
+        setItems((list) => list.filter((c) => c.id !== id));
+      } else {
+        setError('La suppression a échoué.');
+      }
+    } catch {
+      setError('Erreur réseau : la suppression a échoué.');
     }
   }
 

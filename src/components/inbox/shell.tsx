@@ -165,6 +165,11 @@ export function InboxShell({
   const [searchQuery, setSearchQuery] = useState('');
   const [items, setItems] = useState<InboxItem[]>([]);
   const [loading, setLoading] = useState(true);
+  // Dernier état connu des conversations ouvertes : sous l'onglet « Résolues »,
+  // `items` ne contient que les résolues, or les compteurs (segments, badge
+  // « Attente », non-lus) doivent toujours refléter les ouvertes.
+  const [openItems, setOpenItems] = useState<InboxItem[]>([]);
+  const [loadError, setLoadError] = useState(false);
   const [inboxRealtimeOk, setInboxRealtimeOk] = useState(false);
   const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all');
   const [quickView, setQuickView] = useState<'all' | 'urgent' | 'email' | 'snoozed'>('all');
@@ -309,13 +314,35 @@ export function InboxShell({
   }
 
   const load = useCallback(async (resolved: boolean) => {
-    const res = await fetch(`/api/agent/inbox${resolved ? '?resolved=1' : ''}`, { cache: 'no-store' });
-    if (res.ok) {
-      const j = await res.json();
-      const next = j.conversations ?? [];
-      setItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+    // Une erreur ne doit jamais passer pour une boîte vide : on garde la liste
+    // précédente et on lève un indicateur d'erreur avec « Réessayer ».
+    const fetchList = async (wantResolved: boolean): Promise<InboxItem[] | null> => {
+      const r = await fetch(`/api/agent/inbox${wantResolved ? '?resolved=1' : ''}`, { cache: 'no-store' });
+      if (!r.ok) return null;
+      const j = await r.json();
+      return (j.conversations ?? []) as InboxItem[];
+    };
+    try {
+      const next = await fetchList(resolved);
+      if (next === null) {
+        setLoadError(true);
+      } else {
+        setLoadError(false);
+        setItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        if (!resolved) setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+      }
+      if (resolved) {
+        // Compteurs des ouvertes : rafraîchis à chaque rechargement de l'onglet
+        // « Résolues » (déclenché par Realtime / filet de sécurité, pas en boucle).
+        const open = await fetchList(false).catch(() => null);
+        if (open) setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(open) ? prev : open));
+      }
+    } catch (err) {
+      console.error('[inbox] load error', err);
+      setLoadError(true);
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   const loadNotifs = useCallback(async () => {
@@ -573,15 +600,15 @@ export function InboxShell({
 
   // Compteurs pour chaque segment (uniquement sur les dossiers ouverts)
   const counts = useMemo(() => {
-    const openItems = items.filter((i) => i.status !== 'resolved');
+    const open = openItems.filter((i) => i.status !== 'resolved');
     return {
-      all: openItems.length,
-      mine: openItems.filter((i) => i.assigned_agent_id === agent.id).length,
-      waiting: openItems.filter((i) => i.status === 'waiting').length,
-      bot: openItems.filter((i) => i.status === 'bot').length,
-      unreadTotal: openItems.reduce((acc, i) => acc + (i.unread_count || 0), 0)
+      all: open.length,
+      mine: open.filter((i) => i.assigned_agent_id === agent.id).length,
+      waiting: open.filter((i) => i.status === 'waiting').length,
+      bot: open.filter((i) => i.status === 'bot').length,
+      unreadTotal: open.reduce((acc, i) => acc + (i.unread_count || 0), 0)
     };
-  }, [items, agent.id]);
+  }, [openItems, agent.id]);
 
   // Raccourcis clavier (j/k et flèches pour changer de conversation)
   useEffect(() => {
@@ -970,7 +997,20 @@ export function InboxShell({
               <ul className="flex-1 divide-y divide-mist-200/70 overflow-y-auto overscroll-contain" aria-label="Liste des conversations">
                 {loading && <ListSkeleton />}
 
-                {!loading && filteredItems.length === 0 && (
+                {!loading && loadError && (
+                  <li role="alert" className="flex flex-col items-center px-6 py-6 text-center">
+                    <p className="text-ui font-semibold text-coral-600">Impossible de charger les conversations.</p>
+                    <button
+                      type="button"
+                      onClick={() => load(tab === 'resolved')}
+                      className="mt-2 text-xs font-medium text-lagoon-600 hover:underline"
+                    >
+                      Réessayer
+                    </button>
+                  </li>
+                )}
+
+                {!loading && !loadError && filteredItems.length === 0 && (
                   <ListEmpty
                     searching={Boolean(searchQuery.trim())}
                     tab={tab}

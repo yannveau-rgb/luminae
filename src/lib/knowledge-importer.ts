@@ -5,6 +5,27 @@ export interface ParsedArticle {
   content: string;
   category: string;
   tags: string[];
+  /** Profils autorisés, conservés lors d'un aller-retour export → import. */
+  audiences?: string[];
+}
+
+const KNOWN_AUDIENCES = ['all', 'visiteur', 'candidat', 'intervenant', 'gestionnaire'];
+
+/**
+ * Ne garde que des profils connus. Renvoie undefined si rien n'est exploitable :
+ * l'appelant applique alors le défaut de la base.
+ */
+export function normalizeAudiences(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const list = Array.from(
+    new Set(
+      value
+        .filter((x): x is string => typeof x === 'string')
+        .map((x) => x.trim().toLowerCase())
+        .filter((x) => KNOWN_AUDIENCES.includes(x))
+    )
+  );
+  return list.length > 0 ? list : undefined;
 }
 
 /**
@@ -46,7 +67,9 @@ export function parseJsonKnowledge(raw: string): ParsedArticle[] {
     }
 
     if (title && content) {
-      results.push({ title, content, category, tags });
+      // Sans cela, un article réservé exporté puis réimporté devenait public (défaut ['all']).
+      const audiences = normalizeAudiences(obj.audiences ?? obj.profils);
+      results.push({ title, content, category, tags, ...(audiences ? { audiences } : {}) });
     }
   }
 

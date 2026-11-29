@@ -58,7 +58,8 @@ export async function POST(req: Request) {
     const safeHtml = rawHtml ? sanitizeHtml(rawHtml).slice(0, 8000) : '';
     const text = (safeHtml ? htmlToText(safeHtml) : (content ?? '').toString().trim()).slice(0, 4000);
     const expectedPrefix = conversationId ? `conversations/${conversationId}/` : '';
-    const files = (Array.isArray(attachments) ? attachments : [])
+    const requestedFiles = Array.isArray(attachments) ? attachments : [];
+    const files = requestedFiles
       .filter(
         (a) =>
           a &&
@@ -68,6 +69,18 @@ export async function POST(req: Request) {
           !a.storage_path.includes('..')
       )
       .slice(0, 10);
+
+    // Une pièce jointe écartée (autre conversation, chemin invalide, au-delà de
+    // 10) ne doit pas disparaître en silence : l'agent croirait l'avoir envoyée.
+    if (requestedFiles.length > files.length) {
+      return NextResponse.json(
+        {
+          error:
+            'Certaines pièces jointes ne peuvent pas être envoyées (elles appartiennent à une autre conversation ou dépassent la limite de 10). Retirez-les puis réessayez.'
+        },
+        { status: 400 }
+      );
+    }
 
     // Un message doit avoir du texte OU au moins une pièce jointe.
     if (!conversationId || (!text && files.length === 0)) {

@@ -238,6 +238,8 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       {
+        // Le client distingue ainsi un vrai brouillon IA d'un simple gabarit à compléter.
+        fallback: true,
         draft: {
           title: question,
           category: suggestedCategory,

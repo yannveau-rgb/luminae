@@ -35,6 +35,8 @@ export async function GET(req: Request) {
         .in('conversation_id', convIds)
         .is('deleted_at', null)
         .neq('internal_note', true)
+        // Les messages système (« Page consultée… ») ne font pas un aperçu utile.
+        .neq('sender', 'system')
         .order('created_at', { ascending: false })
         .limit(Math.max(1000, convIds.length * 10))
     ]);
@@ -50,7 +52,7 @@ export async function GET(req: Request) {
     // Dernier message « visible » par conversation (les notes internes ne comptent pas).
     const lastMessage = new Map<string, (typeof msgs extends (infer T)[] | null ? T : never)>();
     for (const m of msgs ?? []) {
-      if (m.internal_note) continue;
+      if (m.internal_note || m.sender === 'system') continue;
       if (!lastMessage.has(m.conversation_id)) lastMessage.set(m.conversation_id, m);
     }
 
@@ -66,6 +68,8 @@ export async function GET(req: Request) {
             .eq('conversation_id', cid)
             .is('deleted_at', null)
             .neq('internal_note', true)
+            // Les messages système (« Page consultée… ») ne font pas un aperçu utile.
+            .neq('sender', 'system')
             .order('created_at', { ascending: false })
             .limit(1)
             .maybeSingle()
