@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { AuthError, requireAdmin } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { normalizeProfileKey } from '@/lib/profiles';
@@ -14,7 +14,7 @@ export const dynamic = 'force-dynamic';
  */
 export async function GET(req: Request) {
   try {
-    await requireAgent();
+    await requireAdmin();
     const { searchParams } = new URL(req.url);
     const q = (searchParams.get('q') ?? '').trim().toLowerCase();
     const profileFilter = (searchParams.get('profile') ?? 'all').trim().toLowerCase();
@@ -99,7 +99,7 @@ export async function PATCH(req: Request) {
     if (origineEtrangere(req)) {
       return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
     }
-    await requireAgent();
+    await requireAdmin();
     const body = await req.json().catch(() => null);
     const id = typeof body?.id === 'string' ? body.id : '';
     if (!isUuid(id)) {

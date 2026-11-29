@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 import { parseKnowledgeFile, type ParsedArticle } from '@/lib/knowledge-importer';
@@ -7,13 +9,20 @@ import { parseKnowledgeFile, type ParsedArticle } from '@/lib/knowledge-importer
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
 
+const MAX_IMPORT_ARTICLES = 100;
+
 /**
  * POST /api/admin/articles/import
  * Importation et conversion automatique d'un document complet (.md, .json, .csv, .txt) en articles RAG.
  */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const admin = await requireAgent('admin');
+    const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
+    if (limited) return limited;
     const body = await req.json().catch(() => ({}));
     const { action, rawContent, fileName, mode, articles: directArticles } = body as {
       action: 'preview' | 'import';
@@ -35,6 +44,9 @@ export async function POST(req: Request) {
 
     if (parsedArticles.length === 0) {
       return NextResponse.json({ error: 'Aucun article n’a pu être extrait de ce document.' }, { status: 400 });
+    }
+    if (parsedArticles.length > MAX_IMPORT_ARTICLES) {
+      parsedArticles = parsedArticles.slice(0, MAX_IMPORT_ARTICLES);
     }
 
     // Action 1 : Prévisualisation des articles détectés

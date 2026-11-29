@@ -267,10 +267,16 @@
     '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>';
   launcher.innerHTML = ICON_CHAT;
 
+  function sendVisibility(open) {
+    try {
+      frame.contentWindow.postMessage({ type: 'luminae:visibility', open: Boolean(open) }, expectedOrigin);
+    } catch (e) {}
+  }
+
   function sendInit() {
     try {
       frame.contentWindow.postMessage(
-        { type: 'luminae:init', href: window.location.href, title: document.title },
+        { type: 'luminae:init', href: window.location.href, title: document.title, open: isOpen },
         expectedOrigin
       );
     } catch (e) {}
@@ -322,6 +328,7 @@
     launcher.classList.toggle('luminae-launcher-open', isOpen);
     launcher.innerHTML = isOpen ? ICON_CLOSE : ICON_CHAT;
     launcher.setAttribute('aria-label', isOpen ? 'Fermer le chat' : 'Ouvrir le chat');
+    sendVisibility(isOpen);
     if (isOpen) {
       sendInit();
       sendNavigation(window.location.href, document.title);
@@ -364,7 +371,7 @@
 
   function isSensitiveDomField(el) {
     var type = (el.getAttribute('type') || '').toLowerCase();
-    if (type === 'password' || type === 'hidden') return true;
+    if (type === 'password' || type === 'hidden' || type === 'email' || type === 'tel') return true;
     var ident = (
       (el.id || '') +
       ' ' +
@@ -374,7 +381,7 @@
       ' ' +
       (el.getAttribute('placeholder') || '')
     ).toLowerCase();
-    return /password|passwd|pwd|secret|card|cvv|cvc|iban|bic|token|ssn/.test(ident);
+    return /password|passwd|pwd|secret|card|cvv|cvc|cvn|iban|bic|rib|token|ssn|otp|pin|2fa|secu|nir|email|phone|tel/.test(ident);
   }
 
   function captureDomWireframe() {
@@ -383,7 +390,7 @@
       var vw = window.innerWidth || 1280;
       var vh = window.innerHeight || 800;
       var nodes = document.querySelectorAll(
-        'header, nav, section, article, form, h1, h2, h3, h4, p, button, a, input, select, textarea, [role="button"]'
+        'header, nav, section, article, form, [role="alert"], h1, h2, h3, h4, p, button, a, input, select, textarea, [role="button"]'
       );
       for (var i = 0; i < nodes.length && summary.length < 85; i++) {
         var el = nodes[i];
@@ -687,8 +694,8 @@
           cobrowseFrame.style.pointerEvents = prevPtr;
           if (
             targetEl &&
-            !targetEl.closest('#luminae-widget-frame') &&
-            !targetEl.closest('#luminae-widget-launcher') &&
+            !targetEl.closest('#luminae-frame') &&
+            !targetEl.closest('#luminae-launcher') &&
             !targetEl.closest('#luminae-cobrowse-bar') &&
             !isSensitiveDomField(targetEl)
           ) {
@@ -696,6 +703,47 @@
             if (clickable && typeof clickable.click === 'function' && !isSensitiveDomField(clickable)) {
               clickable.click();
               setTimeout(sendViewportSync, 280);
+            }
+          }
+        } catch (err) {}
+      } else {
+        // Mode Spotlight non intrusif : halo lumineux + étiquette de guidage sur l'élément pointé
+        try {
+          var prevPtrS = cobrowseFrame.style.pointerEvents;
+          cobrowseFrame.style.pointerEvents = 'none';
+          var spotTarget = document.elementFromPoint(clickX, clickY);
+          cobrowseFrame.style.pointerEvents = prevPtrS;
+          if (
+            spotTarget &&
+            !spotTarget.closest('#luminae-frame') &&
+            !spotTarget.closest('#luminae-launcher') &&
+            !spotTarget.closest('#luminae-cobrowse-bar')
+          ) {
+            var oldSpot = document.getElementById('luminae-spotlight');
+            if (oldSpot && oldSpot.parentNode) oldSpot.parentNode.removeChild(oldSpot);
+            var r = spotTarget.getBoundingClientRect();
+            if (r.width > 8 && r.height > 8) {
+              var spot = document.createElement('div');
+              spot.id = 'luminae-spotlight';
+              spot.style.cssText =
+                'position:fixed;pointer-events:none;z-index:2147483003;border-radius:10px;' +
+                'border:3px solid #0E8C7D;box-shadow:0 0 0 6px rgba(14,140,125,0.22),0 8px 24px rgba(8,22,36,0.2);' +
+                'transition:opacity 0.35s ease;left:' + Math.max(0, r.left - 4) + 'px;top:' + Math.max(0, r.top - 4) + 'px;' +
+                'width:' + (r.width + 8) + 'px;height:' + (r.height + 8) + 'px;';
+              var pill = document.createElement('div');
+              pill.textContent = (typeof e.data.label === 'string' && e.data.label.trim()) ? e.data.label.trim().slice(0, 60) : '👈 Ici';
+              pill.style.cssText =
+                'position:absolute;top:-28px;left:0;background:#081624;color:#fff;font-size:11px;font-weight:600;' +
+                'padding:3px 9px;border-radius:999px;white-space:nowrap;font-family:system-ui,-apple-system,sans-serif;' +
+                'box-shadow:0 4px 12px rgba(8,22,36,0.3);';
+              spot.appendChild(pill);
+              document.body.appendChild(spot);
+              setTimeout(function () {
+                spot.style.opacity = '0';
+                setTimeout(function () {
+                  if (spot.parentNode) spot.parentNode.removeChild(spot);
+                }, 400);
+              }, 3800);
             }
           }
         } catch (err) {}

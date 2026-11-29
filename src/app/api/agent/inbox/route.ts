@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     const convIds = conversations.map((c) => c.id);
 
     const [{ data: visitors }, { data: assignees }, { data: msgs }] = await Promise.all([
-      db.from('visitors').select('id, display_name').in('id', visitorIds),
+      db.from('visitors').select('id, display_name, email, company').in('id', visitorIds),
       agentIds.length > 0 ? db.from('agents').select('id, full_name').in('id', agentIds) : Promise.resolve({ data: [] }),
       db
         .from('messages')
@@ -36,10 +36,15 @@ export async function GET(req: Request) {
         .is('deleted_at', null)
         .neq('internal_note', true)
         .order('created_at', { ascending: false })
-        .limit(1000)
+        .limit(Math.max(1000, convIds.length * 10))
     ]);
 
-    const visitorName = new Map((visitors ?? []).map((v) => [v.id, v.display_name]));
+    const visitorMap = new Map(
+      (visitors ?? []).map((v: any) => [
+        v.id,
+        { display_name: v.display_name ?? null, email: v.email ?? null, company: v.company ?? null }
+      ])
+    );
     const agentName = new Map((assignees ?? []).map((a) => [a.id, a.full_name]));
 
     // Dernier message « visible » par conversation (les notes internes ne comptent pas).
@@ -49,11 +54,38 @@ export async function GET(req: Request) {
       if (!lastMessage.has(m.conversation_id)) lastMessage.set(m.conversation_id, m);
     }
 
+    // Filet anti-troncature : pour toute conversation absente du lot principal (ex. un ticket très verbeux),
+    // on récupère explicitement son dernier message visible.
+    const missingConvIds = convIds.filter((id) => !lastMessage.has(id)).slice(0, 40);
+    if (missingConvIds.length > 0) {
+      const recovered = await Promise.all(
+        missingConvIds.map((cid) =>
+          db
+            .from('messages')
+            .select('conversation_id, content, content_html, sender, internal_note, created_at')
+            .eq('conversation_id', cid)
+            .is('deleted_at', null)
+            .neq('internal_note', true)
+            .order('created_at', { ascending: false })
+            .limit(1)
+            .maybeSingle()
+        )
+      );
+      for (const r of recovered) {
+        if (r.data && !lastMessage.has(r.data.conversation_id)) {
+          lastMessage.set(r.data.conversation_id, r.data as any);
+        }
+      }
+    }
+
     const items = conversations.map((c) => {
       const last = lastMessage.get(c.id) ?? null;
+      const vInfo = visitorMap.get(c.visitor_id);
       return {
         ...c,
-        visitor_name: visitorName.get(c.visitor_id) ?? null,
+        visitor_name: vInfo?.display_name ?? null,
+        visitor_email: vInfo?.email ?? null,
+        visitor_company: vInfo?.company ?? null,
         assigned_name: c.assigned_agent_id ? agentName.get(c.assigned_agent_id) ?? null : null,
         last_message: last
           ? {

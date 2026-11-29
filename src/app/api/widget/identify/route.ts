@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
-import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
+import { enforce, getRuntimeSecuritySettings, isDisposableEmail, WIDGET_RULES } from '@/lib/rate-limit';
 import {
   interpolateProfileText,
   normalizeProfileKey,
@@ -70,12 +70,22 @@ export async function POST(req: Request) {
     };
 
     const cleanName = stripCtrl(name, 60);
-    const cleanEmail = stripCtrl(email, 80);
+    const cleanEmail = stripCtrl(email, 80).toLowerCase();
     const cleanCompany = stripCtrl(company, 60);
     const cleanPhone = stripCtrl(phone, 30);
     const cleanSubject = stripCtrl(subject, 140);
     const cleanExternalId = stripCtrl(external_id, 80);
     const cleanMetadata = sanitizeCustomMetadata(metadata);
+
+    if (cleanEmail) {
+      const sec = await getRuntimeSecuritySettings();
+      if (sec.block_disposable_emails && isDisposableEmail(cleanEmail)) {
+        return NextResponse.json(
+          { error: 'Les adresses e-mail temporaires ou jetables ne sont pas acceptées. Veuillez saisir une adresse valide.' },
+          { status: 400 }
+        );
+      }
+    }
 
     // Vérification HMAC anti-usurpation de profil (si LUMINAE_IDENTITY_SECRET est configuré)
     const requestedProfile = normalizeProfileKey(profile);

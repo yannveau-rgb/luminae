@@ -41,14 +41,10 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 404 });
     }
 
-    if (!visitor.display_name) {
-      return NextResponse.json(
-        {
-          error: 'Aucune coordonnée nominative n’est enregistrée pour cette session (session 100% anonyme).'
-        },
-        { status: 400 }
-      );
-    }
+    const visitorLabel =
+      visitor.display_name ||
+      (visitor as { email?: string | null }).email ||
+      `Visiteur #${visitor.id.slice(0, 8)}`;
 
     // Déduplication : si une demande est déjà en attente pour ce visiteur
     const existing = await getRgpdRequests();
@@ -79,7 +75,7 @@ export async function POST(req: Request) {
     // Création de la demande dans le registre RGPD
     const rgpdReq = await createRgpdRequest({
       visitor_id: visitor.id,
-      visitor_name: visitor.display_name,
+      visitor_name: visitorLabel,
       conversation_id: validConvId
     });
 
@@ -88,7 +84,7 @@ export async function POST(req: Request) {
       await db.from('messages').insert({
         conversation_id: validConvId,
         sender: 'system',
-        content: `🔒 [RGPD] Le visiteur ${visitor.display_name} a formulé une demande officielle de suppression de ses données personnelles (Droit à l'oubli). Une action manuelle de purge est requise par un conseiller ou l'administrateur.`,
+        content: `🔒 [RGPD] Le visiteur ${visitorLabel} a formulé une demande officielle de suppression de ses données personnelles (Droit à l'oubli). Une action manuelle de purge est requise par un conseiller ou l'administrateur.`,
         internal_note: true
       });
       await broadcast(`conv:${validConvId}`, 'message:new', {
@@ -104,7 +100,7 @@ export async function POST(req: Request) {
     await notifyAgents({
       type: 'new_message',
       title: '🔒 Demande d’effacement RGPD',
-      body: `Le visiteur ${visitor.display_name} demande la purge manuelle de ses données personnelles.`,
+      body: `Le visiteur ${visitorLabel} demande la purge manuelle de ses données personnelles.`,
       conversationId: validConvId ?? undefined
     });
 

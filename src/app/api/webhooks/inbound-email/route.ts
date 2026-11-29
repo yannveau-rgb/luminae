@@ -172,6 +172,7 @@ export async function POST(req: Request) {
         .update({
           unread_count: (openConv.unread_count ?? 0) + 1,
           tags: nextTags,
+          snoozed_until: null,
           updated_at: new Date().toISOString()
         } as any)
         .eq('id', conversationId);

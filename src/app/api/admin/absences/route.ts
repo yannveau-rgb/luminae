@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 
 /** GET /api/admin/absences — liste des absences avec le nom de l'agent. */
@@ -22,6 +23,9 @@ export async function GET() {
 
 /** POST /api/admin/absences — déclarer une absence. */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const admin = await requireAgent('admin');
     const body = await req.json().catch(() => ({}));

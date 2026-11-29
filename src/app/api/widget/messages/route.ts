@@ -167,6 +167,15 @@ export async function POST(req: Request) {
       .single();
     if (msgErr) throw new Error(msgErr.message);
 
+    // Si la conversation était en snooze, la réponse du correspondant la réveille immédiatement.
+    if ((conv as any).snoozed_until) {
+      await db
+        .from('conversations')
+        .update({ snoozed_until: null, updated_at: new Date().toISOString() } as any)
+        .eq('id', conv.id);
+      (conv as any).snoozed_until = null;
+    }
+
     // Rattacher les pièces jointes préalablement téléversées pour cette conversation.
     let signedMsgAttachments: (Attachment & { url: string | null })[] = [];
     const safePrefix = `conversations/${conv.id}/`;

@@ -460,6 +460,24 @@ export function AgentCallPanel({
   const fullscreenVideoRef = useRef<HTMLVideoElement | null>(null);
   const [screenFullscreen, setScreenFullscreen] = useState(false);
 
+  function captureScreenSnapshot() {
+    const video = (screenFullscreen ? fullscreenVideoRef.current : inlineVideoRef.current) || inlineVideoRef.current || fullscreenVideoRef.current;
+    if (!video || !video.videoWidth || !video.videoHeight) return;
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL('image/png');
+      const a = document.createElement('a');
+      a.href = dataUrl;
+      a.download = `capture-ecran-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.png`;
+      a.click();
+    } catch {}
+  }
+
   useEffect(() => {
     const el = audioRef.current;
     if (!el) return;
@@ -605,13 +623,23 @@ export function AgentCallPanel({
               <span className="h-2 w-2 rounded-full bg-lagoon-400 animate-pulse" aria-hidden />
               Écran partagé en direct · {visitorLabel}
             </span>
-            <button
-              type="button"
-              onClick={() => setScreenFullscreen(true)}
-              className="rounded-md bg-white/10 px-2.5 py-1 text-2xs font-medium text-white hover:bg-white/20"
-            >
-              Agrandir en plein écran
-            </button>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={captureScreenSnapshot}
+                title="Enregistrer une capture PNG de l'écran du visiteur"
+                className="rounded-md bg-white/10 px-2.5 py-1 text-2xs font-medium text-white hover:bg-white/20"
+              >
+                📸 Capturer
+              </button>
+              <button
+                type="button"
+                onClick={() => setScreenFullscreen(true)}
+                className="rounded-md bg-white/10 px-2.5 py-1 text-2xs font-medium text-white hover:bg-white/20"
+              >
+                Agrandir en plein écran
+              </button>
+            </div>
           </div>
           <div className="relative mx-auto aspect-video max-h-[280px] w-full overflow-hidden rounded-lg border border-white/10 bg-black">
             <video
@@ -645,6 +673,14 @@ export function AgentCallPanel({
               </span>
             </div>
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={captureScreenSnapshot}
+                title="Enregistrer une capture PNG de l'écran du visiteur"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20"
+              >
+                📸 Capturer
+              </button>
               <button
                 type="button"
                 onClick={call.toggleMute}

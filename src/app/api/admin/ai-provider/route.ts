@@ -12,6 +12,7 @@ import {
   normalizeAiProviderConfig
 } from '@/lib/ai-provider';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
+import { validateSafeUrl } from '@/lib/ssrf';
 import type { Json } from '@/lib/supabase/database.types';
 
 export const dynamic = 'force-dynamic';
@@ -86,11 +87,20 @@ export async function PUT(req: Request) {
         { status: 400 }
       );
     }
-    if (next.provider === 'custom' && !isValidProviderUrl(next.base_url)) {
-      return NextResponse.json(
-        { error: 'L’URL personnalisée doit être une adresse HTTPS publique valide (ex. https://openrouter.ai/api/v1).' },
-        { status: 400 }
-      );
+    if (next.provider === 'custom') {
+      if (!isValidProviderUrl(next.base_url)) {
+        return NextResponse.json(
+          { error: 'L’URL personnalisée doit être une adresse HTTPS publique valide (ex. https://openrouter.ai/api/v1).' },
+          { status: 400 }
+        );
+      }
+      const ssrfCheck = await validateSafeUrl(next.base_url, { allowHttp: false });
+      if (!ssrfCheck.safe) {
+        return NextResponse.json(
+          { error: `URL personnalisée refusée par sécurité anti-SSRF : ${ssrfCheck.reason}` },
+          { status: 400 }
+        );
+      }
     }
 
     const db = supabaseAdmin();
@@ -162,6 +172,13 @@ export async function POST(req: Request) {
         latencyMs: 0,
         reply: 'Mode sans IA actif : aucun appel externe ne sera effectué.'
       });
+    }
+
+    if (testConfig.provider === 'custom') {
+      const ssrfCheck = await validateSafeUrl(testConfig.base_url, { allowHttp: false });
+      if (!ssrfCheck.safe) {
+        return NextResponse.json({ ok: false, error: `URL refusée (anti-SSRF) : ${ssrfCheck.reason}` }, { status: 400 });
+      }
     }
 
     const startedAt = Date.now();

@@ -11,16 +11,16 @@ export default function PrivacyPage() {
     <main className="min-h-screen aurora-dark-bg text-white selection:bg-aurora-500/30 selection:text-white">
       <header className="sticky top-0 z-40 border-b border-white/10 backdrop-blur-xl bg-ink-950/80">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6 sm:py-4">
-          <Link href="/" className="flex items-center gap-2 sm:gap-3">
+          <Link href="/aide" className="flex items-center gap-2 sm:gap-3">
             <BotOrb size={28} glow />
             <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-white">Luminae</span>
           </Link>
 
           <Link
-            href="/"
+            href="/aide"
             className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/10"
           >
-            &larr; Retour à l&apos;accueil
+            &larr; Centre d&apos;aide
           </Link>
         </div>
       </header>
@@ -40,26 +40,34 @@ export default function PrivacyPage() {
 
         <div className="mt-10 space-y-8 text-sm leading-relaxed text-mist-200">
           <section className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
-            <h2 className="text-base font-bold text-white mb-2">1. Principes Fondamentaux & Hébergement en Union Européenne</h2>
+            <h2 className="text-base font-bold text-white mb-2">1. Principes Fondamentaux, Hébergement &amp; Sous-traitants</h2>
             <p>
-              Luminae a été conçue selon le principe de <strong>Privacy by Design</strong> (protection des données dès la conception). Les données applicatives, la base de données PostgreSQL (région UE) et les traitements d&apos;intelligence artificielle (Mistral AI, Paris) sont opérés dans des centres de données situés au sein de l&apos;Union Européenne. Nos sous-traitants techniques (Vercel, Supabase, Mistral AI) sont encadrés par des accords de traitement de données (DPA) conformes au RGPD.
+              Luminae est conçue selon le principe de <strong>Privacy by Design</strong> (protection des données dès la conception). Par défaut, la base de données PostgreSQL / Stockage (<strong>Supabase</strong>, région Union Européenne) et le moteur d&apos;intelligence artificielle (<strong>Mistral AI</strong>, Paris, France) opèrent au sein de l&apos;Union Européenne.
             </p>
-          </section>
-
-          <section className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
-            <h2 className="text-base font-bold text-white mb-2">2. Données Traitées & Finalités</h2>
-            <p>Dans le cadre du fonctionnement du chat et de la boîte de réception :</p>
-            <ul className="mt-2 list-disc list-inside space-y-1.5 text-mist-300">
-              <li><strong>Contenu des messages :</strong> Traités afin de fournir une réponse automatique instantanée via l&apos;IA ou de permettre la prise en charge par un conseiller humain.</li>
-              <li><strong>Informations techniques de session :</strong> Type d&apos;appareil (mobile/desktop), navigateur, et page web consultée, afin de permettre au conseiller de contextualiser l&apos;assistance.</li>
-              <li><strong>Coordonnées volontaires :</strong> Prénom, adresse e-mail ou numéro de téléphone uniquement lorsque le visiteur choisit librement de les renseigner pour être recontacté.</li>
+            <ul className="mt-3 list-disc list-inside space-y-1.5 text-mist-300">
+              <li><strong>Hébergement applicatif &amp; CDN :</strong> Vercel Inc. (points de présence UE, Clauses Contractuelles Types / Data Privacy Framework).</li>
+              <li><strong>Base de données, Authentification &amp; Stockage :</strong> Supabase (Région UE — Francfort / Irlande).</li>
+              <li><strong>Intelligence Artificielle (par défaut) :</strong> Mistral AI SAS (Paris, France — traitement en UE, sans ré-entraînement sur vos données). Si l&apos;organisation cliente active volontairement un fournisseur tiers en mode BYOK (OpenAI, Anthropic Claude, Google Gemini ou point de terminaison compatible), les requêtes d&apos;inférence et de transcription vocale sont transmises au fournisseur sélectionné sous la responsabilité et le contrat DPA de l&apos;organisation.</li>
+              <li><strong>Continuité par e-mail &amp; Transcriptions :</strong> Resend (envoi des notifications de réponse et transcriptions lorsque le visiteur a communiqué son adresse e-mail).</li>
+              <li><strong>Alertes équipe (si activées par l&apos;organisation) :</strong> Webhooks sortants (Slack / Discord / CRM) lors d&apos;une demande d&apos;escalade vers un conseiller humain.</li>
             </ul>
           </section>
 
           <section className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
-            <h2 className="text-base font-bold text-white mb-2">3. Traitement par Intelligence Artificielle (Mistral AI)</h2>
+            <h2 className="text-base font-bold text-white mb-2">2. Données Traitées &amp; Finalités</h2>
+            <p>Dans le cadre du fonctionnement du widget d&apos;assistance et de la boîte de réception support :</p>
+            <ul className="mt-2 list-disc list-inside space-y-1.5 text-mist-300">
+              <li><strong>Contenu des échanges et pièces jointes :</strong> Messages écrits, fichiers joints et, lorsque vous utilisez le bouton microphone, enregistrements de dictée vocale transcrits en texte afin de répondre à votre demande.</li>
+              <li><strong>Coordonnées communiquées :</strong> Nom, adresse e-mail, téléphone, société ou numéro de dossier saisis dans le formulaire pré-chat ou communiqués dans le fil de discussion afin d&apos;assurer le suivi et la continuité par e-mail.</li>
+              <li><strong>Contexte technique &amp; Diagnostic :</strong> Système d&apos;exploitation, navigateur, type d&apos;appareil, page consultée et, uniquement lorsque vous cliquez sur <em>« Partager un diagnostic technique »</em> ou acceptez une session de co-navigation / d&apos;appel WebRTC (établissant une connexion pair-à-pair via les serveurs STUN publics Google / Cloudflare), les métriques techniques nécessaires au dépannage.</li>
+              <li><strong>Protection anti-abus :</strong> Limitation de débit avec masquage automatique du dernier octet de l&apos;adresse IP.</li>
+            </ul>
+          </section>
+
+          <section className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
+            <h2 className="text-base font-bold text-white mb-2">3. Transparence sur l&apos;Intelligence Artificielle (Règlement UE AI Act)</h2>
             <p>
-              L&apos;assistant conversationnel utilise les modèles souverains de la société française <strong>Mistral AI</strong> (Paris). Les requêtes sont traitées dans des centres de données situés en Union Européenne. Vos échanges et données d&apos;entreprise ne sont <strong>jamais utilisés pour ré-entraîner des modèles publics</strong> tiers.
+              Conformément à l&apos;article 50 du Règlement européen sur l&apos;Intelligence Artificielle (AI Act), l&apos;en-tête et les messages du widget indiquent clairement lorsque votre interlocuteur est l&apos;assistant IA automatisé (<strong>Lumi</strong>) ou un conseiller humain. Un filtre optionnel de masquage des données sensibles (e-mail, téléphone, IBAN, carte bancaire, NIR) peut être activé avant tout appel au modèle de langage.
             </p>
           </section>
 

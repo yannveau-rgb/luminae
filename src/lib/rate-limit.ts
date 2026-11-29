@@ -108,6 +108,105 @@ const FAIL_CLOSED_ACTIONS = new Set([
 ]);
 
 /**
+ * Masque le dernier octet d'une adresse IPv4 (ex. 203.0.113.195 -> 203.0.113.0)
+ * ou les 80 derniers bits d'une adresse IPv6 (garde le préfixe /48) pour la conformité RGPD.
+ */
+export function anonymizeIp(ip: string): string {
+  const clean = ip.trim();
+  if (!clean || clean === 'inconnu') return 'inconnu';
+  // IPv4 (ou IPv4 mappée IPv6 ::ffff:a.b.c.d)
+  const v4Match = /^(.*?)(\d{1,3}\.\d{1,3}\.\d{1,3})\.\d{1,3}$/.exec(clean);
+  if (v4Match) {
+    return `${v4Match[1]}${v4Match[2]}.0`;
+  }
+  // IPv6
+  if (clean.includes(':')) {
+    const parts = clean.split(':').filter(Boolean);
+    return `${parts.slice(0, 3).join(':')}::`;
+  }
+  return clean;
+}
+
+export interface RuntimeSecuritySettings {
+  anonymize_ips: boolean;
+  rate_limit_per_minute: number;
+  block_disposable_emails: boolean;
+  allowed_domains: string;
+}
+
+const DEFAULT_RUNTIME_SECURITY: RuntimeSecuritySettings = {
+  anonymize_ips: true,
+  rate_limit_per_minute: 60,
+  block_disposable_emails: true,
+  allowed_domains: '*'
+};
+
+let cachedSecuritySettings: { expiresAt: number; value: RuntimeSecuritySettings } | null = null;
+
+export async function getRuntimeSecuritySettings(): Promise<RuntimeSecuritySettings> {
+  if (cachedSecuritySettings && cachedSecuritySettings.expiresAt > Date.now()) {
+    return cachedSecuritySettings.value;
+  }
+  try {
+    const { data } = await supabaseAdmin().from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
+    const store =
+      data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
+        ? (data.suggestions as Record<string, unknown>)
+        : {};
+    const sec =
+      store.security && typeof store.security === 'object' && !Array.isArray(store.security)
+        ? (store.security as Record<string, unknown>)
+        : {};
+    const val: RuntimeSecuritySettings = {
+      anonymize_ips: typeof sec.anonymize_ips === 'boolean' ? sec.anonymize_ips : DEFAULT_RUNTIME_SECURITY.anonymize_ips,
+      rate_limit_per_minute:
+        typeof sec.rate_limit_per_minute === 'number' && sec.rate_limit_per_minute >= 10 && sec.rate_limit_per_minute <= 600
+          ? Math.round(sec.rate_limit_per_minute)
+          : DEFAULT_RUNTIME_SECURITY.rate_limit_per_minute,
+      block_disposable_emails:
+        typeof sec.block_disposable_emails === 'boolean'
+          ? sec.block_disposable_emails
+          : DEFAULT_RUNTIME_SECURITY.block_disposable_emails,
+      allowed_domains:
+        typeof sec.allowed_domains === 'string' && sec.allowed_domains.trim()
+          ? sec.allowed_domains.trim()
+          : DEFAULT_RUNTIME_SECURITY.allowed_domains
+    };
+    cachedSecuritySettings = { expiresAt: Date.now() + 60_000, value: val };
+    return val;
+  } catch {
+    return DEFAULT_RUNTIME_SECURITY;
+  }
+}
+
+const DISPOSABLE_EMAIL_DOMAINS = new Set([
+  'yopmail.com',
+  'yopmail.fr',
+  'yopmail.net',
+  'tempmail.com',
+  'temp-mail.org',
+  'mailinator.com',
+  'guerrillamail.com',
+  '10minutemail.com',
+  'trashmail.com',
+  'sharklasers.com',
+  'getnada.com',
+  'maildrop.cc',
+  'mohmal.com',
+  'dispostable.com',
+  'fakeinbox.com',
+  'throwawaymail.com',
+  'mailnesia.com'
+]);
+
+export function isDisposableEmail(email: string): boolean {
+  const at = email.lastIndexOf('@');
+  if (at === -1) return false;
+  const domain = email.slice(at + 1).trim().toLowerCase();
+  return DISPOSABLE_EMAIL_DOMAINS.has(domain);
+}
+
+/**
  * Adresse de l'appelant.
  * Priorité absolue aux headers injectés de manière fiable par l'infrastructure :
  * 1. `x-vercel-forwarded-for` (défini par Vercel, non falsifiable par le client)
@@ -157,10 +256,16 @@ export async function enforce(
   req: Request,
   token?: string
 ): Promise<Response | null> {
-  const ip = clientIp(req);
+  const rawIp = clientIp(req);
+  const sec = await getRuntimeSecuritySettings();
+  const ip = sec.anonymize_ips ? anonymizeIp(rawIp) : rawIp;
   const checks: Array<{ key: string; limit: number }> = [];
   if (ip !== 'inconnu') {
-    checks.push({ key: `ip:${ip}`, limit: rule.ipLimit ?? rule.limit });
+    // Adaptation proportionnelle au plafond par minute configuré dans Admin → Sécurité & RGPD (base 60 req/min)
+    const scale = sec.rate_limit_per_minute / 60;
+    const baseIpLimit = rule.ipLimit ?? rule.limit;
+    const effectiveIpLimit = Math.max(rule.limit, Math.round(baseIpLimit * scale));
+    checks.push({ key: `ip:${ip}`, limit: effectiveIpLimit });
   }
   if (token) {
     checks.push({ key: `tok:${token}`, limit: rule.limit });

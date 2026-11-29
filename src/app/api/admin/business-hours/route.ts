@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import type { Database, Json } from '@/lib/supabase/database.types';
 
@@ -26,6 +27,9 @@ export async function GET() {
 
 /** PUT /api/admin/business-hours — fuseau, créneaux hebdo et jours fériés. */
 export async function PUT(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     await requireAgent('admin');
     const body = await req.json().catch(() => ({}));

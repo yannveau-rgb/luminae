@@ -12,14 +12,28 @@ export const metadata: Metadata = {
 
 export default async function AidePage() {
   const db = supabaseAdmin();
-  const [{ data: articles }, { data: settings }] = await Promise.all([
+  const [scopedArticlesRes, { data: settings }] = await Promise.all([
     db
       .from('articles')
       .select('id, title, content, category, tags, updated_at')
+      .overlaps('audiences', ['all', 'visiteur'])
       .order('updated_at', { ascending: false })
       .limit(200),
     db.from('bot_settings').select('bot_name').eq('id', 1).maybeSingle()
   ]);
+
+  let articles = scopedArticlesRes.data;
+  if (scopedArticlesRes.error) {
+    // Repli sécurisé : on conserve impérativement le filtre d'audience pour ne jamais exposer d'articles internes
+    console.error('[aide] Erreur chargement articles publics :', scopedArticlesRes.error.message);
+    const fb = await db
+      .from('articles')
+      .select('id, title, content, category, tags, updated_at')
+      .overlaps('audiences', ['all', 'visiteur'])
+      .order('updated_at', { ascending: false })
+      .limit(200);
+    articles = fb.error ? [] : fb.data;
+  }
 
   const list = articles ?? [];
   const categories = Array.from(

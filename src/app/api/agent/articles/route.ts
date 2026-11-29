@@ -1,10 +1,63 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
 export const maxDuration = 60;
+
+/**
+ * GET /api/agent/articles
+ * Retourne l'ensemble des articles de la base de connaissances (publics ET procédures internes)
+ * pour la recherche rapide `/kb` dans le composeur conseiller.
+ */
+export async function GET() {
+  try {
+    await requireAgent();
+    const db = supabaseAdmin();
+    const res = await db
+      .from('articles')
+      .select('id, title, content, category, tags, audiences, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(300);
+
+    if (!res.error) {
+      return NextResponse.json({
+        articles: (res.data ?? []).map((a: any) => ({
+          id: a.id,
+          title: a.title,
+          content: (a.content ?? '').slice(0, 600),
+          category: a.category ?? null,
+          tags: Array.isArray(a.tags) ? a.tags : [],
+          audiences: Array.isArray(a.audiences) && a.audiences.length > 0 ? a.audiences : ['all']
+        }))
+      });
+    }
+
+    const fb = await db
+      .from('articles')
+      .select('id, title, content, category, tags, updated_at')
+      .order('updated_at', { ascending: false })
+      .limit(300);
+    if (fb.error) throw new Error(fb.error.message);
+
+    return NextResponse.json({
+      articles: (fb.data ?? []).map((a: any) => ({
+        id: a.id,
+        title: a.title,
+        content: (a.content ?? '').slice(0, 600),
+        category: a.category ?? null,
+        tags: Array.isArray(a.tags) ? a.tags : [],
+        audiences: ['all']
+      }))
+    });
+  } catch (err) {
+    if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
+    console.error('[agent/articles GET]', err);
+    return NextResponse.json({ error: 'Impossible de charger la base de connaissances.' }, { status: 500 });
+  }
+}
 
 /**
  * POST /api/agent/articles
@@ -17,6 +70,8 @@ export async function POST(req: Request) {
   }
   try {
     const agent = await requireAgent();
+    const limited = await enforce(AGENT_RULES.adminAi, req, agent.id);
+    if (limited) return limited;
     const body = await req.json().catch(() => ({}));
     const { title, content, category, tags } = body as {
       title?: string;

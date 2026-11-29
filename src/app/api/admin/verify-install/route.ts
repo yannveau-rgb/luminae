@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAdmin } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { safeFetch } from '@/lib/ssrf';
 import { enforce } from '@/lib/rate-limit';
@@ -19,6 +20,9 @@ export const maxDuration = 15;
  * 6. Contrôle si des sessions récentes ont été enregistrées pour cette URL (avec motif ILIKE échappé)
  */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ success: false, error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     let agent;
     try {

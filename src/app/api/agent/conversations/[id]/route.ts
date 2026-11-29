@@ -22,11 +22,11 @@ export const maxDuration = 60;
 const SUMMARY_MIN_MESSAGES = 4;
 
 /**
- * Résumé de prise en charge (2-3 lignes, Mistral). Best-effort : renvoie null
- * en cas d'échec ou si la conversation est trop courte. Ne bloque jamais l'action.
+ * Résumé de prise en charge (Handoff Brief structuré). Best-effort : renvoie null
+ * en cas d'échec ou si la conversation est trop courte. Autorise un rafraîchissement
+ * sur transfert (`forceRefresh`) ou si le fil s'est nettement allongé (>= 8 messages).
  */
-async function maybeSummarize(conv: Conversation): Promise<string | null> {
-  if (conv.summary) return null; // déjà résumée
+async function maybeSummarize(conv: Conversation, forceRefresh = false): Promise<string | null> {
   const db = supabaseAdmin();
   const { data: msgs } = await db
     .from('messages')
@@ -34,8 +34,9 @@ async function maybeSummarize(conv: Conversation): Promise<string | null> {
     .eq('conversation_id', conv.id)
     .is('deleted_at', null)
     .order('created_at', { ascending: true });
-  const relevant = (msgs ?? []).filter((m) => !m.internal_note && (m.sender === 'visitor' || m.sender === 'bot'));
+  const relevant = (msgs ?? []).filter((m) => !m.internal_note && (m.sender === 'visitor' || m.sender === 'bot' || m.sender === 'agent'));
   if (relevant.length < SUMMARY_MIN_MESSAGES) return null;
+  if (conv.summary && !forceRefresh && relevant.length < 8) return null;
 
   const context: VisitorContext = {
     url: conv.source_url ?? '',
@@ -46,7 +47,7 @@ async function maybeSummarize(conv: Conversation): Promise<string | null> {
   try {
     const summary = await chatCompletion(
       buildSummaryMessages(msgs as Pick<Message, 'sender' | 'content' | 'internal_note'>[], context),
-      { temperature: 0.2, maxTokens: 220 }
+      { temperature: 0.2, maxTokens: 240 }
     );
     return summary?.trim() || null;
   } catch (err) {

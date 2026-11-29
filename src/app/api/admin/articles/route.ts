@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
@@ -38,8 +40,13 @@ export async function GET() {
 
 /** POST /api/admin/articles — créer un article et l'indexer (embedding Mistral). */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const admin = await requireAgent('admin');
+    const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
+    if (limited) return limited;
     const body = await req.json().catch(() => ({}));
     const { title, content, category, tags, audiences } = body as {
       title?: string;

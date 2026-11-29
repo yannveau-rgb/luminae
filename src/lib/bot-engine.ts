@@ -1,4 +1,5 @@
 import { supabaseAdmin } from './supabase/admin';
+import { isDisposableEmail } from './rate-limit';
 import { broadcast } from './broadcast';
 import { chatCompletion, chatCompletionStream } from './mistral';
 import { retrieveContext } from './rag';
@@ -59,7 +60,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   // Enrichissement automatique du panneau Contexte & de la continuité e-mail si le correspondant donne son e-mail/tél/dossier
   const extracted = extractVisitorInfoFromText(visitorText);
   let visitorEmail = visitorRow?.email ?? null;
-  if (extracted.email && !visitorEmail) {
+  if (extracted.email && !visitorEmail && !isDisposableEmail(extracted.email)) {
     visitorEmail = extracted.email;
     await db.from('visitors').update({ email: extracted.email }).eq('id', conv.visitor_id);
   }

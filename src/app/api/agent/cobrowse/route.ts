@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { broadcast } from '@/lib/broadcast';
 import { isUuid } from '@/lib/utils';
 import { sanitizeNormalizedCoords, formatAgentPublicName } from '@/lib/cobrowse';
@@ -15,6 +16,9 @@ import { sanitizeNormalizedCoords, formatAgentPublicName } from '@/lib/cobrowse'
  *  - 'stop'    : Fin immédiate de la session d'assistance
  */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));

@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { requireAdmin, AuthError } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { eraseVisitorById } from '@/lib/retention';
+import { removeAttachments } from '@/lib/storage';
 import { getRgpdRequests, markRgpdProcessed } from '@/lib/rgpd-store';
 import { broadcast } from '@/lib/broadcast';
 
@@ -53,11 +54,60 @@ export async function POST(req: Request) {
 
     if (visitorId) {
       if (mode === 'purge_all') {
-        // Suppression complète : fichiers Storage, compte Auth anonyme et cascade SQL
+        // Suppression complète : fichiers Storage, journaux d'appels, compte Auth anonyme et cascade SQL
         await eraseVisitorById(visitorId);
       } else {
-        // Anonymisation stricte (nom, toutes les coordonnées personnelles et révocation du compte Auth anonyme)
+        // Anonymisation stricte et complète : identité, coordonnées, notes CRM, contexte personnalisé,
+        // diagnostic technique, journaux d'appels, pièces jointes Storage et révocation du compte Auth anonyme.
         const { data: v } = await db.from('visitors').select('auth_user_id').eq('id', visitorId).maybeSingle();
+        const { data: vConvs } = await db.from('conversations').select('id').eq('visitor_id', visitorId);
+        const convIds = (vConvs ?? []).map((c) => c.id);
+
+        if (convIds.length > 0) {
+          // 1. Suppression des fichiers dans le bucket Storage
+          const { data: msgs } = await db.from('messages').select('id').in('conversation_id', convIds);
+          const msgIds = (msgs ?? []).map((m) => m.id);
+          if (msgIds.length > 0) {
+            const { data: atts } = await db.from('attachments').select('id, storage_path').in('message_id', msgIds);
+            const paths = (atts ?? []).map((a) => a.storage_path).filter((p): p is string => Boolean(p));
+            if (paths.length > 0) {
+              await removeAttachments(paths);
+              await db.from('attachments').delete().in('message_id', msgIds);
+            }
+          }
+
+          // 2. Nettoyage des métadonnées personnelles extraites dans les conversations
+          const convClean = await db
+            .from('conversations')
+            .update({
+              custom_context: {},
+              diagnostic: null,
+              summary: null,
+              source_url: null
+            } as any)
+            .in('id', convIds);
+          if (convClean.error) {
+            await db
+              .from('conversations')
+              .update({ diagnostic: null, summary: null, source_url: null })
+              .in('id', convIds);
+          }
+
+          // 3. Anonymisation des journaux d'appels rattachés
+          try {
+            await (db as any)
+              .from('call_logs')
+              .update({
+                caller_number: 'Anonymisé (RGPD)',
+                caller_name: 'Visiteur anonymisé',
+                recording_url: null,
+                notes: null
+              })
+              .in('conversation_id', convIds);
+          } catch {}
+        }
+
+        // 4. Anonymisation complète de la fiche visiteur (y compris notes CRM et custom_data)
         const { error: anonErr } = await db
           .from('visitors')
           .update({
@@ -66,15 +116,22 @@ export async function POST(req: Request) {
             phone: null,
             company: null,
             subject: null,
+            notes: null,
+            external_id: null,
+            custom_data: {},
             auth_user_id: null
-          })
+          } as any)
           .eq('id', visitorId);
         if (anonErr) {
-          // Repli minimal si une ancienne base n'a pas encore la migration 0017.
+          // Repli minimal si une ancienne base n'a pas encore les migrations 0017-0020.
           await db
             .from('visitors')
             .update({
               display_name: 'Visiteur anonymisé (Droit à l’oubli RGPD)',
+              email: null,
+              phone: null,
+              company: null,
+              subject: null,
               auth_user_id: null
             })
             .eq('id', visitorId);

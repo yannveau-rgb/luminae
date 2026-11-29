@@ -19,16 +19,29 @@ export async function GET(req: Request) {
     const category = (searchParams.get('category') ?? '').trim();
 
     const db = supabaseAdmin();
-    const [{ data: rows, error }, { data: settings }] = await Promise.all([
+    const [scopedArticlesRes, { data: settings }] = await Promise.all([
       db
         .from('articles')
         .select('id, title, content, category, tags, updated_at')
+        .overlaps('audiences', ['all', 'visiteur'])
         .order('updated_at', { ascending: false })
         .limit(200),
       db.from('bot_settings').select('bot_name, accent_color').eq('id', 1).maybeSingle()
     ]);
 
-    if (error) throw new Error(error.message);
+    let rows = scopedArticlesRes.data;
+    if (scopedArticlesRes.error) {
+      // Repli sécurisé : on conserve impérativement le filtre d'audience pour ne jamais exposer d'articles internes
+      console.error('[public/help-center] Erreur chargement articles publics :', scopedArticlesRes.error.message);
+      const fb = await db
+        .from('articles')
+        .select('id, title, content, category, tags, updated_at')
+        .overlaps('audiences', ['all', 'visiteur'])
+        .order('updated_at', { ascending: false })
+        .limit(200);
+      if (fb.error) throw new Error(fb.error.message);
+      rows = fb.data;
+    }
 
     const all = rows ?? [];
     const categories = Array.from(

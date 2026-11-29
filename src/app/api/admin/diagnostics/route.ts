@@ -6,6 +6,8 @@ import { chatCompletion } from '@/lib/mistral';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
+let cachedAiCheck: { expiresAt: number; check: DiagnosticCheck } | null = null;
+
 export interface DiagnosticCheck {
   id: string;
   name: string;
@@ -87,15 +89,17 @@ export async function GET() {
       latencyMs: 0,
       message: 'MISTRAL_API_KEY non configurée dans l’environnement.'
     });
+  } else if (cachedAiCheck && cachedAiCheck.expiresAt > Date.now()) {
+    checks.push(cachedAiCheck.check);
   } else {
     try {
-      // Test d'un ping minimal ultra-léger
+      // Test d'un ping minimal ultra-léger (mis en cache 5 minutes pour préserver les quotas IA)
       const testReply = await chatCompletion(
         [{ role: 'user', content: 'ping' }],
         { maxTokens: 5, temperature: 0.1 }
       );
       const aiLatency = Date.now() - aiStart;
-      checks.push({
+      const aiCheck: DiagnosticCheck = {
         id: 'mistral_ai',
         name: 'Mistral AI (Modèles souverains UE)',
         category: 'ai',
@@ -103,7 +107,9 @@ export async function GET() {
         latencyMs: aiLatency,
         message: 'Modèles disponibles et prêts pour l’inférence',
         details: { responseSample: testReply?.slice(0, 30) }
-      });
+      };
+      cachedAiCheck = { expiresAt: Date.now() + 5 * 60 * 1000, check: aiCheck };
+      checks.push(aiCheck);
     } catch (err: any) {
       checks.push({
         id: 'mistral_ai',

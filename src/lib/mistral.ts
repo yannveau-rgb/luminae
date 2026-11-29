@@ -15,6 +15,7 @@ import {
   isValidProviderUrl,
   type AiProviderConfig
 } from './ai-provider';
+import { validateSafeUrl } from './ssrf';
 
 const MISTRAL_API_BASE = 'https://api.mistral.ai/v1';
 const EMBED_MODEL = 'mistral-embed'; // 1024 dimensions
@@ -140,6 +141,12 @@ export async function chatCompletion(
 ): Promise<string> {
   const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig());
   const creds = resolveChatCredentials(cfg);
+  if (creds.provider === 'custom') {
+    const check = await validateSafeUrl(creds.baseUrl, { allowHttp: false });
+    if (!check.safe) {
+      throw new Error(`URL fournisseur personnalisée bloquée (SSRF) : ${check.reason}`);
+    }
+  }
 
   if (creds.provider === 'anthropic') {
     const { system, turns } = splitAnthropicMessages(messages);
@@ -214,6 +221,12 @@ export async function chatCompletionStream(
 ): Promise<string> {
   const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig());
   const creds = resolveChatCredentials(cfg);
+  if (creds.provider === 'custom') {
+    const check = await validateSafeUrl(creds.baseUrl, { allowHttp: false });
+    if (!check.safe) {
+      throw new Error(`URL fournisseur personnalisée bloquée (SSRF) : ${check.reason}`);
+    }
+  }
 
   const isAnthropic = creds.provider === 'anthropic';
   const url = isAnthropic ? `${creds.baseUrl}/messages` : `${creds.baseUrl}/chat/completions`;

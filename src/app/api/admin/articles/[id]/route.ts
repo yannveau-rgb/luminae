@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 
@@ -50,6 +51,9 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
  * vecteur est retiré pour éviter des réponses RAG obsolètes.
  */
 export async function PATCH(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
@@ -123,7 +127,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
 }
 
 /** DELETE /api/admin/articles/[id] — supprimer un article. */
-export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+export async function DELETE(req: Request, { params }: { params: Promise<{ id: string }> }) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     await requireAgent('admin');
     const { error } = await supabaseAdmin().from('articles').delete().eq('id', (await params).id);

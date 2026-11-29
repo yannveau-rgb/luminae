@@ -3,14 +3,36 @@
  * complet à la demande entre conseiller et visiteur (zéro dépendance externe).
  */
 
-export const RTC_CONFIG: RTCConfiguration = {
-  iceServers: [
+/**
+ * Construit la configuration ICE (STUN + éventuel serveur TURN configuré via
+ * NEXT_PUBLIC_TURN_URLS / NEXT_PUBLIC_TURN_USERNAME / NEXT_PUBLIC_TURN_CREDENTIAL
+ * pour traverser les pare-feu d'entreprise restrictifs).
+ */
+export function buildRtcConfig(): RTCConfiguration {
+  const iceServers: RTCIceServer[] = [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' }
-  ],
-  iceCandidatePoolSize: 4
-};
+  ];
+  const turnRaw = (process.env.NEXT_PUBLIC_TURN_URLS ?? '').trim();
+  if (turnRaw) {
+    const urls = turnRaw
+      .split(',')
+      .map((u) => u.trim())
+      .filter((u) => /^turns?:/.test(u));
+    if (urls.length > 0) {
+      const server: RTCIceServer = { urls };
+      const username = (process.env.NEXT_PUBLIC_TURN_USERNAME ?? '').trim();
+      const credential = (process.env.NEXT_PUBLIC_TURN_CREDENTIAL ?? '').trim();
+      if (username) server.username = username;
+      if (credential) server.credential = credential;
+      iceServers.push(server);
+    }
+  }
+  return { iceServers, iceCandidatePoolSize: 4 };
+}
+
+export const RTC_CONFIG: RTCConfiguration = buildRtcConfig();
 
 export interface SerializedIceCandidate {
   candidate: string;

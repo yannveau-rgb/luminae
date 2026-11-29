@@ -5,6 +5,7 @@ import { broadcast } from '@/lib/broadcast';
 import { origineEtrangere } from '@/lib/csrf';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { formatAgentPublicName } from '@/lib/cobrowse';
+import { notifyAgents } from '@/lib/notify';
 import { sendReplyNotificationEmail } from '@/lib/email-continuity';
 import { signAttachments } from '@/lib/storage';
 import type { Database } from '@/lib/supabase/database.types';
@@ -130,6 +131,30 @@ export async function POST(req: Request) {
     if (internalNote) {
       // SEC-C01 : ne jamais diffuser une note interne sur `conv:{id}` auquel le visiteur est abonné.
       await broadcast(`conv:internal:${conv.id}`, 'note:new', enriched);
+
+      // Notifie les collègues mentionnés via @Prénom dans la note interne (best-effort)
+      const mentionMatches = [...text.matchAll(/@([^\s@,.;:!?]{2,32})/g)].map((m) => m[1].toLowerCase());
+      if (mentionMatches.length > 0) {
+        const { data: teamRows } = await db.from('agents').select('id, full_name, email');
+        const notifiedIds = new Set<string>();
+        for (const member of teamRows ?? []) {
+          if (member.id === agent.id || notifiedIds.has(member.id)) continue;
+          const full = (member.full_name ?? '').toLowerCase();
+          const first = full.split(/\s+/)[0] ?? '';
+          const emailLocal = (member.email ?? '').split('@')[0]?.toLowerCase() ?? '';
+          if (mentionMatches.some((q) => (first && first.startsWith(q)) || (full && full.includes(q)) || (emailLocal && emailLocal.startsWith(q)))) {
+            notifiedIds.add(member.id);
+            notifyAgents({
+              type: 'mention',
+              title: `${agent.full_name ?? agent.email} vous a mentionné`,
+              body: text.slice(0, 140),
+              conversationId: conv.id,
+              onlyAgentId: member.id,
+              exceptAgentId: agent.id
+            }).catch(() => {});
+          }
+        }
+      }
     } else {
       await broadcast(`conv:${conv.id}`, 'message:new', enriched);
     }

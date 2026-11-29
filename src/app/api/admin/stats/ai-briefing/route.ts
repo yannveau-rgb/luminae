@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { chatCompletion } from '@/lib/mistral';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { fetchAll } from '@/lib/supabase/fetch-all';
@@ -28,13 +29,16 @@ const MIN_CONVERSATIONS = 5;
  *  - volume insuffisant → `briefing: null` + `reason: 'insufficient_data'` ;
  *  - échec de l'IA → 503 avec un message d'erreur, sans contenu inventé.
  */
-export async function GET() {
+export async function GET(req: Request) {
+  let admin;
   try {
-    await requireAdmin();
+    admin = await requireAdmin();
   } catch (err: unknown) {
     const error = err as { status?: number; message?: string };
     return NextResponse.json({ error: error.message ?? 'Accès refusé' }, { status: error.status ?? 403 });
   }
+  const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
+  if (limited) return limited;
 
   const db = supabaseAdmin();
   const from = new Date(Date.now() - WINDOW_DAYS * 86400000).toISOString();

@@ -14,6 +14,7 @@
  *    place : impossible depuis une page tierce, et ce serait indésirable.
  */
 
+import { useRef } from 'react';
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import { safeHref } from '@/lib/safe-url';
@@ -54,6 +55,8 @@ export function CobrowseStage({
   onToggleInteractive?: () => void;
   fullscreen?: boolean;
 }) {
+  const lastMoveAtRef = useRef(0);
+  const lastWheelAtRef = useRef(0);
   const hasMirror = Boolean(viewport?.elementsSummary && viewport.elementsSummary.length > 0);
   const previewUrl = viewport?.url || fallbackUrl;
 
@@ -121,7 +124,7 @@ export function CobrowseStage({
                   : 'border-mist-200 bg-white text-ink-600 hover:bg-mist-100'
               )}
             >
-              {interactiveClick ? '🖱️ Clic actif' : '👆 Pointeur seul'}
+              {interactiveClick ? '🖱️ Clic actif' : '🔦 Spotlight'}
             </button>
           )}
           {(
@@ -150,6 +153,9 @@ export function CobrowseStage({
       <div
         onPointerMove={(e) => {
           if (e.pointerType !== 'mouse') return;
+          const now = Date.now();
+          if (now - lastMoveAtRef.current < 80) return;
+          lastMoveAtRef.current = now;
           const { x, y } = coords(e);
           onPoint('cursor', x, y);
         }}
@@ -160,6 +166,9 @@ export function CobrowseStage({
         onWheel={(e) => {
           if (!onScroll) return;
           if (Math.abs(e.deltaY) < 8) return;
+          const now = Date.now();
+          if (now - lastWheelAtRef.current < 180) return;
+          lastWheelAtRef.current = now;
           onScroll(Math.round(e.deltaY));
         }}
         className={cn(

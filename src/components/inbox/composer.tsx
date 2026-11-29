@@ -12,13 +12,18 @@ import { Icon } from '@/components/icons';
 import { VideoClipButton } from './video-clip-button';
 import { cn } from '@/lib/utils';
 import { decodeCannedContent, type CannedMediaItem } from '@/lib/canned-format';
+import { sanitizeHtml } from '@/lib/sanitize';
 import type { CannedResponse } from '@/lib/types';
 
 type EnrichedCanned = CannedResponse & { media?: CannedMediaItem[] };
 
+const MAX_MESSAGE_CHARS = 4000;
+
 export interface ComposerHandle {
   /** Insère du texte au niveau du curseur (utilisé par le Copilot). */
   insertText: (text: string) => void;
+  /** Retourne le texte brut du brouillon en cours (pour reformulation Copilot). */
+  getText: () => string;
   focus: () => void;
 }
 
@@ -32,26 +37,36 @@ export interface PendingAttachment {
 interface ComposerProps {
   conversationId: string;
   visitorName: string;
+  visitorEmail?: string | null;
+  visitorCompany?: string | null;
+  visitorPageUrl?: string | null;
   agentName: string;
   noteMode: boolean;
   onToggleNoteMode?: (note: boolean) => void;
   onRunCopilot?: () => void;
   copilotBusy?: boolean;
   sending: boolean;
-  onSubmit: (payload: { contentHtml: string; attachments: PendingAttachment[] }) => void;
-  onSubmitAndResolve?: (payload: { contentHtml: string; attachments: PendingAttachment[] }) => void;
+  onSubmit: (payload: { contentHtml: string; attachments: PendingAttachment[] }) => Promise<boolean> | boolean | void;
+  onSubmitAndResolve?: (payload: { contentHtml: string; attachments: PendingAttachment[] }) => Promise<boolean> | boolean | void;
   team?: Array<{ id: string; full_name: string | null }>;
   onTyping: (on: boolean) => void;
 }
 
 const DRAFT_PREFIX = 'luminae:conv-draft:';
 
-/** Résout les variables {{contact}} / {{agent}} d'une réponse prédéfinie. */
-function resolveVariables(content: string | null | undefined, vars: { contact: string; agent: string }): string {
+/** Résout les variables dynamiques ({{contact}}, {{agent}}, {{ticket}}, {{email}}, {{entreprise}}, {{page}}) d'une réponse prédéfinie. */
+function resolveVariables(
+  content: string | null | undefined,
+  vars: { contact: string; agent: string; ticket: string; email: string; entreprise: string; page: string }
+): string {
   if (!content || typeof content !== 'string') return '';
   return content
     .replace(/\{\{\s*(contact|nom|name)\s*\}\}/gi, vars.contact)
-    .replace(/\{\{\s*agent\s*\}\}/gi, vars.agent);
+    .replace(/\{\{\s*agent\s*\}\}/gi, vars.agent)
+    .replace(/\{\{\s*(ticket|ref|reference)\s*\}\}/gi, vars.ticket)
+    .replace(/\{\{\s*email\s*\}\}/gi, vars.email)
+    .replace(/\{\{\s*(entreprise|company|societe)\s*\}\}/gi, vars.entreprise)
+    .replace(/\{\{\s*(page|url)\s*\}\}/gi, vars.page);
 }
 
 function formatBytes(bytes: number): string {
@@ -64,6 +79,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   {
     conversationId,
     visitorName,
+    visitorEmail,
+    visitorCompany,
+    visitorPageUrl,
     agentName,
     noteMode,
     onToggleNoteMode,
@@ -94,10 +112,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
 
-  // Insertion rapide d'article du Centre d'aide (/kb)
+  // Insertion rapide d'article de la base de connaissances (/kb — publics + procédures internes)
   const [kbOpen, setKbOpen] = useState(false);
   const [kbQuery, setKbQuery] = useState('');
-  const [kbArticles, setKbArticles] = useState<Array<{ id: string; title: string; category: string | null }>>([]);
+  const [kbArticles, setKbArticles] = useState<
+    Array<{ id: string; title: string; content?: string; category: string | null; tags?: string[]; audiences?: string[] }>
+  >([]);
   const [kbLoaded, setKbLoaded] = useState(false);
 
   // Liens et uploads
@@ -300,6 +320,9 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     insertText(text: string) {
       insertTextAtCursor(text);
     },
+    getText() {
+      return (editorRef.current?.textContent ?? '').trim();
+    },
     focus() {
       editorRef.current?.focus();
     }
@@ -339,7 +362,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     const mediaToAttach = Array.isArray(c.media) && c.media.length > 0 ? c.media : decoded.media;
     const resolvedHtml = resolveVariables(decoded.html, {
       contact: visitorName || 'vous',
-      agent: agentName || ''
+      agent: agentName || '',
+      ticket: `#LUM-${conversationId.slice(0, 6).toUpperCase()}`,
+      email: visitorEmail || '',
+      entreprise: visitorCompany || '',
+      page: visitorPageUrl || ''
     });
 
     el.focus();
@@ -456,20 +483,42 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
       e.preventDefault();
       const files = imgs.map((it) => it.getAsFile()).filter((f): f is File => !!f);
       uploadFiles(files);
+      return;
+    }
+    // Nettoie le HTML collé (Word, web, scripts inline) pour éviter les styles cassés et XSS DOM
+    const pastedHtml = e.clipboardData.getData('text/html');
+    const pastedText = e.clipboardData.getData('text/plain');
+    if (pastedHtml) {
+      e.preventDefault();
+      const cleaned = sanitizeHtml(pastedHtml);
+      if (cleaned) {
+        document.execCommand('insertHTML', false, cleaned);
+      } else if (pastedText) {
+        document.execCommand('insertText', false, pastedText);
+      }
+      syncEmpty();
+      saveDraft(editorRef.current?.innerHTML ?? '', (editorRef.current?.textContent ?? '').trim().length);
     }
   }
 
-  function submit(andResolve = false) {
+  async function submit(andResolve = false) {
     const el = editorRef.current;
     const html = el?.innerHTML ?? '';
-    const hasText = (el?.textContent ?? '').trim().length > 0;
+    const textLen = (el?.textContent ?? '').trim().length;
+    const hasText = textLen > 0;
     if ((!hasText && attachments.length === 0) || sending) return;
-    const payload = { contentHtml: hasText ? html : '', attachments };
-    if (andResolve && onSubmitAndResolve && !noteMode) {
-      onSubmitAndResolve(payload);
-    } else {
-      onSubmit(payload);
+    if (textLen > MAX_MESSAGE_CHARS) {
+      setUploadError(`Message trop long (${textLen} / ${MAX_MESSAGE_CHARS} caractères maximum).`);
+      return;
     }
+    const payload = { contentHtml: hasText ? html : '', attachments: [...attachments] };
+    onTyping(false);
+    const result =
+      andResolve && onSubmitAndResolve && !noteMode
+        ? await onSubmitAndResolve(payload)
+        : await onSubmit(payload);
+    // Ne vide l'éditeur, le brouillon et les pièces jointes qu'après confirmation serveur (anti-perte)
+    if (result === false) return;
     if (el) el.innerHTML = '';
     saveDraft('', 0);
     setAttachments([]);
@@ -477,7 +526,6 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     setCharCount(0);
     setUploadError(null);
     setMentionOpen(false);
-    onTyping(false);
   }
 
   function detectMention() {
@@ -701,39 +749,62 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <Icon name="close" className="h-3.5 w-3.5" />
             </button>
           </div>
-          <ul className="max-h-52 divide-y divide-mist-100 overflow-y-auto">
+          <ul className="max-h-56 divide-y divide-mist-100 overflow-y-auto">
             {kbArticles
-              .filter((a) => !kbQuery.trim() || a.title.toLowerCase().includes(kbQuery.trim().toLowerCase()))
-              .slice(0, 10)
-              .map((art) => (
-                <li key={art.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const origin = typeof window !== 'undefined' ? window.location.origin : '';
-                      const url = `${origin}/aide#article-${art.id}`;
-                      const el = editorRef.current;
-                      if (el) {
-                        el.focus();
-                        const linkHtml = `<a href="${url}" target="_blank" rel="noopener noreferrer">${art.title}</a>&nbsp;`;
-                        document.execCommand('insertHTML', false, linkHtml);
-                        syncEmpty();
-                        saveDraft(el.innerHTML, (el.textContent ?? '').trim().length);
-                      }
-                      setKbOpen(false);
-                      setKbQuery('');
-                    }}
-                    className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs text-ink transition-colors hover:bg-lagoon-50"
-                  >
-                    <span className="truncate font-medium">{art.title}</span>
-                    {art.category && (
-                      <span className="shrink-0 rounded bg-mist-100 px-1.5 py-0.5 text-[10px] text-ink-500">
-                        {art.category}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              ))}
+              .filter((a) => {
+                const q = kbQuery.trim().toLowerCase();
+                if (!q) return true;
+                const hay = `${a.title} ${a.category ?? ''} ${(a.tags ?? []).join(' ')} ${a.content ?? ''}`.toLowerCase();
+                return hay.includes(q);
+              })
+              .slice(0, 12)
+              .map((art) => {
+                const isInternalOnly =
+                  Array.isArray(art.audiences) &&
+                  art.audiences.length > 0 &&
+                  !art.audiences.includes('all') &&
+                  !art.audiences.includes('visiteur');
+                return (
+                  <li key={art.id} className="flex items-center justify-between gap-2 px-3 py-2 text-xs hover:bg-lagoon-50/70">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const el = editorRef.current;
+                        if (el) {
+                          el.focus();
+                          if (isInternalOnly) {
+                            const excerpt = (art.content ?? art.title).trim().slice(0, 500);
+                            insertTextAtCursor(excerpt);
+                          } else {
+                            const origin = typeof window !== 'undefined' ? window.location.origin : '';
+                            const url = `${origin}/aide#article-${art.id}`;
+                            const linkHtml = `<a href="${url}" target="_blank" rel="noopener noreferrer">${art.title}</a>&nbsp;`;
+                            document.execCommand('insertHTML', false, linkHtml);
+                            syncEmpty();
+                            saveDraft(el.innerHTML, (el.textContent ?? '').trim().length);
+                          }
+                        }
+                        setKbOpen(false);
+                        setKbQuery('');
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-2 text-left text-ink"
+                      title={isInternalOnly ? 'Insérer le texte de cette procédure interne' : 'Insérer le lien public vers cet article'}
+                    >
+                      <span className="truncate font-medium">{art.title}</span>
+                      {isInternalOnly && (
+                        <span className="shrink-0 rounded bg-sun-100 px-1.5 py-0.5 text-[10px] font-semibold text-sun-700">
+                          Interne
+                        </span>
+                      )}
+                      {art.category && (
+                        <span className="shrink-0 rounded bg-mist-100 px-1.5 py-0.5 text-[10px] text-ink-500">
+                          {art.category}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
             {kbArticles.length === 0 && (
               <li className="px-3 py-4 text-center text-xs text-ink-400">
                 Aucun article publié dans la base de connaissances.
@@ -970,7 +1041,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 setPickerOpen(false);
                 if (next && !kbLoaded) {
                   setKbLoaded(true);
-                  fetch('/api/public/help-center', { cache: 'no-store' })
+                  fetch('/api/agent/articles', { cache: 'no-store' })
                     .then((r) => (r.ok ? r.json() : null))
                     .then((j) => j && setKbArticles(j.articles ?? []))
                     .catch(() => {});
@@ -1006,7 +1077,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
           <div className="flex shrink-0 items-center gap-2.5">
             {charCount > 0 ? (
-              <span className="hidden text-2xs tabular-nums text-ink-500 sm:inline">{charCount} car.</span>
+              <span
+                className={cn(
+                  'hidden text-2xs tabular-nums sm:inline',
+                  charCount > MAX_MESSAGE_CHARS
+                    ? 'font-semibold text-coral-600'
+                    : charCount > MAX_MESSAGE_CHARS - 300
+                      ? 'font-medium text-sun-600'
+                      : 'text-ink-500'
+                )}
+              >
+                {charCount} / {MAX_MESSAGE_CHARS} car.
+              </span>
             ) : (
               <span className="hidden text-2xs text-ink-400 md:inline">Entrée ↵ pour envoyer</span>
             )}
@@ -1015,7 +1097,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <button
                 type="button"
                 onClick={() => submit(true)}
-                disabled={sending || (empty && attachments.length === 0)}
+                disabled={sending || charCount > MAX_MESSAGE_CHARS || (empty && attachments.length === 0)}
                 title="Envoyer et marquer la conversation comme résolue (Ctrl+Maj+Entrée)"
                 className="btn-moment hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-40 lg:flex"
               >
@@ -1027,7 +1109,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <button
               type="button"
               onClick={() => submit(false)}
-              disabled={sending || (empty && attachments.length === 0)}
+              disabled={sending || charCount > MAX_MESSAGE_CHARS || (empty && attachments.length === 0)}
               className={cn(
                 'btn-moment flex h-8 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold disabled:opacity-40',
                 noteMode

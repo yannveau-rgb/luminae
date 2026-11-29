@@ -1,4 +1,5 @@
 import { NextResponse } from 'next/server';
+import { createClient } from '@supabase/supabase-js';
 import { AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
@@ -150,7 +151,35 @@ export async function PATCH(req: Request) {
           { status: 400 }
         );
       }
-      const { error: authErr } = await db.auth.admin.updateUserById(agent.id, { password: pwd });
+      const currentPassword = typeof body.current_password === 'string' ? body.current_password : '';
+      if (!currentPassword) {
+        return NextResponse.json(
+          { error: 'Veuillez saisir votre mot de passe actuel pour confirmer ce changement.' },
+          { status: 400 }
+        );
+      }
+      if (!agent.auth_user_id) {
+        return NextResponse.json(
+          { error: 'Identifiant d’authentification introuvable pour ce compte.' },
+          { status: 400 }
+        );
+      }
+      const verifyClient = createClient(
+        process.env.NEXT_PUBLIC_SUPABASE_URL!,
+        process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+        { auth: { persistSession: false, autoRefreshToken: false } }
+      );
+      const { error: verifyErr } = await verifyClient.auth.signInWithPassword({
+        email: agent.email,
+        password: currentPassword
+      });
+      if (verifyErr) {
+        return NextResponse.json(
+          { error: 'Le mot de passe actuel est incorrect.' },
+          { status: 403 }
+        );
+      }
+      const { error: authErr } = await db.auth.admin.updateUserById(agent.auth_user_id, { password: pwd });
       if (authErr) {
         return NextResponse.json({ error: authErr.message }, { status: 400 });
       }

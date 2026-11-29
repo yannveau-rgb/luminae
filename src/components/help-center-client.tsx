@@ -54,7 +54,7 @@ export function HelpCenterClient({
       {/* En-tête */}
       <header className="border-b border-mist-200 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2 font-display text-base font-bold text-ink">
+          <Link href="/aide" className="flex items-center gap-2 font-display text-base font-bold text-ink">
             <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-lagoon-600 text-xs font-bold text-white">
               L
             </span>

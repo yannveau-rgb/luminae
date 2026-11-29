@@ -56,13 +56,21 @@ const SENSITIVE_INPUT_PATTERNS = [
   'cvv',
   'cvc',
   'ccv',
+  'cvn',
   'exp',
   'token',
   'ssn',
   'iban',
   'rib',
   'bic',
-  'creditcard'
+  'creditcard',
+  'otp',
+  'pin',
+  '2fa',
+  'secu',
+  'nir',
+  'phone',
+  'tel'
 ];
 
 /**

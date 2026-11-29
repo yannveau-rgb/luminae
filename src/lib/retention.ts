@@ -128,11 +128,20 @@ export async function purgeExpired(): Promise<PurgeReport> {
   await removeAttachments(chemins);
 
   if (ids.length > 0) {
-    // Messages, pièces jointes et feedbacks partent en cascade.
+    // Purge des journaux d'appels rattachés aux conversations expirées + suppression en cascade
     for (let i = 0; i < ids.length; i += 200) {
-      await db.from('conversations').delete().in('id', ids.slice(i, i + 200));
+      const chunk = ids.slice(i, i + 200);
+      try {
+        await (db as any).from('call_logs').delete().in('conversation_id', chunk);
+      } catch {}
+      await db.from('conversations').delete().in('id', chunk);
     }
   }
+
+  // Purge des journaux d'appels téléphoniques dépassant la durée de conservation RGPD
+  try {
+    await (db as any).from('call_logs').delete().lt('created_at', limite);
+  } catch {}
 
   // Visiteurs sans aucune conversation et inactifs depuis longtemps (paginé).
   const limiteOrphelin = moisAvant(ORPHAN_VISITOR_MONTHS);
@@ -226,6 +235,12 @@ async function eraseVisitorRecord(visitor: { id: string; auth_user_id: string | 
 
   const chemins = await cheminsDesPieces(ids);
   await removeAttachments(chemins);
+
+  if (ids.length > 0) {
+    try {
+      await (db as any).from('call_logs').delete().in('conversation_id', ids);
+    } catch {}
+  }
 
   // La suppression du visiteur emporte ses conversations en cascade
   // (`on delete cascade` sur `conversations.visitor_id`), et de là les messages.

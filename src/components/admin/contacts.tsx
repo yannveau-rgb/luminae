@@ -175,9 +175,18 @@ export function ContactsPanel() {
                   return (
                     <tr
                       key={c.id}
+                      tabIndex={0}
+                      role="button"
+                      aria-label={`Ouvrir la fiche de ${c.display_name || c.email || 'Visiteur anonyme'}`}
                       onClick={() => openContact(c)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          openContact(c);
+                        }
+                      }}
                       className={cn(
-                        'cursor-pointer transition',
+                        'cursor-pointer transition focus:outline-none focus:ring-2 focus:ring-inset focus:ring-lagoon-500',
                         isSel ? 'bg-lagoon-50/70' : 'hover:bg-mist-50/70'
                       )}
                     >

@@ -225,7 +225,40 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [copilotBusy, setCopilotBusy] = useState(false);
   const [copilotError, setCopilotError] = useState<string | null>(null);
   const [copilotText, setCopilotText] = useState('');
+  const [copilotMode, setCopilotMode] = useState<'draft' | 'rephrase' | 'shorten' | 'empathetic' | 'handoff_note'>('draft');
   const [copilotSources, setCopilotSources] = useState<{ id: string; title: string }[]>([]);
+  const [visibleMsgLimit, setVisibleMsgLimit] = useState(40);
+
+  useEffect(() => {
+    setVisibleMsgLimit(40);
+  }, [conversationId]);
+
+  // Raccourcis clavier productivité dans la vue conversation (hors zone éditable)
+  useEffect(() => {
+    function onConvKeyDown(e: KeyboardEvent) {
+      if (e.altKey && (e.key === 'c' || e.key === 'C')) {
+        e.preventDefault();
+        runCopilot('draft');
+        return;
+      }
+      const target = e.target;
+      if (!(target instanceof HTMLElement)) return;
+      if (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName)) return;
+      if (target.isContentEditable || target.closest('[contenteditable="true"], [role="textbox"], [role="dialog"]')) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === 'n' || e.key === 'N') {
+        e.preventDefault();
+        setNoteMode((v) => !v);
+        composerRef.current?.focus();
+      } else if ((e.key === 'e' || e.key === 'E') && conv && conv.status !== 'resolved') {
+        e.preventDefault();
+        doAction('resolve');
+      }
+    }
+    window.addEventListener('keydown', onConvKeyDown);
+    return () => window.removeEventListener('keydown', onConvKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conv?.status, conversationId]);
 
   // Brouillon « transformer en article »
   const [articleDraft, setArticleDraft] = useState<{
@@ -662,6 +695,15 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     } catch {}
   }
 
+  // Stoppe immédiatement l'indicateur de frappe visiteur dès qu'on passe en note interne
+  useEffect(() => {
+    if (noteMode) {
+      if (typingTimeout.current) clearTimeout(typingTimeout.current);
+      emitTyping(false);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [noteMode]);
+
   function onTyping(on: boolean) {
     if (noteMode) return;
     if (on) {
@@ -678,8 +720,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     }
   }
 
-  async function send(payload: { contentHtml: string; attachments: PendingAttachment[]; forcePublic?: boolean }) {
-    if (sending || (!payload.contentHtml && payload.attachments.length === 0)) return;
+  async function send(payload: { contentHtml: string; attachments: PendingAttachment[]; forcePublic?: boolean }): Promise<boolean> {
+    if (sending || (!payload.contentHtml && payload.attachments.length === 0)) return false;
     const isInternal = payload.forcePublic ? false : noteMode;
     setSending(true);
     setError(null);
@@ -724,20 +766,23 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     };
     setMessages((ms) => [...ms, optimistic]);
 
-    const res = await fetch('/api/agent/messages', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        conversationId,
-        contentHtml: outgoingHtml,
-        internalNote: isInternal,
-        attachments: payload.attachments
-      })
-    });
-    if (!res.ok) {
-      setMessages((ms) => ms.filter((m) => m.id !== tempId));
-      setError('Le message n’a pas pu être envoyé.');
-    } else {
+    try {
+      const res = await fetch('/api/agent/messages', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          conversationId,
+          contentHtml: outgoingHtml,
+          internalNote: isInternal,
+          attachments: payload.attachments
+        })
+      });
+      if (!res.ok) {
+        const errJson = await res.json().catch(() => ({}));
+        setMessages((ms) => ms.filter((m) => m.id !== tempId));
+        setError(errJson.error ?? 'Le message n’a pas pu être envoyé. Votre texte a été conservé.');
+        return false;
+      }
       const j = await res.json();
       if (j.message?.id) {
         // Clé React stable : évite de détruire/recréer le nœud DOM (double animation)
@@ -751,13 +796,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         });
       }
       if (j.conversation) setConv(j.conversation);
+      return true;
+    } catch {
+      setMessages((ms) => ms.filter((m) => m.id !== tempId));
+      setError('Erreur réseau : le message n’a pas été envoyé. Votre texte a été conservé.');
+      return false;
+    } finally {
+      setSending(false);
     }
-    setSending(false);
   }
 
-  async function sendAndResolve(payload: { contentHtml: string; attachments: PendingAttachment[] }) {
-    await send(payload);
+  async function sendAndResolve(payload: { contentHtml: string; attachments: PendingAttachment[] }): Promise<boolean> {
+    const ok = await send(payload);
+    if (!ok) return false;
     await doAction('resolve');
+    return true;
   }
 
   // ── Édition / suppression d'un message déjà envoyé ────────────────────────
@@ -830,20 +883,67 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     }
   }
 
-  // Copilot IA
-  async function runCopilot() {
+  // Copilot IA v2 (streaming SSE + modes éditoriaux + langue cible)
+  async function runCopilot(mode: 'draft' | 'rephrase' | 'shorten' | 'empathetic' | 'handoff_note' = 'draft') {
+    setCopilotMode(mode);
     setCopilotOpen(true);
     setCopilotBusy(true);
     setCopilotError(null);
+    setCopilotText('');
+    setCopilotSources([]);
     try {
-      const res = await fetch(`/api/agent/conversations/${conversationId}/copilot`, { method: 'POST' });
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.error ?? 'Suggestion indisponible.');
-      setCopilotText(j.suggestion ?? '');
-      setCopilotSources(j.sources ?? []);
+      const draftText = composerRef.current?.getText?.() ?? '';
+      const targetLanguage = autoTranslateLang !== 'off' ? autoTranslateLang : detectedForeignLang ?? null;
+      const res = await fetch(`/api/agent/conversations/${conversationId}/copilot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, draftText, targetLanguage, stream: true })
+      });
+      if (!res.ok) {
+        const j = await res.json().catch(() => ({}));
+        throw new Error(j.error ?? 'Suggestion indisponible.');
+      }
+      const ct = res.headers.get('content-type') ?? '';
+      if (ct.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = '';
+        let receivedAny = false;
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split('\n\n');
+          buffer = parts.pop() ?? '';
+          for (const part of parts) {
+            const line = part.trim();
+            if (!line.startsWith('data:')) continue;
+            try {
+              const evt = JSON.parse(line.slice(5).trim());
+              if (evt.type === 'sources' && Array.isArray(evt.sources)) {
+                setCopilotSources(evt.sources);
+              } else if (evt.type === 'delta' && typeof evt.text === 'string') {
+                receivedAny = true;
+                setCopilotText((prev) => prev + evt.text);
+              } else if (evt.type === 'error') {
+                throw new Error(evt.error || 'Suggestion indisponible.');
+              }
+            } catch (parseErr) {
+              if (parseErr instanceof Error && parseErr.message !== 'Unexpected end of JSON input') {
+                throw parseErr;
+              }
+            }
+          }
+        }
+        if (!receivedAny) {
+          throw new Error('Le Copilot n’a proposé aucune réponse. Réessayez.');
+        }
+      } else {
+        const j = await res.json().catch(() => ({}));
+        setCopilotText(j.suggestion ?? '');
+        setCopilotSources(j.sources ?? []);
+      }
     } catch (e) {
-      // L'erreur reste DANS le panneau, avec sa cause : refermé, il laissait
-      // croire que le Copilot « n'affichait rien ».
       setCopilotText('');
       setCopilotSources([]);
       setCopilotError(e instanceof Error ? e.message : 'Suggestion indisponible.');
@@ -853,7 +953,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }
 
   function insertCopilot() {
-    setNoteMode(false);
+    if (copilotMode === 'handoff_note') {
+      setNoteMode(true);
+    } else {
+      setNoteMode(false);
+    }
     composerRef.current?.insertText(copilotText);
     composerRef.current?.focus();
     setCopilotOpen(false);
@@ -1437,12 +1541,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
         <AgentCallPanel call={call} visitorLabel={visitor?.display_name ?? 'Visiteur'} />
 
-        {/* Résumé de prise en charge, rédigé par l'IA au moment de l'escalade */}
+        {/* Fiche de passation (Handoff Brief), rédigée par l'IA */}
         {conv.summary && (
           <div className="flex shrink-0 items-start gap-2 border-b border-aurora-300/50 bg-aurora-100/40 px-4 py-2">
             <Icon name="sparkles" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-aurora-600" />
-            <p className="line-clamp-2 text-xs text-ink-700">
-              <span className="mr-1 font-semibold text-aurora-600">Résumé IA</span>
+            <p className="line-clamp-3 whitespace-pre-line text-xs text-ink-700">
+              <span className="mr-1.5 font-semibold text-aurora-600">Handoff IA</span>
               {conv.summary}
             </p>
           </div>
@@ -1465,10 +1569,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           className="caustic-canvas min-h-0 flex-1 overflow-y-auto overscroll-contain px-3 py-4 md:px-6"
         >
           <div className="mx-auto w-full max-w-3xl">
-          {messages.map((m, i) => {
+          {messages.length > visibleMsgLimit && (
+            <div className="mb-3 flex justify-center">
+              <button
+                type="button"
+                onClick={() => setVisibleMsgLimit((n) => n + 40)}
+                className="rounded-full border border-mist-300 bg-white px-3 py-1 text-2xs font-medium text-ink-600 shadow-card transition-colors hover:bg-mist-100 hover:text-ink"
+              >
+                Charger {Math.min(40, messages.length - visibleMsgLimit)} messages plus anciens ({messages.length - visibleMsgLimit} masqués)
+              </button>
+            </div>
+          )}
+          {messages.slice(-visibleMsgLimit).map((m, i, arr) => {
             if (!m) return null;
-            const prev = messages[i - 1];
-            const next = messages[i + 1];
+            const prev = arr[i - 1];
+            const next = arr[i + 1];
             const prevDay = prev?.created_at ? formatDay(prev.created_at) : '';
             const curDay = m.created_at ? formatDay(m.created_at) : '';
             const nextDay = next?.created_at ? formatDay(next.created_at) : '';
@@ -1491,7 +1606,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               Math.abs(new Date(next.created_at).getTime() - new Date(m.created_at).getTime()) < 120_000;
 
             const stableKey = clientKeys[m.id] ?? m.id;
-            const effectiveReadIso = visitorReadAt || visitor?.last_seen_at || null;
+            const effectiveReadIso = visitorReadAt || null;
             const readByVisitor =
               m.sender === 'agent' &&
               !m.internal_note &&
@@ -1553,12 +1668,37 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         {!resolved && copilotOpen && (
           <div className="shrink-0 animate-slide-up border-t border-mist-200 bg-white px-3 pt-3">
             <div className="mx-auto max-w-3xl rounded-xl border border-aurora-300/60 bg-gradient-to-b from-aurora-100/40 to-white p-3 shadow-card">
-              <div className="mb-2 flex items-center justify-between gap-2">
-                <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                  <Icon name="sparkles" className="h-3.5 w-3.5 text-aurora-600" />
-                  Suggestion du Copilot
-                  <span className="font-normal text-ink-500">· d’après vos articles</span>
-                </span>
+              <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                    <Icon name="sparkles" className="h-3.5 w-3.5 text-aurora-600" />
+                    Copilot IA
+                  </span>
+                  {(
+                    [
+                      ['draft', 'Réponse'],
+                      ['shorten', 'Court'],
+                      ['empathetic', 'Empathique'],
+                      ['rephrase', 'Reformuler'],
+                      ['handoff_note', 'Note passation']
+                    ] as const
+                  ).map(([mKey, mLabel]) => (
+                    <button
+                      key={mKey}
+                      type="button"
+                      disabled={copilotBusy}
+                      onClick={() => runCopilot(mKey)}
+                      className={cn(
+                        'h-6 rounded-md px-2 text-2xs font-medium transition-colors',
+                        copilotMode === mKey
+                          ? 'bg-aurora-600 text-white'
+                          : 'bg-white text-ink-600 ring-1 ring-mist-200 hover:bg-mist-100'
+                      )}
+                    >
+                      {mLabel}
+                    </button>
+                  ))}
+                </div>
                 <button
                   type="button"
                   onClick={() => setCopilotOpen(false)}
@@ -1569,10 +1709,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </button>
               </div>
 
-              {copilotBusy ? (
+              {copilotBusy && !copilotText ? (
                 <div className="flex items-center gap-2 py-2 text-xs text-ink-500">
                   <TypingDots accent="#0B7A6E" />
-                  <span>Lecture de la conversation et des articles…</span>
+                  <span>Analyse du dossier, des diagnostics et des articles…</span>
                 </div>
               ) : copilotError ? (
                 <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-coral-300/70 bg-white px-3 py-2 text-xs text-coral-600">
@@ -1582,7 +1722,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   </span>
                   <button
                     type="button"
-                    onClick={runCopilot}
+                    onClick={() => runCopilot(copilotMode)}
                     className="flex h-7 items-center gap-1 rounded-md px-2 font-medium text-ink-700 hover:bg-mist-100"
                   >
                     <Icon name="refresh" className="h-3.5 w-3.5" />
@@ -1591,8 +1731,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </div>
               ) : (
                 <>
-                  <p className="max-h-32 overflow-y-auto whitespace-pre-wrap rounded-lg border border-mist-200 bg-white p-2.5 text-ui text-ink">
+                  <p className="max-h-36 overflow-y-auto whitespace-pre-wrap rounded-lg border border-mist-200 bg-white p-2.5 text-ui text-ink">
                     {copilotText}
+                    {copilotBusy && <span className="ml-0.5 inline-block h-3.5 w-1.5 animate-pulse bg-aurora-600 align-middle" />}
                   </p>
 
                   {copilotSources.length > 0 && (
@@ -1614,25 +1755,28 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     <button
                       type="button"
                       onClick={insertCopilot}
-                      disabled={!copilotText}
+                      disabled={!copilotText || copilotBusy}
                       className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-3 text-xs font-medium text-white shadow-card transition-colors hover:bg-lagoon-700 disabled:opacity-40"
                     >
-                      Insérer dans la réponse
+                      {copilotMode === 'handoff_note' ? 'Insérer en note interne' : 'Insérer dans la réponse'}
                       <Icon name="arrow-right" className="h-3.5 w-3.5" />
                     </button>
+                    {copilotMode !== 'handoff_note' && (
+                      <button
+                        type="button"
+                        onClick={sendCopilotNow}
+                        disabled={!copilotText || sending || copilotBusy}
+                        className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50 disabled:opacity-40"
+                      >
+                        <Icon name="send" className="h-3.5 w-3.5" />
+                        Envoyer tel quel
+                      </button>
+                    )}
                     <button
                       type="button"
-                      onClick={sendCopilotNow}
-                      disabled={!copilotText || sending}
-                      className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50 disabled:opacity-40"
-                    >
-                      <Icon name="send" className="h-3.5 w-3.5" />
-                      Envoyer tel quel
-                    </button>
-                    <button
-                      type="button"
-                      onClick={runCopilot}
-                      className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink-600 transition-colors hover:bg-mist-100"
+                      disabled={copilotBusy}
+                      onClick={() => runCopilot(copilotMode)}
+                      className="flex h-8 items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-ink-600 transition-colors hover:bg-mist-100 disabled:opacity-40"
                     >
                       <Icon name="refresh" className="h-3.5 w-3.5" />
                       Régénérer
@@ -1728,14 +1872,16 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </p>
               )}
               <Composer
-                key={conversationId}
                 ref={composerRef}
                 conversationId={conversationId}
                 visitorName={visitor?.display_name ?? 'Visiteur'}
+                visitorEmail={visitor?.email ?? null}
+                visitorCompany={(visitor as any)?.company ?? null}
+                visitorPageUrl={conv?.source_url ?? null}
                 agentName={agent.full_name ?? ''}
                 noteMode={noteMode}
                 onToggleNoteMode={setNoteMode}
-                onRunCopilot={runCopilot}
+                onRunCopilot={() => runCopilot('draft')}
                 copilotBusy={copilotBusy}
                 sending={sending}
                 onSubmit={send}
@@ -1922,6 +2068,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       </p>
                     </div>
                   </section>
+
+                  {/* Contexte métier structuré (custom_context transmis par window.Luminae.identify) */}
+                  {(conv as any).custom_context &&
+                    typeof (conv as any).custom_context === 'object' &&
+                    Object.keys((conv as any).custom_context).length > 0 && (
+                      <section className="rounded-xl border border-mist-200 bg-white p-3 shadow-card">
+                        <h3 className="mb-2 flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-ink-500">
+                          <Icon name="sparkles" className="h-3.5 w-3.5 text-aurora-600" />
+                          <span>Contexte métier</span>
+                        </h3>
+                        <dl className="grid grid-cols-1 gap-1.5 text-xs">
+                          {Object.entries((conv as any).custom_context as Record<string, unknown>)
+                            .slice(0, 12)
+                            .map(([k, v]) => (
+                              <div key={k} className="flex items-center justify-between gap-2 rounded-lg bg-mist-50 px-2 py-1">
+                                <dt className="truncate font-medium text-ink-500">{k}</dt>
+                                <dd className="truncate font-mono text-2xs font-semibold text-ink" title={String(v ?? '')}>
+                                  {String(v ?? '')}
+                                </dd>
+                              </div>
+                            ))}
+                        </dl>
+                      </section>
+                    )}
 
                   {/* Historique COMPLET des pages consultées */}
                   <section className="rounded-xl border border-mist-200 bg-white p-3 shadow-card">

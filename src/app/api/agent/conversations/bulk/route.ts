@@ -19,7 +19,12 @@ export async function POST(req: Request) {
   try {
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
-    const { ids, action } = body as { ids?: string[]; action?: 'resolve' | 'reopen' | 'assign' };
+    const { ids, action, agentId, priority } = body as {
+      ids?: string[];
+      action?: 'resolve' | 'reopen' | 'assign' | 'priority';
+      agentId?: string | null;
+      priority?: 'low' | 'normal' | 'urgent';
+    };
 
     if (!Array.isArray(ids) || ids.length === 0) {
       return NextResponse.json({ error: 'Liste de conversations requise.' }, { status: 400 });
@@ -38,6 +43,11 @@ export async function POST(req: Request) {
       patch = { status: 'resolved', resolved_at: now, updated_at: now };
     } else if (action === 'reopen') {
       patch = { status: 'assigned', assigned_agent_id: agent.id, resolved_at: null, updated_at: now };
+    } else if (action === 'assign') {
+      const targetId = agentId && isUuid(agentId) ? agentId : agent.id;
+      patch = { status: 'assigned', assigned_agent_id: targetId, resolved_at: null, updated_at: now };
+    } else if (action === 'priority' && priority && ['low', 'normal', 'urgent'].includes(priority)) {
+      patch = { priority, updated_at: now } as ConversationUpdate;
     } else {
       return NextResponse.json({ error: 'Action groupée non supportée.' }, { status: 400 });
     }
@@ -60,12 +70,16 @@ export async function POST(req: Request) {
       by_agent_id: agent.id
     });
 
-    for (const id of validIds) {
-      await broadcast(`conv:${id}`, 'conversation:update', {
-        id,
-        ...patch
-      }).catch(() => {});
-    }
+    await Promise.allSettled(
+      validIds.map((id) =>
+        broadcast(`conv:${id}`, 'conversation:update', {
+          id,
+          status: patch.status,
+          resolved_at: patch.resolved_at ?? null,
+          updated_at: patch.updated_at
+        })
+      )
+    );
 
     return NextResponse.json({
       success: true,

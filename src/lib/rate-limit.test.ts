@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { clientIp } from './rate-limit.ts';
+import { anonymizeIp, clientIp, isDisposableEmail } from './rate-limit.ts';
 
 console.log('--- Test Rate Limit & Détection IP (clientIp) ---');
 
@@ -44,6 +44,16 @@ console.log('--- Test Rate Limit & Détection IP (clientIp) ---');
   const req = new Request('http://localhost');
   assert.equal(clientIp(req), 'inconnu', 'Fallback à "inconnu"');
   console.log('✓ Fallback à "inconnu" si aucun en-tête');
+}
+
+// 5. Anonymisation IP (RGPD masquage du dernier octet IPv4 & préfixe IPv6)
+{
+  assert.equal(anonymizeIp('203.0.113.195'), '203.0.113.0', 'Masquage du dernier octet IPv4');
+  assert.equal(anonymizeIp('2001:0db8:85a3:0000:0000:8a2e:0370:7334'), '2001:0db8:85a3::', 'Masquage IPv6');
+  assert.equal(anonymizeIp('inconnu'), 'inconnu', 'Conserve inconnu');
+  assert.equal(isDisposableEmail('test@yopmail.com'), true, 'Détecte e-mail jetable yopmail');
+  assert.equal(isDisposableEmail('contact@entreprise.fr'), false, 'Autorise e-mail légitime');
+  console.log('✓ Anonymisation IP RGPD et détection e-mails jetables');
 }
 
 console.log('✓ Tous les tests rate-limit clientIp passent avec succès.');

@@ -86,8 +86,9 @@ export function CommandBar({
       }
     });
 
-    // Conversations récentes
-    for (const c of conversations.slice(0, 12)) {
+    // Conversations (toutes incluses avant filtrage pour que Cmd+K retrouve aussi les plus anciennes)
+    const convSource = query.trim() ? conversations : conversations.slice(0, 12);
+    for (const c of convSource) {
       list.push({
         id: `conv-${c.id}`,
         group: 'Conversations',

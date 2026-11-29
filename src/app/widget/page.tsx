@@ -220,6 +220,10 @@ export default function WidgetPage() {
   const tokenRef = useRef<string>(getVisitorToken());
   const accessTokenRef = useRef<string | null>(null);
   const parentOriginRef = useRef<string | null>(null);
+  // En mode embarqué (?embed=1), le widget démarre fermé : on n'envoie pas d'accusé de lecture tant qu'il n'est pas réellement ouvert.
+  const widgetOpenRef = useRef<boolean>(
+    typeof window !== 'undefined' ? !new URLSearchParams(window.location.search).has('embed') : true
+  );
   const soundMutedRef = useRef(false);
   const contextRef = useRef<VisitorContext>({ url: '', os: '', browser: '', device_type: '' });
   const endRef = useRef<HTMLDivElement>(null);
@@ -500,6 +504,9 @@ export default function WidgetPage() {
         if (!parentOriginRef.current && e.origin && e.origin !== 'null') {
           parentOriginRef.current = e.origin;
         }
+        if (typeof e.data.open === 'boolean') {
+          widgetOpenRef.current = e.data.open;
+        }
         const href = typeof e.data.href === 'string' ? e.data.href : '';
         const title = typeof e.data.title === 'string' ? e.data.title : '';
         if (href) {
@@ -612,6 +619,16 @@ export default function WidgetPage() {
             }
           })
           .catch(() => {});
+      } else if (e.data.type === 'luminae:visibility') {
+        const opened = Boolean(e.data.open);
+        widgetOpenRef.current = opened;
+        if (opened && conversationId && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          fetch('/api/widget/read', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ token: tokenRef.current, conversationId })
+          }).catch(() => {});
+        }
       } else if (e.data.type === 'luminae:proactive_open') {
         const promptHint = typeof e.data.suggestedPrompt === 'string' ? e.data.suggestedPrompt.trim() : '';
         if (promptHint) {
@@ -648,7 +665,12 @@ export default function WidgetPage() {
           if (msg.sender === 'bot') {
             setStreamingBotText('');
           }
-          if (msg.sender === 'agent' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          if (
+            msg.sender === 'agent' &&
+            widgetOpenRef.current &&
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible'
+          ) {
             fetch('/api/widget/read', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -771,7 +793,12 @@ export default function WidgetPage() {
         })
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
-          if (st === 'SUBSCRIBED' && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+          if (
+            st === 'SUBSCRIBED' &&
+            widgetOpenRef.current &&
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible'
+          ) {
             fetch('/api/widget/read', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },

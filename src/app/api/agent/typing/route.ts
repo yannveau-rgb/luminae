@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { origineEtrangere } from '@/lib/csrf';
 import { broadcast } from '@/lib/broadcast';
 import { isUuid } from '@/lib/utils';
 import { formatAgentPublicName } from '@/lib/cobrowse';
@@ -9,6 +10,9 @@ import { formatAgentPublicName } from '@/lib/cobrowse';
  * Indicateur de saisie de l'agent, diffusé au widget via le canal conversation.
  */
 export async function POST(req: Request) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
+  }
   try {
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));

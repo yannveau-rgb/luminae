@@ -165,6 +165,7 @@ export function InboxShell({
   const [searchQuery, setSearchQuery] = useState('');
   const [items, setItems] = useState<InboxItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [inboxRealtimeOk, setInboxRealtimeOk] = useState(false);
   const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all');
   const [quickView, setQuickView] = useState<'all' | 'urgent' | 'email' | 'snoozed'>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
@@ -180,14 +181,20 @@ export function InboxShell({
     }
   });
 
-  function saveCurrentView() {
-    const name = window.prompt('Nom de cette vue personnalisée (ex. « Candidats urgents ») :');
-    if (!name || !name.trim()) return;
+  const [newViewOpen, setNewViewOpen] = useState(false);
+  const [newViewName, setNewViewName] = useState('');
+
+  function submitCurrentView(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    const clean = newViewName.trim();
+    if (!clean) return;
     const next = [
       ...savedViews,
-      { id: `v_${Date.now()}`, name: name.trim().slice(0, 28), segment, profile: profileFilter, quickView, q: searchQuery }
+      { id: `v_${Date.now()}`, name: clean.slice(0, 28), segment, profile: profileFilter, quickView, q: searchQuery }
     ].slice(-6);
     setSavedViews(next);
+    setNewViewName('');
+    setNewViewOpen(false);
     try {
       localStorage.setItem('luminae:inbox-views', JSON.stringify(next));
     } catch {}
@@ -356,7 +363,9 @@ export function InboxShell({
 
       // Canaux privés : voir `src/lib/broadcast.ts`.
       inbox = supabase.channel('inbox:all', { config: { private: true } });
-      inbox.on('broadcast', { event: 'inbox:update' }, scheduleInboxReload).subscribe();
+      inbox.on('broadcast', { event: 'inbox:update' }, scheduleInboxReload).subscribe((st) => {
+        if (!disposed) setInboxRealtimeOk(st === 'SUBSCRIBED');
+      });
 
       perso = supabase.channel(`agent:${agent.id}`, { config: { private: true } });
       perso
@@ -397,15 +406,26 @@ export function InboxShell({
     };
   }, [supabase, agent.id, tab, load, router]);
 
-  // Synchronisation continue réactive (filet de sécurité en complément du Realtime)
+  // Filet de sécurité adaptatif : 15 s si Realtime indisponible, 60 s seulement en mode nominal + resync au retour sur l'onglet
   useEffect(() => {
+    const ms = inboxRealtimeOk ? 60_000 : 15_000;
     const id = setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
       load(tab === 'resolved');
       loadNotifs();
-    }, 12000);
-    return () => clearInterval(id);
-  }, [load, loadNotifs, tab]);
+    }, ms);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        load(tab === 'resolved');
+        loadNotifs();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [inboxRealtimeOk, load, loadNotifs, tab]);
 
   async function logout() {
     await supabase.auth.signOut();
@@ -438,8 +458,11 @@ export function InboxShell({
   const filteredItems = useMemo(() => {
     let list = items;
 
-    // Filtre par segment
-    if (tab === 'open') {
+    // Filtre par onglet et segment
+    if (tab === 'resolved') {
+      list = list.filter((i) => i.status === 'resolved');
+    } else {
+      list = list.filter((i) => i.status !== 'resolved');
       if (segment === 'mine') {
         list = list.filter((i) => i.assigned_agent_id === agent.id);
       } else if (segment === 'waiting') {
@@ -449,15 +472,28 @@ export function InboxShell({
       }
     }
 
-    // Filtre de recherche textuelle (nom, message, conseiller ou numéro de ticket #LUM-XXXX)
+    // Filtre de recherche textuelle (nom, email, entreprise, tags, résumé, message, conseiller ou #LUM-XXXX)
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       list = list.filter((i) => {
         const name = (i.visitor_name ?? '').toLowerCase();
+        const email = ((i as any).visitor_email ?? '').toLowerCase();
+        const company = ((i as any).visitor_company ?? '').toLowerCase();
+        const summary = ((i as any).summary ?? '').toLowerCase();
+        const tags = Array.isArray(i.tags) ? i.tags.join(' ').toLowerCase() : '';
         const msg = (i.last_message?.content ?? '').toLowerCase();
         const assigned = (i.assigned_name ?? '').toLowerCase();
         const ticket = formatTicketRef(i.ticket_number, i.id).toLowerCase();
-        return name.includes(q) || msg.includes(q) || assigned.includes(q) || ticket.includes(q);
+        return (
+          name.includes(q) ||
+          email.includes(q) ||
+          company.includes(q) ||
+          summary.includes(q) ||
+          tags.includes(q) ||
+          msg.includes(q) ||
+          assigned.includes(q) ||
+          ticket.includes(q)
+        );
       });
     }
 
@@ -533,14 +569,15 @@ export function InboxShell({
     }
   }
 
-  // Compteurs pour chaque segment
+  // Compteurs pour chaque segment (uniquement sur les dossiers ouverts)
   const counts = useMemo(() => {
+    const openItems = items.filter((i) => i.status !== 'resolved');
     return {
-      all: items.length,
-      mine: items.filter((i) => i.assigned_agent_id === agent.id).length,
-      waiting: items.filter((i) => i.status === 'waiting').length,
-      bot: items.filter((i) => i.status === 'bot').length,
-      unreadTotal: items.reduce((acc, i) => acc + (i.unread_count || 0), 0)
+      all: openItems.length,
+      mine: openItems.filter((i) => i.assigned_agent_id === agent.id).length,
+      waiting: openItems.filter((i) => i.status === 'waiting').length,
+      bot: openItems.filter((i) => i.status === 'bot').length,
+      unreadTotal: openItems.reduce((acc, i) => acc + (i.unread_count || 0), 0)
     };
   }, [items, agent.id]);
 
@@ -867,14 +904,45 @@ export function InboxShell({
                           </button>
                         </span>
                       ))}
-                      <button
-                        type="button"
-                        onClick={saveCurrentView}
-                        title="Enregistrer les filtres actuels comme vue personnalisée"
-                        className="rounded-md border border-dashed border-mist-300 bg-white px-2 py-1 text-[10px] font-medium text-ink-500 hover:border-lagoon-400 hover:text-lagoon-700"
-                      >
-                        + Sauver vue
-                      </button>
+                      {newViewOpen ? (
+                        <form onSubmit={submitCurrentView} className="inline-flex items-center gap-1">
+                          <input
+                            type="text"
+                            value={newViewName}
+                            onChange={(e) => setNewViewName(e.target.value)}
+                            placeholder="Nom de la vue…"
+                            aria-label="Nom de la vue personnalisée"
+                            maxLength={28}
+                            autoFocus
+                            className="h-6 w-28 rounded-md border border-lagoon-400 bg-white px-2 text-2xs text-ink outline-none"
+                          />
+                          <button
+                            type="submit"
+                            className="h-6 rounded-md bg-lagoon-600 px-2 text-2xs font-semibold text-white hover:bg-lagoon-500"
+                          >
+                            OK
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setNewViewOpen(false);
+                              setNewViewName('');
+                            }}
+                            className="h-6 rounded-md border border-mist-300 bg-white px-1.5 text-2xs text-ink-500 hover:bg-mist-50"
+                          >
+                            ✕
+                          </button>
+                        </form>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setNewViewOpen(true)}
+                          title="Enregistrer les filtres actuels comme vue personnalisée"
+                          className="rounded-md border border-dashed border-mist-300 bg-white px-2 py-1 text-2xs font-medium text-ink-500 hover:border-lagoon-400 hover:text-lagoon-700"
+                        >
+                          + Sauver vue
+                        </button>
+                      )}
                     </div>
                   </div>
                 )}
@@ -907,6 +975,8 @@ export function InboxShell({
                     segment={segment}
                     onReset={() => {
                       setSearchQuery('');
+                      setProfileFilter('all');
+                      setQuickView('all');
                       if (tab === 'open') setSegment('all');
                     }}
                   />

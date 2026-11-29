@@ -50,7 +50,13 @@ export async function notifyAgents(params: {
     const muteWhenOffline = prefs.mute_when_offline !== false;
     if (muteWhenOffline && agent.is_online === false) continue;
 
-    if (prefs[params.type] === false) continue;
+    // Correspondance entre les types de notification émis et les préférences stockées en profil
+    const prefBlocked =
+      prefs[params.type] === false ||
+      (params.type === 'new_message' && prefs.visitor_message === false) ||
+      (params.type === 'assigned' && prefs.escalation === false) ||
+      (params.type === 'mention' && prefs.mention === false);
+    if (prefBlocked) continue;
 
     rows.push({
       agent_id: agent.id,

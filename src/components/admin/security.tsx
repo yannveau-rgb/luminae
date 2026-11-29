@@ -65,8 +65,12 @@ export function SecurityPanel() {
     setBusy(false);
   }
 
-  async function executePurge(req: RgpdRequest) {
-    if (!window.confirm(`Confirmer la purge manuelle des données personnelles du visiteur « ${req.visitor_name} » ?`)) {
+  async function executePurge(req: RgpdRequest, mode: 'anonymize' | 'purge_all' = 'anonymize') {
+    const confirmMsg =
+      mode === 'purge_all'
+        ? `Confirmer la SUPPRESSION TOTALE (fiche, conversations, messages et pièces jointes) du visiteur « ${req.visitor_name} » ? Cette action est irréversible.`
+        : `Confirmer l’anonymisation complète des données personnelles du visiteur « ${req.visitor_name} » ?`;
+    if (!window.confirm(confirmMsg)) {
       return;
     }
     setPurgingId(req.id);
@@ -78,7 +82,7 @@ export function SecurityPanel() {
           requestId: req.id,
           visitorId: req.visitor_id,
           conversationId: req.conversation_id,
-          mode: 'anonymize'
+          mode
         })
       });
       const data = await res.json();
@@ -156,16 +160,27 @@ export function SecurityPanel() {
                     </td>
                     <td className="py-3 text-right">
                       {r.status === 'pending' ? (
-                        <Button
-                          type="button"
-                          size="sm"
-                          variant="danger"
-                          onClick={() => executePurge(r)}
-                          disabled={purgingId === r.id}
-                        >
-                          {purgingId !== r.id && <Icon name="trash" className="h-3.5 w-3.5" />}
-                          {purgingId === r.id ? 'Purge en cours…' : 'Exécuter la purge'}
-                        </Button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => executePurge(r, 'anonymize')}
+                            disabled={purgingId === r.id}
+                          >
+                            {purgingId === r.id ? 'En cours…' : 'Anonymiser'}
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="danger"
+                            onClick={() => executePurge(r, 'purge_all')}
+                            disabled={purgingId === r.id}
+                          >
+                            {purgingId !== r.id && <Icon name="trash" className="h-3.5 w-3.5" />}
+                            {purgingId === r.id ? 'Purge…' : 'Supprimer tout'}
+                          </Button>
+                        </div>
                       ) : (
                         <span className="text-2xs font-medium text-ink-500">Traité</span>
                       )}
@@ -189,14 +204,14 @@ export function SecurityPanel() {
             >
               <select
                 className={inputCls}
-                value={settings.retention_days}
+                value={settings.retention_days >= 30 ? settings.retention_days : 365}
                 onChange={(e) => setSettings((s) => ({ ...s, retention_days: Number(e.target.value) }))}
               >
                 <option value={30}>30 jours (Recommandé DPO strict)</option>
                 <option value={90}>90 jours (Standard)</option>
                 <option value={180}>180 jours (6 mois)</option>
-                <option value={365}>365 jours (1 an)</option>
-                <option value={0}>Aucune purge automatique (Infini)</option>
+                <option value={365}>365 jours (1 an — Maximum recommandé CNIL)</option>
+                <option value={730}>730 jours (2 ans — Archivage intermédiaire)</option>
               </select>
             </Field>
 

@@ -11,16 +11,16 @@ export default function LegalNoticePage() {
     <main className="min-h-screen aurora-dark-bg text-white selection:bg-aurora-500/30 selection:text-white">
       <header className="sticky top-0 z-40 border-b border-white/10 backdrop-blur-xl bg-ink-950/80">
         <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3 sm:px-6 sm:py-4">
-          <Link href="/" className="flex items-center gap-2 sm:gap-3">
+          <Link href="/aide" className="flex items-center gap-2 sm:gap-3">
             <BotOrb size={28} glow />
             <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-white">Luminae</span>
           </Link>
 
           <Link
-            href="/"
+            href="/aide"
             className="rounded-xl border border-white/15 bg-white/5 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-white/10"
           >
-            &larr; Retour à l&apos;accueil
+            &larr; Centre d&apos;aide
           </Link>
         </div>
       </header>
@@ -40,13 +40,14 @@ export default function LegalNoticePage() {
 
         <div className="mt-10 space-y-8 text-sm leading-relaxed text-mist-200">
           <section className="rounded-2xl border border-white/10 bg-white/5 p-6 backdrop-blur-sm">
-            <h2 className="text-base font-bold text-white mb-2">1. Éditeur de la Plateforme</h2>
+            <h2 className="text-base font-bold text-white mb-2">1. Éditeur de la Plateforme (Article 6-III-1 LCEN)</h2>
             <p>
-              Le site et la plateforme <strong>Luminae</strong> (accessible à l&apos;adresse <code>https://luminae.vercel.app</code>) sont édités par l&apos;équipe de développement Luminae.
+              La plateforme logicielle <strong>Luminae</strong> (accessible à l&apos;adresse <code>https://luminae.vercel.app</code>) est exploitée par l&apos;organisation cliente responsable du site hôte intégrant le widget d&apos;assistance.
             </p>
             <ul className="mt-3 space-y-1 text-mist-300">
-              <li><strong>Contact :</strong> <a href="mailto:contact@luminae.app" className="text-aurora-300 underline underline-offset-2">contact@luminae.app</a></li>
-              <li><strong>Directeur de la publication :</strong> Direction Générale Luminae</li>
+              <li><strong>Éditeur &amp; Responsable de publication :</strong> Organisation exploitante de l&apos;instance Luminae (coordonnées sociales, SIREN/RCS et siège social disponibles sur les mentions légales du site hôte principal).</li>
+              <li><strong>Contact support &amp; juridique :</strong> <a href="mailto:contact@luminae.app" className="text-aurora-300 underline underline-offset-2">contact@luminae.app</a></li>
+              <li><strong>Protection des données (DPO) :</strong> <a href="mailto:privacy@luminae.app" className="text-aurora-300 underline underline-offset-2">privacy@luminae.app</a> (<Link href="/confidentialite" className="text-aurora-300 underline underline-offset-2">Politique de confidentialité</Link>)</li>
             </ul>
           </section>
 

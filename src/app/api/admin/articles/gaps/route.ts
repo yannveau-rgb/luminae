@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AuthError, requireAdmin } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
+import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { lexicalOverlapScore } from '@/lib/rag-hybrid';
 import { classifyConversationIntent } from '@/lib/intent-classifier';
@@ -166,17 +167,20 @@ export async function GET() {
  * Génère en 1 clic un brouillon d'article structuré via Mistral AI pour combler une lacune identifiée.
  */
 export async function POST(req: NextRequest) {
+  if (origineEtrangere(req)) {
+    return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
+  }
+  let admin;
   try {
-    await requireAdmin();
+    admin = await requireAdmin();
   } catch (err) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
     }
     throw err;
   }
-  if (origineEtrangere(req)) {
-    return NextResponse.json({ error: 'Origine non autorisée' }, { status: 403 });
-  }
+  const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
+  if (limited) return limited;
 
   const body = await req.json().catch(() => ({}));
   const question = typeof body?.question === 'string' ? body.question.trim().slice(0, 500) : '';
