@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { Icon } from '@/components/icons';
 
 export default function ConversationErrorBoundary({
   error,
@@ -24,8 +25,8 @@ export default function ConversationErrorBoundary({
   return (
     <div className="flex min-h-screen w-full flex-col items-center justify-center bg-mist p-6 text-center">
       <div className="w-full max-w-md rounded-3xl border border-mist-300 bg-white p-8 shadow-panel animate-fade-in">
-        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-coral-50 border border-coral-300 text-2xl text-coral-600 shadow-sm">
-          ⚠️
+        <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-coral-50 border border-coral-300 text-coral-600 shadow-sm">
+          <Icon name="alert" className="h-7 w-7" />
         </div>
 
         <h2 className="mt-4 font-display text-lg font-bold text-ink">
@@ -43,7 +44,7 @@ export default function ConversationErrorBoundary({
             onClick={() => reset()}
             className="flex items-center justify-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 active:scale-95"
           >
-            <span>🔄</span>
+            <Icon name="refresh" className="h-4 w-4" />
             <span>Réessayer</span>
           </button>
 

@@ -5,6 +5,7 @@ import { broadcast } from '@/lib/broadcast';
 import { notifyAgents } from '@/lib/notify';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { getDefaultBot, getSiteByPublicKey } from '@/lib/multi-brand';
+import { dispatchBrandWebhook, dispatchSlackAlert } from '@/lib/integrations-dispatch';
 
 export const dynamic = 'force-dynamic';
 
@@ -217,7 +218,7 @@ export async function POST(req: Request) {
     let conversationId: string;
     const { data: openConv } = await db
       .from('conversations')
-      .select('id, unread_count, tags')
+      .select('id, unread_count, tags, snoozed_until, status')
       .eq('visitor_id', visitorId)
       .eq('bot_id', resolvedBotId)
       .neq('status', 'resolved')
@@ -225,10 +226,12 @@ export async function POST(req: Request) {
       .limit(1)
       .maybeSingle();
 
-    const formattedContent = `✉️ Objet : ${subject}\n\n${bodyText}`;
+    const formattedContent = `Objet : ${subject}\n\n${bodyText}`;
+    let isNewTicket = false;
 
     if (openConv) {
       conversationId = openConv.id;
+      const wasSnoozed = Boolean(openConv.snoozed_until && new Date(openConv.snoozed_until).getTime() > Date.now());
       const existingTags = Array.isArray(openConv.tags) ? openConv.tags : [];
       const nextTags = existingTags.includes('email') ? existingTags : [...existingTags, 'email'];
       await db
@@ -240,7 +243,26 @@ export async function POST(req: Request) {
           updated_at: new Date().toISOString()
         })
         .eq('id', conversationId);
+      if (wasSnoozed) {
+        const { data: wakeNote } = await db
+          .from('messages')
+          .insert({
+            conversation_id: conversationId,
+            sender: 'system',
+            content: 'Mise en pause levée automatiquement : nouvel e-mail du correspondant.',
+            internal_note: true
+          })
+          .select('*')
+          .single();
+        if (wakeNote) await broadcast(`conv:internal:${conversationId}`, 'note:new', wakeNote);
+        await broadcast(`conv:internal:${conversationId}`, 'conversation:update', {
+          id: conversationId,
+          status: openConv.status,
+          snoozed_until: null
+        });
+      }
     } else {
+      isNewTicket = true;
       const { data: newConv, error: cErr } = await db
         .from('conversations')
         .insert({
@@ -282,12 +304,32 @@ export async function POST(req: Request) {
       broadcast('inbox:all', 'inbox:update', { conversation_id: conversationId }),
       notifyAgents({
         type: 'new_message',
-        title: `✉️ E-mail de ${senderName}`,
+        title: `E-mail de ${senderName}`,
         body: `${subject} — ${bodyText.slice(0, 100)}`,
         conversationId,
         brandId: resolvedBrandId
       })
     ]);
+
+    if (isNewTicket) {
+      void dispatchBrandWebhook(resolvedBrandId, 'conversation.created', {
+        conversationId,
+        botId: resolvedBotId,
+        visitorId,
+        sourceUrl: 'email://inbound'
+      });
+      void dispatchSlackAlert(resolvedBrandId, 'new_conversation', {
+        title: `Nouvel e-mail de ${senderName}`,
+        summary: `${subject} — ${bodyText.slice(0, 100)}`,
+        conversationId
+      });
+    }
+    void dispatchBrandWebhook(resolvedBrandId, 'message.visitor', {
+      conversationId,
+      messageId: msg.id,
+      botId: resolvedBotId,
+      content: formattedContent.slice(0, 500)
+    });
 
     return NextResponse.json({
       ok: true,

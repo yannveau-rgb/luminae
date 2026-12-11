@@ -855,12 +855,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           if (e.dataTransfer.files?.length) uploadFiles(e.dataTransfer.files);
         }}
         className={cn(
-          'overflow-hidden rounded-2xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-[3px]',
+          'overflow-hidden rounded-2xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-2',
           draggingOver
-            ? 'border-lagoon-500 bg-lagoon-50/40 ring-[3px] ring-lagoon-500/25'
+            ? 'border-lagoon-500 bg-lagoon-50/40 ring-2 ring-lagoon-500/20'
             : noteMode
               ? 'border-sun-300 bg-sun-50/40 focus-within:border-sun-500 focus-within:ring-sun-300/30'
-              : 'border-mist-300 bg-white focus-within:border-lagoon-500 focus-within:ring-lagoon-500/15'
+              : 'border-mist-300 bg-white focus-within:border-lagoon-500/80 focus-within:ring-lagoon-500/15'
         )}
       >
         {/* Barre supérieure : sélecteur Répondre / Note interne + Copilot IA + Agrandir */}
@@ -878,10 +878,11 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   aria-pressed={!noteMode}
                   onClick={() => onToggleNoteMode(false)}
                   className={cn(
-                    'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
+                    'flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors',
                     !noteMode ? 'bg-white text-ink shadow-card' : 'text-ink-600 hover:text-ink'
                   )}
                 >
+                  <Icon name="reply" className="h-3 w-3" />
                   Répondre
                 </button>
                 <button
@@ -976,7 +977,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onPaste={onPaste}
             onBlur={() => onTyping(false)}
             className={cn(
-              'rich-content w-full overflow-y-auto bg-transparent px-4 pb-2 pt-3 text-sm leading-relaxed text-ink outline-none',
+              'composer-editor rich-content w-full overflow-y-auto bg-transparent px-4 pb-2 pt-3 text-sm leading-relaxed text-ink outline-none focus:outline-none focus-visible:outline-none',
               expanded ? 'min-h-[168px] max-h-[340px]' : 'min-h-[64px] max-h-44'
             )}
             suppressContentEditableWarning

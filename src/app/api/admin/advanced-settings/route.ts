@@ -192,6 +192,9 @@ export async function PUT(request: Request) {
       const botCol = section === 'webhooks' ? 'webhooks_config' : 'telephony_config';
       const botPatch = { [botCol]: cleanData as Json } as Database['public']['Tables']['bots']['Update'];
       await db.from('bots').update(botPatch).eq('id', reqBotId);
+    } else if (!reqBotId && section === 'telephony') {
+      // Réinitialise une éventuelle surcharge héritée au niveau bot pour que le réglage de marque prime.
+      await db.from('bots').update({ telephony_config: null }).eq('brand_id', targetBrandId);
     }
 
     invalidateMultiBrandCache();

@@ -14,7 +14,7 @@ import {
   fetchRtcConfig,
   formatCallDuration,
   playIncomingRingtone,
-  SCREEN_CAPTURE_CONSTRAINTS,
+  requestDisplayMediaStream,
   tuneScreenSender,
   visitorMessageForHangup,
   watchConnection,
@@ -22,6 +22,7 @@ import {
   type SerializedIceCandidate,
   type SerializedSdp
 } from '@/lib/webrtc';
+import { Icon } from '@/components/icons';
 
 export type VisitorCallStatus = 'idle' | 'incoming' | 'connecting' | 'connected';
 
@@ -354,7 +355,7 @@ export function useVisitorCall({
       }
       let screen: MediaStream;
       try {
-        screen = await navigator.mediaDevices.getDisplayMedia(SCREEN_CAPTURE_CONSTRAINTS);
+        screen = await requestDisplayMediaStream();
       } catch {
         if (gen !== genRef.current) return;
         await rejectWithReason('screen_cancelled', 'Partage d’écran annulé.');
@@ -484,7 +485,7 @@ export function useVisitorCall({
     setError(null);
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getDisplayMedia(SCREEN_CAPTURE_CONSTRAINTS);
+      stream = await requestDisplayMediaStream();
     } catch {
       await postSignal('screen_rejected', { reason: 'screen_cancelled' });
       return;
@@ -817,8 +818,8 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lagoon-100 text-lg animate-pulse">
-                {call.callMode === 'screen_only' ? '🖥️' : '📞'}
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700 animate-pulse">
+                <Icon name={call.callMode === 'screen_only' ? 'monitor' : 'phone'} className="h-5 w-5" />
               </span>
               <div>
                 <h3 id="incoming-call-title" className="font-display text-sm font-bold text-ink">
@@ -833,7 +834,7 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
             <p className="mt-3 text-xs leading-relaxed text-ink-600">
               <span className="font-semibold text-ink">{call.agentName}</span>{' '}
               {call.callMode === 'screen_only'
-                ? 'vous propose de partager votre écran pour voir votre problème en direct (sans audio).'
+                ? 'vous propose de partager votre écran pour voir votre problème en direct (sans audio). Sélectionnez « Tout l’écran » dans la fenêtre du navigateur pour un partage complet.'
                 : 'souhaite vous appeler en audio pour vous aider plus rapidement.'}
             </p>
 
@@ -879,8 +880,8 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lagoon-100 text-lg">
-                🖥️
+              <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700">
+                <Icon name="monitor" className="h-5 w-5" />
               </span>
               <div>
                 <h3 id="screen-share-title" className="font-display text-sm font-bold text-ink">
@@ -892,8 +893,8 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
 
             <p className="mt-3 text-xs leading-relaxed text-ink-600">
               <span className="font-semibold text-ink">{call.agentName}</span> vous demande de partager votre écran pour
-              mieux vous guider. Vous pouvez choisir de partager tout votre écran, une fenêtre ou un onglet, et arrêter
-              le partage à tout moment.
+              mieux vous guider. Sélectionnez « Tout l’écran » pour un partage complet ; vous pouvez arrêter le partage
+              à tout moment.
             </p>
 
             <div className="mt-4 flex items-center justify-end gap-2">

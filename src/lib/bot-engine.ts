@@ -7,9 +7,8 @@ import { wantsHumanAgent } from './human-intent';
 import { buildBotMessages, buildSummaryMessages, NO_ANSWER, smallTalkKind } from './ai-prompts';
 import { teamAvailability } from './business-hours';
 import { notifyAgents } from './notify';
-import { safeFetch } from './ssrf';
+import { dispatchBrandWebhook, dispatchSlackAlert } from './integrations-dispatch';
 import { getBotWithBrand, getDefaultBot } from './multi-brand';
-import { createHmac } from 'crypto';
 import {
   COLLECT_FIELD_META,
   evaluateProfileRules,
@@ -371,13 +370,7 @@ export async function escalateConversation(
   const botId = conv.bot_id || bundle?.bot.id;
   const { open, availableAgents, waitPhrase } = await teamAvailability(brandId);
 
-  const brandInt = (bundle?.brand.integrations_config ?? {}) as Record<string, unknown>;
   const routingConfig = (bundle?.bot.routing_config as Record<string, unknown> | null) ?? null;
-  const webhooksConfig =
-    (bundle?.bot.webhooks_config as Record<string, unknown> | null) ??
-    (brandInt.webhooks as Record<string, unknown> | undefined) ??
-    null;
-  const slackConfig = (brandInt.slack as Record<string, unknown> | undefined) ?? null;
 
   const intro =
     reason === 'explicit'
@@ -447,56 +440,21 @@ export async function escalateConversation(
     onlyAgentId: routedAgentId ?? undefined
   });
 
-  // Webhooks sortants (si activés et abonné à conversation.escalated)
-  if (
-    webhooksConfig?.enabled &&
-    typeof webhooksConfig.url === 'string' &&
-    webhooksConfig.url.trim() &&
-    Array.isArray(webhooksConfig.events) &&
-    webhooksConfig.events.includes('conversation.escalated')
-  ) {
-    const payloadStr = JSON.stringify({
-      event: 'conversation.escalated',
-      conversationId: conv.id,
-      brandId,
-      botId,
-      reason,
-      status: nextStatus,
-      assignedAgentId: routedAgentId,
-      lastMessage: lastText ?? null,
-      timestamp: escalatedAt
-    });
-    const secret = typeof webhooksConfig.secret === 'string' ? webhooksConfig.secret : '';
-    const sig = secret ? createHmac('sha256', secret).update(payloadStr).digest('hex') : '';
-    safeFetch(webhooksConfig.url.trim(), {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-Luminae-Event': 'conversation.escalated',
-        ...(sig ? { 'X-Luminae-Signature': `sha256=${sig}` } : {})
-      },
-      body: payloadStr,
-      timeoutMs: 5000
-    }).catch(() => {});
-  }
-
-  // Notification Slack / Discord (si activée sur escalade)
-  if (
-    slackConfig?.enabled &&
-    slackConfig?.notify_on_escalation &&
-    typeof slackConfig.webhook_url === 'string' &&
-    slackConfig.webhook_url.trim()
-  ) {
-    const hookUrl = slackConfig.webhook_url.trim();
-    const isDiscord = /discord(?:app)?\.com\/api\/webhooks\//i.test(hookUrl);
-    const alertText = `🚨 Escalade Luminae (${reason}) — ${lastText ? `"${lastText}"` : 'Nouvelle demande'} [Conversation #${conv.id.slice(0, 8)}]`;
-    safeFetch(hookUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(isDiscord ? { content: alertText } : { text: alertText }),
-      timeoutMs: 5000
-    }).catch(() => {});
-  }
+  // Webhooks sortants (si activés et abonné à conversation.escalated) + alerte Slack / Discord
+  void dispatchBrandWebhook(brandId, 'conversation.escalated', {
+    conversationId: conv.id,
+    botId,
+    reason,
+    status: nextStatus,
+    assignedAgentId: routedAgentId,
+    lastMessage: lastText ?? null
+  });
+  void dispatchSlackAlert(brandId, 'escalation', {
+    title: `Escalade Luminae (${reason})`,
+    summary: lastText ? `"${lastText}"` : 'Nouvelle demande',
+    conversationId: conv.id,
+    brandName: bundle?.brand.name
+  });
 
   // Génération proactive du résumé d'escalade IA pour le conseiller (non bloquant)
   if (!conv.summary) {

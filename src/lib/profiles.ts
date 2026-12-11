@@ -17,33 +17,37 @@ export const PROFILE_KEYS: readonly ProfileKey[] = ['visiteur', 'candidat', 'int
 
 export const PROFILE_META: Record<
   ProfileKey,
-  { label: string; short: string; emoji: string; badgeClass: string; description: string }
+  { label: string; short: string; emoji: string; icon: 'globe' | 'graduation' | 'briefcase' | 'shield'; badgeClass: string; description: string }
 > = {
   visiteur: {
     label: 'Visiteur',
     short: 'Visiteur',
-    emoji: '🌍',
+    emoji: '',
+    icon: 'globe',
     badgeClass: 'bg-mist-100 text-ink-700 border-mist-300',
     description: 'Utilisateur non connecté ou profil non identifié.'
   },
   candidat: {
     label: 'Candidat',
     short: 'Candidat',
-    emoji: '🎓',
+    emoji: '',
+    icon: 'graduation',
     badgeClass: 'bg-lagoon-50 text-lagoon-700 border-lagoon-200',
     description: 'Candidat en préparation ou en cours d’épreuve.'
   },
   intervenant: {
     label: 'Intervenant',
     short: 'Intervenant',
-    emoji: '🧑‍🏫',
+    emoji: '',
+    icon: 'briefcase',
     badgeClass: 'bg-aurora-100/60 text-aurora-600 border-aurora-300/60',
     description: 'Correcteur, surveillant, jury ou formateur.'
   },
   gestionnaire: {
     label: 'Gestionnaire',
     short: 'Gestionnaire',
-    emoji: '🛡️',
+    emoji: '',
+    icon: 'shield',
     badgeClass: 'bg-sun-50 text-sun-700 border-sun-300/70',
     description: 'Organisateur d’examen ou administrateur d’établissement.'
   }
@@ -64,13 +68,13 @@ export const RULE_FIELD_META: Record<
   RuleConditionField,
   { label: string; placeholder: string; group: 'auto' | 'custom' | 'message' }
 > = {
-  message: { label: '💬 Message du visiteur', placeholder: 'micro, caméra, webcam, son', group: 'message' },
-  os: { label: '💻 Système (PC / Mac / Mobile)', placeholder: 'macOS, Windows, iOS, Android', group: 'auto' },
-  browser: { label: '🌐 Navigateur', placeholder: 'Safari, Chrome, Firefox, Edge', group: 'auto' },
-  device: { label: '📱 Type d’appareil', placeholder: 'mobile, tablet, desktop', group: 'auto' },
-  page_url: { label: '🔗 Page consultée (URL)', placeholder: '/examen, /verification, /paiement', group: 'auto' },
-  language: { label: '🗣️ Langue', placeholder: 'fr, en, es', group: 'auto' },
-  custom: { label: '🏷️ Donnée personnalisée', placeholder: 'en_cours, VIP, …', group: 'custom' }
+  message: { label: 'Message du visiteur', placeholder: 'micro, caméra, webcam, son', group: 'message' },
+  os: { label: 'Système (PC / Mac / Mobile)', placeholder: 'macOS, Windows, iOS, Android', group: 'auto' },
+  browser: { label: 'Navigateur', placeholder: 'Safari, Chrome, Firefox, Edge', group: 'auto' },
+  device: { label: 'Type d’appareil', placeholder: 'mobile, tablet, desktop', group: 'auto' },
+  page_url: { label: 'Page consultée (URL)', placeholder: '/examen, /verification, /paiement', group: 'auto' },
+  language: { label: 'Langue', placeholder: 'fr, en, es', group: 'auto' },
+  custom: { label: 'Donnée personnalisée', placeholder: 'en_cours, VIP, …', group: 'custom' }
 };
 
 export const RULE_OPERATOR_LABELS: Record<RuleOperator, string> = {
@@ -121,16 +125,17 @@ export interface ProfileRule {
 
 export type CollectFieldKey = 'email' | 'name' | 'phone' | 'dossier' | 'examen';
 
-export const COLLECT_FIELD_META: Record<CollectFieldKey, { label: string; emoji: string; promptHint: string }> = {
+export const COLLECT_FIELD_META: Record<CollectFieldKey, { label: string; emoji: string; icon: 'mail' | 'user' | 'phone' | 'clipboard' | 'file'; promptHint: string }> = {
   email: {
     label: 'Adresse e-mail',
-    emoji: '✉️',
+    emoji: '',
+    icon: 'mail',
     promptHint: 'son adresse e-mail (afin qu’il reçoive la réponse par e-mail même s’il quitte la page)'
   },
-  name: { label: 'Nom & Prénom', emoji: '👤', promptHint: 'son nom et prénom' },
-  phone: { label: 'Téléphone', emoji: '📞', promptHint: 'son numéro de téléphone' },
-  dossier: { label: 'N° de dossier', emoji: '🗂️', promptHint: 'son numéro de dossier ou matricule' },
-  examen: { label: 'Épreuve / Session', emoji: '📝', promptHint: 'le nom de son épreuve ou session' }
+  name: { label: 'Nom & Prénom', emoji: '', icon: 'user', promptHint: 'son nom et prénom' },
+  phone: { label: 'Téléphone', emoji: '', icon: 'phone', promptHint: 'son numéro de téléphone' },
+  dossier: { label: 'N° de dossier', emoji: '', icon: 'clipboard', promptHint: 'son numéro de dossier ou matricule' },
+  examen: { label: 'Épreuve / Session', emoji: '', icon: 'file', promptHint: 'le nom de son épreuve ou session' }
 };
 
 export interface ProfileConfig {
@@ -182,7 +187,7 @@ export const DEFAULT_PROFILES: ProfilesMap = {
     directHumanPriority: 'normal',
     directHumanMessage: 'Je vous mets immédiatement en relation avec un conseiller.',
     tone: 'formal',
-    welcomeMessage: 'Bonjour 👋 Comment puis-je vous aider aujourd’hui ?',
+    welcomeMessage: 'Bonjour, comment puis-je vous aider aujourd’hui ?',
     suggestions: ['Comment accéder à mon espace ?', 'Problème de connexion', 'Parler à un conseiller'],
     customInstructions:
       'Réponds de façon claire et accueillante. Si la question concerne une épreuve ou un compte privé, invite l’utilisateur à se connecter.',
@@ -199,7 +204,7 @@ export const DEFAULT_PROFILES: ProfilesMap = {
       'Votre demande d’examen est transférée en priorité à un conseiller. Restez sur cette page, votre progression est sauvegardée.',
     tone: 'formal',
     welcomeMessage:
-      'Bonjour {{nom}} 👋 Besoin d’aide pour votre épreuve {{examen_titre}} ? Je vous réponds instantanément.',
+      'Bonjour {{nom}}, besoin d’aide pour votre épreuve {{examen_titre}} ? Je vous réponds instantanément.',
     suggestions: ['Problème de micro ou caméra', 'Connexion internet instable', 'Parler à un surveillant'],
     customInstructions:
       'Le candidat peut être stressé et chronométré : sois rassurant, concis et donne des étapes courtes (1-2-3). Ne donne JAMAIS d’aide sur le contenu académique des questions d’examen.',

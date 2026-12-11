@@ -38,13 +38,16 @@ export function PrechatPanel({ botId }: { botId?: string | null } = {}) {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    setNotice(null);
     const qs = botId ? `&botId=${encodeURIComponent(botId)}` : '';
     fetch(`/api/admin/advanced-settings?section=prechat${qs}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
-        setSettings(j.prechat ?? DEFAULT_PRECHAT);
+        setSettings(j.prechat && typeof j.prechat === 'object' ? { ...DEFAULT_PRECHAT, ...j.prechat } : DEFAULT_PRECHAT);
       })
-      .catch(() => {});
+      .catch(() => {
+        setNotice({ kind: 'error', text: 'Impossible de charger les réglages pré-chat.' });
+      });
   }, [botId]);
 
   async function submit(e: React.FormEvent) {

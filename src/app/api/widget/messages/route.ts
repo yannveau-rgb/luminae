@@ -8,6 +8,7 @@ import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
 import { authenticateWidgetAction } from '@/lib/widget-context';
+import { dispatchBrandWebhook, dispatchSlackAlert } from '@/lib/integrations-dispatch';
 import { getBotWithBrand } from '@/lib/multi-brand';
 import { extractAnonymousAuthUserId, loadVisitorMessages } from '@/lib/widget-messages';
 import { signAttachments } from '@/lib/storage';
@@ -56,7 +57,7 @@ export async function POST(req: Request) {
       : [];
 
     const rawText = (content ?? '').toString().trim().slice(0, 2000);
-    const text = rawText || (pendingAttachments.length > 0 ? '📎 Pièce jointe' : '');
+    const text = rawText || (pendingAttachments.length > 0 ? 'Pièce jointe' : '');
     if (!isUuid(token) || !text) {
       return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
     }
@@ -112,7 +113,9 @@ export async function POST(req: Request) {
       if (data && data.status !== 'resolved') conv = data;
     }
 
+    let isNewConversation = false;
     if (!conv) {
+      isNewConversation = true;
       const safeContextUrl = parseHttpUrl(context?.url)?.toString() ?? null;
       const base = {
         visitor_id: ctx.visitorId,
@@ -172,12 +175,31 @@ export async function POST(req: Request) {
       .single();
     if (msgErr) throw new Error(msgErr.message);
 
+    const wasSnoozed = Boolean((conv as any).snoozed_until && new Date((conv as any).snoozed_until).getTime() > Date.now());
     if ((conv as any).snoozed_until) {
       await db
         .from('conversations')
         .update({ snoozed_until: null, updated_at: new Date().toISOString() } as any)
         .eq('id', conv.id);
       (conv as any).snoozed_until = null;
+      if (wasSnoozed) {
+        const { data: wakeNote } = await db
+          .from('messages')
+          .insert({
+            conversation_id: conv.id,
+            sender: 'system',
+            content: 'Mise en pause levée automatiquement : nouveau message du correspondant.',
+            internal_note: true
+          })
+          .select('*')
+          .single();
+        if (wakeNote) await broadcast(`conv:internal:${conv.id}`, 'note:new', wakeNote);
+        await broadcast(`conv:internal:${conv.id}`, 'conversation:update', {
+          id: conv.id,
+          status: conv.status,
+          snoozed_until: null
+        });
+      }
     }
 
     let signedMsgAttachments: (Attachment & { url: string | null })[] = [];
@@ -209,6 +231,27 @@ export async function POST(req: Request) {
       bot_id: ctx.botId
     });
 
+    if (isNewConversation) {
+      void dispatchBrandWebhook(ctx.brandId, 'conversation.created', {
+        conversationId: conv.id,
+        botId: ctx.botId,
+        visitorId: ctx.visitorId,
+        sourceUrl: conv.source_url
+      });
+      void dispatchSlackAlert(ctx.brandId, 'new_conversation', {
+        title: 'Nouvelle conversation',
+        summary: text.slice(0, 140),
+        conversationId: conv.id,
+        brandName: bundle.brand.name
+      });
+    }
+    void dispatchBrandWebhook(ctx.brandId, 'message.visitor', {
+      conversationId: conv.id,
+      messageId: msg.id,
+      botId: ctx.botId,
+      content: text.slice(0, 500)
+    });
+
     // Workflows intelligents cloisonnés par bot
     let workflowAnswered = false;
     let wfSuggestCall = false;
@@ -225,7 +268,7 @@ export async function POST(req: Request) {
 
       const noteContents = [
         ...wfResult.internalNotes,
-        ...wfResult.tags.map((tag) => `🏷️ Tag automatique : ${tag}`)
+        ...wfResult.tags.map((tag) => `Tag automatique : ${tag}`)
       ];
       if (noteContents.length > 0) {
         const { data: notes } = await db

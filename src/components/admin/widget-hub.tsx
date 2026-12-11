@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
+import { Notice } from '@/components/ui';
 import { InstallGuidePanel } from './install-guide';
 import { PrechatPanel } from './prechat';
 import { TriggersPanel } from './triggers';
@@ -19,7 +20,16 @@ interface HubBrand {
   name: string;
   primary_color: string;
   bots: Array<{ id: string; name: string; display_name: string; is_default: boolean }>;
-  sites: Array<{ id: string; name: string; domain: string; bot_id: string; public_key: string; is_active: boolean }>;
+  sites: Array<{
+    id: string;
+    name: string;
+    domain: string;
+    bot_id: string;
+    public_key: string;
+    is_active: boolean;
+    verified_at?: string | null;
+    allowed_origins?: string[];
+  }>;
 }
 
 export function WidgetHub({ initialTab = 'install' }: { initialTab?: SubTab }) {
@@ -137,11 +147,20 @@ export function WidgetHub({ initialTab = 'install' }: { initialTab?: SubTab }) {
         )}
       </div>
 
+      {sub === 'install' && brandSites.length === 0 && currentBrand && (
+        <Notice kind="warn" title={`Aucun site configuré pour ${currentBrand.name}`}>
+          Ajoutez d’abord un site internet dans « Marques &amp; Assistants » pour obtenir sa clé d’intégration dédiée et restreindre ses origines autorisées.
+        </Notice>
+      )}
+
       {sub === 'install' && (
         <InstallGuidePanel
           siteId={activeSite?.id ?? null}
           siteKey={activeSite?.public_key ?? null}
           siteDomain={activeSite?.domain ?? null}
+          siteVerifiedAt={activeSite?.verified_at ?? null}
+          siteAllowedOrigins={activeSite?.allowed_origins ?? []}
+          brandName={currentBrand?.name ?? null}
         />
       )}
       {sub === 'prechat' && <PrechatPanel botId={botId || null} />}

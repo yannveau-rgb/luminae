@@ -504,7 +504,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
           setNotice({ kind: 'ok', text: 'Article amélioré et structuré avec succès par l’IA.' });
         } else if (mode === 'generate_faq' && data.result) {
           setForm((f) =>
-            f ? { ...f, content: `${f.content.trim()}\n\n---\n\n## ❓ Questions Fréquentes Associées\n\n${data.result}` } : f
+            f ? { ...f, content: `${f.content.trim()}\n\n---\n\n## Questions Fréquentes Associées\n\n${data.result}` } : f
           );
           setNotice({ kind: 'ok', text: 'FAQ générée et ajoutée à l’article.' });
         } else if (mode === 'extract_tags') {
@@ -918,14 +918,14 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                       setForm({ ...form, audiences: next.length > 0 ? next : ['all'] });
                     }}
                     className={cn(
-                      'rounded-full border px-2.5 py-1 text-2xs font-semibold transition',
+                      'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-2xs font-semibold transition',
                       active
                         ? 'border-lagoon-600 bg-lagoon-600 text-white'
                         : 'border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
                     )}
                   >
-                    {active ? '✓ ' : '+ '}
-                    {aud.label}
+                    <Icon name={active ? 'check' : 'plus'} className="h-3 w-3" />
+                    <span>{aud.label}</span>
                   </button>
                 );
               })}
@@ -1060,7 +1060,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                   </button>
                   <button
                     type="button"
-                    onClick={() => insertMarkdown('> 💡 ')}
+                    onClick={() => insertMarkdown('> [Info] ')}
                     className="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors hover:bg-mist-100"
                     title="Encadré d'information"
                   >
@@ -1069,7 +1069,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                   </button>
                   <button
                     type="button"
-                    onClick={() => insertMarkdown('> ⚠️ ')}
+                    onClick={() => insertMarkdown('> [Attention] ')}
                     className="inline-flex items-center gap-1 rounded-lg px-2 py-1 transition-colors hover:bg-mist-100"
                     title="Avertissement"
                   >

@@ -3,6 +3,7 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { isUuid } from '@/lib/utils';
 import { authenticateWidgetAction } from '@/lib/widget-context';
+import { dispatchBrandWebhook } from '@/lib/integrations-dispatch';
 
 /**
  * POST /api/widget/feedback
@@ -54,6 +55,13 @@ export async function POST(req: Request) {
       { onConflict: 'message_id' }
     );
     if (error) throw new Error(error.message);
+
+    void dispatchBrandWebhook(ctx.brandId, 'feedback.submitted', {
+      conversationId: conv.id,
+      messageId,
+      value,
+      botId: ctx.botId
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('[widget/feedback]', err);

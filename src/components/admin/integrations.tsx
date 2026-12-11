@@ -57,6 +57,22 @@ export interface InboundEmailSettings {
   webhook_secret: string;
 }
 
+interface IntegrationBrand {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+function generateSecureHexSecret(prefix: string): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return prefix + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 const DEFAULT_INBOUND_EMAIL: InboundEmailSettings = {
   enabled: false,
   support_address: 'support@votre-domaine.fr',
@@ -66,6 +82,8 @@ const DEFAULT_INBOUND_EMAIL: InboundEmailSettings = {
 
 export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: 'telephony' | 'email' | 'slack' | 'webhooks' } = {}) {
   const [loading, setLoading] = useState(true);
+  const [brands, setBrands] = useState<IntegrationBrand[]>([]);
+  const [brandId, setBrandId] = useState<string>('');
   const [activeSubTab, setActiveSubTab] = useState<'telephony' | 'email' | 'slack' | 'webhooks'>(initialTab);
   const [telephony, setTelephony] = useState<TelephonySettings>(DEFAULT_TELEPHONY);
   const [inboundEmail, setInboundEmail] = useState<InboundEmailSettings>(DEFAULT_INBOUND_EMAIL);
@@ -74,19 +92,40 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
   const [busy, setBusy] = useState(false);
   const [simulatingCall, setSimulatingCall] = useState(false);
   const [simulatingEmail, setSimulatingEmail] = useState(false);
+  const [testingSlack, setTestingSlack] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/advanced-settings?section=integrations', { cache: 'no-store' })
+    fetch('/api/admin/brands', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        const list: IntegrationBrand[] = (j?.brands ?? []).map((b: any) => ({
+          id: b.id,
+          name: b.name,
+          slug: b.slug
+        }));
+        setBrands(list);
+        if (list.length > 0) setBrandId((prev) => prev || list[0].id);
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    setLoading(true);
+    const qs = brandId ? `&brandId=${encodeURIComponent(brandId)}` : '';
+    fetch(`/api/admin/advanced-settings?section=integrations${qs}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
-        if (j.telephony) setTelephony(j.telephony);
-        if (j.inbound_email) setInboundEmail({ ...DEFAULT_INBOUND_EMAIL, ...j.inbound_email });
-        if (j.slack) setSlack(j.slack);
+        setTelephony(j.telephony ? { ...DEFAULT_TELEPHONY, ...j.telephony } : DEFAULT_TELEPHONY);
+        setInboundEmail(j.inbound_email ? { ...DEFAULT_INBOUND_EMAIL, ...j.inbound_email } : DEFAULT_INBOUND_EMAIL);
+        setSlack(j.slack ? { ...DEFAULT_SLACK, ...j.slack } : DEFAULT_SLACK);
       })
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, []);
+  }, [brandId]);
+
+  const activeBrand = brands.find((b) => b.id === brandId) ?? null;
+  const brandQuery = activeBrand?.slug ? `?brand=${encodeURIComponent(activeBrand.slug)}` : '';
 
   async function submitTelephony(e: React.FormEvent) {
     e.preventDefault();
@@ -95,7 +134,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
     const res = await fetch('/api/admin/advanced-settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ section: 'telephony', data: telephony })
+      body: JSON.stringify({ section: 'telephony', data: telephony, ...(brandId ? { brandId } : {}) })
     });
     if (res.ok) {
       setNotice({ kind: 'ok', text: 'Paramètres de téléphonie enregistrés avec succès.' });
@@ -106,12 +145,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
   }
 
   function generateWebhookSecret() {
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let out = 'lum_tel_';
-    for (let i = 0; i < 24; i++) {
-      out += chars[Math.floor(Math.random() * chars.length)];
-    }
-    setTelephony((prev) => ({ ...prev, webhook_secret: out }));
+    setTelephony((prev) => ({ ...prev, webhook_secret: generateSecureHexSecret('lum_tel_') }));
   }
 
   async function simulateIncomingCall() {
@@ -125,7 +159,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
     setSimulatingCall(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/webhooks/telephony', {
+      const res = await fetch(`/api/webhooks/telephony${brandQuery}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -165,7 +199,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
     const res = await fetch('/api/admin/advanced-settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ section: 'inbound_email', data: inboundEmail })
+      body: JSON.stringify({ section: 'inbound_email', data: inboundEmail, ...(brandId ? { brandId } : {}) })
     });
     if (res.ok) {
       setNotice({ kind: 'ok', text: 'Configuration de la boîte e-mail entrante enregistrée.' });
@@ -176,10 +210,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
   }
 
   function generateEmailSecret() {
-    const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
-    let out = 'lum_mail_';
-    for (let i = 0; i < 24; i++) out += chars[Math.floor(Math.random() * chars.length)];
-    setInboundEmail((prev) => ({ ...prev, webhook_secret: out }));
+    setInboundEmail((prev) => ({ ...prev, webhook_secret: generateSecureHexSecret('lum_mail_') }));
   }
 
   async function simulateInboundEmail() {
@@ -190,7 +221,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
     setSimulatingEmail(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/webhooks/inbound-email', {
+      const res = await fetch(`/api/webhooks/inbound-email${brandQuery}`, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -225,7 +256,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
     const res = await fetch('/api/admin/advanced-settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ section: 'slack', data: slack })
+      body: JSON.stringify({ section: 'slack', data: slack, ...(brandId ? { brandId } : {}) })
     });
     if (res.ok) {
       setNotice({ kind: 'ok', text: 'Paramètres de notification Slack / Discord enregistrés.' });
@@ -233,6 +264,32 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
       setNotice({ kind: 'error', text: 'Impossible d’enregistrer la configuration Slack.' });
     }
     setBusy(false);
+  }
+
+  async function testSlackWebhook() {
+    if (!slack.webhook_url.trim()) {
+      setNotice({ kind: 'error', text: 'Saisissez une URL Slack ou Discord valide avant de tester.' });
+      return;
+    }
+    setTestingSlack(true);
+    setNotice(null);
+    try {
+      const res = await fetch('/api/admin/webhooks/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url: slack.webhook_url.trim(), mode: 'slack' })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.success) {
+        setNotice({ kind: 'ok', text: `Notification de test envoyée sur Slack / Discord (HTTP ${j.status}).` });
+      } else {
+        setNotice({ kind: 'error', text: j.error ?? 'Échec de l’envoi vers Slack / Discord.' });
+      }
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau lors du test Slack / Discord.' });
+    } finally {
+      setTestingSlack(false);
+    }
   }
 
   if (loading) {
@@ -250,10 +307,32 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
 
   return (
     <div className="animate-fade-in space-y-5">
-      <SectionHeader
-        title="Intégrations & Connecteurs"
-        description="Connectez Luminae à votre téléphonie (appel direct), vos alertes d’équipe (Slack / Discord) et vos automatisations (Zapier, Make, Webhooks)."
-      />
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <SectionHeader
+          title="Intégrations & Connecteurs"
+          description="Connectez Luminae à votre téléphonie (appel direct), vos alertes d’équipe (Slack / Discord) et vos automatisations (Zapier, Make, Webhooks)."
+        />
+        {brands.length > 0 && (
+          <div className="flex items-center gap-2 rounded-xl border border-mist-200 bg-white px-3 py-1.5 shadow-card">
+            <span className="text-2xs font-semibold text-ink-500">Marque :</span>
+            <select
+              aria-label="Marque pour les intégrations"
+              value={brandId}
+              onChange={(e) => {
+                setBrandId(e.target.value);
+                setNotice(null);
+              }}
+              className="rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+            >
+              {brands.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
+      </div>
 
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
@@ -288,7 +367,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
               : 'border border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
           }`}
         >
-          <span>✉️</span>
+          <Icon name="mail" className="h-3.5 w-3.5" />
           <span>Boîte e-mail entrante</span>
           {inboundEmail.enabled && (
             <span className="rounded-full bg-white/20 px-1.5 text-2xs">Actif</span>
@@ -425,7 +504,10 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
           <Card className="space-y-4 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h4 className="text-sm font-bold text-ink">📞 Connecteur Hotline existante (Suivi &amp; Statistiques d’appels)</h4>
+                <h4 className="flex items-center gap-2 text-sm font-bold text-ink">
+                  <Icon name="phone" className="h-4 w-4 text-lagoon-600" />
+                  <span>Connecteur Hotline existante (Suivi &amp; Statistiques d’appels)</span>
+                </h4>
                 <p className="mt-0.5 text-xs text-ink-500">
                   Branchez votre standard téléphonique actuel (Ringover, Quicktalk, Aircall, OVH Télécom, Twilio, 3CX…) pour
                   remonter automatiquement chaque appel, qui a répondu, la durée et le temps d’attente dans Luminae.
@@ -473,8 +555,8 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
                     readOnly
                     value={
                       typeof window !== 'undefined'
-                        ? `${window.location.origin}/api/webhooks/telephony`
-                        : 'https://luminae.vercel.app/api/webhooks/telephony'
+                        ? `${window.location.origin}/api/webhooks/telephony${brandQuery}`
+                        : `https://luminae.vercel.app/api/webhooks/telephony${brandQuery}`
                     }
                     className={`${inputCls} font-mono text-2xs`}
                   />
@@ -483,8 +565,8 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
                     onClick={() => {
                       const url =
                         typeof window !== 'undefined'
-                          ? `${window.location.origin}/api/webhooks/telephony`
-                          : 'https://luminae.vercel.app/api/webhooks/telephony';
+                          ? `${window.location.origin}/api/webhooks/telephony${brandQuery}`
+                          : `https://luminae.vercel.app/api/webhooks/telephony${brandQuery}`;
                       navigator.clipboard?.writeText(url).catch(() => {});
                       setNotice({ kind: 'ok', text: 'URL du webhook téléphonie copiée.' });
                     }}
@@ -538,7 +620,10 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
           <Card className="space-y-4 p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h4 className="text-sm font-bold text-ink">✉️ Boîte e-mail entrante (E-mails → Tickets Inbox)</h4>
+                <h4 className="flex items-center gap-2 text-sm font-bold text-ink">
+                  <Icon name="mail" className="h-4 w-4 text-lagoon-600" />
+                  <span>Boîte e-mail entrante (E-mails → Tickets Inbox)</span>
+                </h4>
                 <p className="mt-0.5 text-xs text-ink-500">
                   Recevez vos e-mails clients (ex. <code>support@votre-domaine.fr</code>) directement dans la Boîte de
                   réception Luminae. Quand un conseiller répond, la réponse repart automatiquement par e-mail.
@@ -598,8 +683,8 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
                   readOnly
                   value={
                     typeof window !== 'undefined'
-                      ? `${window.location.origin}/api/webhooks/inbound-email`
-                      : 'https://luminae.vercel.app/api/webhooks/inbound-email'
+                      ? `${window.location.origin}/api/webhooks/inbound-email${brandQuery}`
+                      : `https://luminae.vercel.app/api/webhooks/inbound-email${brandQuery}`
                   }
                   className={`${inputCls} font-mono text-2xs`}
                 />
@@ -608,8 +693,8 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
                   onClick={() => {
                     const url =
                       typeof window !== 'undefined'
-                        ? `${window.location.origin}/api/webhooks/inbound-email`
-                        : 'https://luminae.vercel.app/api/webhooks/inbound-email';
+                        ? `${window.location.origin}/api/webhooks/inbound-email${brandQuery}`
+                        : `https://luminae.vercel.app/api/webhooks/inbound-email${brandQuery}`;
                     navigator.clipboard?.writeText(url).catch(() => {});
                     setNotice({ kind: 'ok', text: 'URL du webhook e-mail copiée.' });
                   }}
@@ -714,14 +799,25 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
             )}
           </Card>
 
-          <div className="flex justify-end pt-2">
+          <div className="flex flex-wrap items-center justify-end gap-2 pt-2">
+            {slack.webhook_url.trim() && (
+              <button
+                type="button"
+                disabled={testingSlack}
+                onClick={testSlackWebhook}
+                className="btn-moment btn-moment-secondary inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-xs font-semibold disabled:opacity-50"
+              >
+                <Icon name="send" className="h-3.5 w-3.5" />
+                <span>{testingSlack ? 'Test en cours…' : 'Tester l’alerte Slack / Discord'}</span>
+              </button>
+            )}
             <SaveButton busy={busy} />
           </div>
         </form>
       )}
 
       {/* ── 3. Onglet Zapier, Make & Webhooks ────────────────────────────────── */}
-      {activeSubTab === 'webhooks' && <WebhooksPanel />}
+      {activeSubTab === 'webhooks' && <WebhooksPanel brandId={brandId || undefined} />}
     </div>
   );
 }

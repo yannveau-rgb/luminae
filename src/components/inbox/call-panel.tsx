@@ -657,9 +657,22 @@ export function AgentCallPanel({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const fullscreenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const prevStreamRef = useRef<MediaStream | null>(null);
   const [screenFullscreen, setScreenFullscreen] = useState(false);
+  const [screenZoom, setScreenZoom] = useState<'fit' | 1 | 1.25 | 1.5 | 2>('fit');
   // Autoplay bloqué (Safari/iOS, politiques strictes) : le son attend un geste de l'utilisateur.
   const [audioBlocked, setAudioBlocked] = useState(false);
+
+  // Dès qu'un nouveau partage d'écran arrive, ouvrir d'emblée en plein écran complet.
+  useEffect(() => {
+    if (call.remoteScreenStream && prevStreamRef.current !== call.remoteScreenStream) {
+      setScreenFullscreen(true);
+      setScreenZoom('fit');
+    } else if (!call.remoteScreenStream) {
+      setScreenFullscreen(false);
+    }
+    prevStreamRef.current = call.remoteScreenStream;
+  }, [call.remoteScreenStream]);
 
   function captureScreenSnapshot() {
     const video = (screenFullscreen ? fullscreenVideoRef.current : inlineVideoRef.current) || inlineVideoRef.current || fullscreenVideoRef.current;
@@ -787,14 +800,27 @@ export function AgentCallPanel({
                 )}
 
                 {call.remoteScreenStream ? (
-                  <button
-                    type="button"
-                    onClick={() => setScreenFullscreen(true)}
-                    className="flex h-7 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-lagoon-500"
-                  >
-                    <Icon name="monitor" className="h-3.5 w-3.5" />
-                    <span>Écran plein format</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={captureScreenSnapshot}
+                      title="Enregistrer une capture PNG de l'écran du visiteur"
+                      className="flex h-7 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/20"
+                    >
+                      <Icon name="camera" className="h-3.5 w-3.5" />
+                      <span>Capturer</span>
+                    </button>
+                    {!screenFullscreen && (
+                      <button
+                        type="button"
+                        onClick={() => setScreenFullscreen(true)}
+                        className="flex h-7 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-lagoon-500"
+                      >
+                        <Icon name="maximize" className="h-3.5 w-3.5" />
+                        <span>Plein écran</span>
+                      </button>
+                    )}
+                  </>
                 ) : call.mode === 'audio' ? (
                   <button
                     type="button"
@@ -848,33 +874,15 @@ export function AgentCallPanel({
         </div>
       )}
 
-      {/* Aperçu intégré de l'écran partagé par le visiteur */}
+      {/* Aperçu réduit si l'agent a quitté le plein écran (aucune barre dupliquée) */}
       {call.remoteScreenStream && !screenFullscreen && (
         <div className="shrink-0 border-b border-mist-200 bg-ink-950 p-3">
-          <div className="mb-2 flex items-center justify-between text-xs text-white">
-            <span className="flex items-center gap-2 font-medium">
-              <span className="h-2 w-2 rounded-full bg-lagoon-400 animate-pulse" aria-hidden />
-              Écran partagé en direct · {visitorLabel}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={captureScreenSnapshot}
-                title="Enregistrer une capture PNG de l'écran du visiteur"
-                className="rounded-md bg-white/10 px-2.5 py-1 text-2xs font-medium text-white hover:bg-white/20"
-              >
-                📸 Capturer
-              </button>
-              <button
-                type="button"
-                onClick={() => setScreenFullscreen(true)}
-                className="rounded-md bg-white/10 px-2.5 py-1 text-2xs font-medium text-white hover:bg-white/20"
-              >
-                Agrandir en plein écran
-              </button>
-            </div>
-          </div>
-          <div className="relative mx-auto aspect-video max-h-[280px] w-full overflow-hidden rounded-lg border border-white/10 bg-black">
+          <button
+            type="button"
+            onClick={() => setScreenFullscreen(true)}
+            title="Cliquer pour agrandir en plein écran"
+            className="group relative mx-auto block aspect-video max-h-[300px] w-full overflow-hidden rounded-xl border border-white/10 bg-black"
+          >
             <video
               ref={inlineVideoRef}
               autoPlay
@@ -882,7 +890,11 @@ export function AgentCallPanel({
               muted
               className="h-full w-full object-contain"
             />
-          </div>
+            <span className="pointer-events-none absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-lg bg-ink-900/85 px-2.5 py-1 text-2xs font-medium text-white opacity-90 shadow-pop transition group-hover:bg-lagoon-600 group-hover:opacity-100">
+              <Icon name="maximize" className="h-3.5 w-3.5" />
+              <span>Agrandir</span>
+            </span>
+          </button>
         </div>
       )}
 
@@ -895,58 +907,106 @@ export function AgentCallPanel({
           onKeyDown={(e) => {
             if (e.key === 'Escape') setScreenFullscreen(false);
           }}
-          className="fixed inset-0 z-50 flex flex-col bg-ink-950/90 p-3 backdrop-blur-sm sm:p-5"
+          className="fixed inset-0 z-50 flex flex-col bg-ink-950/95 p-3 backdrop-blur-sm sm:p-4"
         >
-          <div className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-ink-900 px-4 py-2.5 text-white">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-ink-900 px-4 py-2 text-white">
             <div className="flex items-center gap-2.5 text-sm font-semibold">
               <span className="h-2.5 w-2.5 rounded-full bg-lagoon-400 animate-pulse" aria-hidden />
               <span>Écran de {visitorLabel}</span>
               <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs tabular-nums text-lagoon-200">
                 {formatCallDuration(call.durationSec)}
               </span>
+              {call.quality && (
+                <span
+                  className={cn(
+                    'rounded-md px-2 py-0.5 text-2xs font-medium',
+                    call.quality === 'good' && 'bg-lagoon-600/30 text-lagoon-200',
+                    call.quality === 'fair' && 'bg-sun-500/20 text-sun-100',
+                    call.quality === 'poor' && 'bg-coral-600/30 text-coral-300'
+                  )}
+                >
+                  {call.quality === 'good' ? 'Connexion bonne' : call.quality === 'fair' ? 'Connexion moyenne' : 'Connexion faible'}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label="Zoom de l’écran partagé" className="hidden items-center gap-0.5 rounded-lg bg-white/10 p-0.5 sm:flex">
+                {(
+                  [
+                    ['fit', 'Adapter'],
+                    [1, '100%'],
+                    [1.25, '125%'],
+                    [1.5, '150%'],
+                    [2, '200%']
+                  ] as const
+                ).map(([zVal, zLbl]) => (
+                  <button
+                    key={String(zVal)}
+                    type="button"
+                    onClick={() => setScreenZoom(zVal)}
+                    className={cn(
+                      'h-7 rounded-md px-2 text-2xs font-medium transition-colors',
+                      screenZoom === zVal ? 'bg-lagoon-600 text-white' : 'text-mist-300 hover:text-white'
+                    )}
+                  >
+                    {zLbl}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={captureScreenSnapshot}
                 title="Enregistrer une capture PNG de l'écran du visiteur"
                 className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20"
               >
-                📸 Capturer
+                <Icon name="camera" className="h-3.5 w-3.5" />
+                <span>Capturer</span>
               </button>
-              <button
-                type="button"
-                onClick={call.toggleMute}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20"
-              >
-                <Icon name="mic" className="h-3.5 w-3.5" />
-                <span>{call.muted ? 'Micro coupé' : 'Couper micro'}</span>
-              </button>
+              {call.mode === 'audio' && (
+                <button
+                  type="button"
+                  onClick={call.toggleMute}
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20"
+                >
+                  <Icon name="mic" className="h-3.5 w-3.5" />
+                  <span>{call.muted ? 'Micro coupé' : 'Couper micro'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={call.hangup}
                 className="flex h-8 items-center gap-1.5 rounded-lg bg-coral-600 px-3 text-xs font-semibold text-white hover:bg-coral-500"
               >
-                <Icon name="phone" className="h-3.5 w-3.5 rotate-[135deg]" />
-                <span>Raccrocher</span>
+                <Icon
+                  name={call.mode === 'screen_only' ? 'close' : 'phone'}
+                  className={cn('h-3.5 w-3.5', call.mode !== 'screen_only' && 'rotate-[135deg]')}
+                />
+                <span>{call.mode === 'screen_only' ? 'Arrêter le partage' : 'Raccrocher'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setScreenFullscreen(false)}
+                title="Réduire l'écran partagé"
                 aria-label="Réduire le plein écran"
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white hover:bg-white/20"
               >
-                <Icon name="close" className="h-4 w-4" />
+                <Icon name="minimize" className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Réduire</span>
               </button>
             </div>
           </div>
-          <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-white/10 bg-black">
+          <div className={cn('relative min-h-0 flex-1 rounded-xl border border-white/10 bg-black', screenZoom === 'fit' ? 'overflow-hidden' : 'overflow-auto')}>
             <video
               ref={fullscreenVideoRef}
               autoPlay
               playsInline
               muted
-              className="h-full w-full object-contain"
+              style={
+                screenZoom === 'fit'
+                  ? undefined
+                  : { width: `${screenZoom * 100}%`, height: `${screenZoom * 100}%`, maxWidth: 'none' }
+              }
+              className={cn(screenZoom === 'fit' ? 'h-full w-full object-contain' : 'block object-contain')}
             />
           </div>
         </div>

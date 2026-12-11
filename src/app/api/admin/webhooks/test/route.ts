@@ -25,10 +25,36 @@ export async function POST(request: Request) {
   if (limited) return limited;
 
   const body = await request.json().catch(() => null);
-  const { url, secret } = body ?? {};
+  const { url, secret, mode } = body ?? {};
 
   if (!url || typeof url !== 'string' || !url.startsWith('http')) {
     return NextResponse.json({ error: 'URL de webhook invalide' }, { status: 400 });
+  }
+
+  if (mode === 'slack') {
+    const isDiscord = /discord(?:app)?\.com\/api\/webhooks\//i.test(url);
+    const alertText = 'Test de notification Luminae : votre connecteur Slack / Discord est bien opérationnel.';
+    try {
+      const response = await safeFetch(url, {
+        method: 'POST',
+        allowHttp: true,
+        timeoutMs: 6000,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(isDiscord ? { content: alertText } : { text: alertText })
+      });
+      return NextResponse.json({
+        success: response.ok,
+        status: response.status,
+        statusText: response.statusText,
+        error: response.ok ? undefined : `Le serveur distant a répondu avec le statut HTTP ${response.status}`
+      });
+    } catch (fetchErr: unknown) {
+      const error = fetchErr as { message?: string };
+      return NextResponse.json({
+        success: false,
+        error: error.message ?? 'Délai d’attente dépassé ou erreur réseau lors du test.'
+      }, { status: 502 });
+    }
   }
 
   const testPayload = {

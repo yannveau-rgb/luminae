@@ -182,9 +182,16 @@ export function SupportDrawerTools({
     }
   }
 
+  const [customSnoozeDate, setCustomSnoozeDate] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  });
+  const [customSnoozeTime, setCustomSnoozeTime] = useState('09:00');
+
   async function applySnooze(hours: number | null) {
     if (hours === null) {
-      await patchConv({ action: 'snooze', snoozed_until: null }, 'snooze', 'Mise en attente levée.');
+      await patchConv({ action: 'snooze', snoozed_until: null }, 'snooze', 'Mise en pause levée.');
       return;
     }
     const target = new Date();
@@ -197,7 +204,22 @@ export function SupportDrawerTools({
     await patchConv(
       { action: 'snooze', snoozed_until: target.toISOString() },
       'snooze',
-      `En attente jusqu’au ${target.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.`
+      `En pause jusqu’au ${target.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.`
+    );
+  }
+
+  async function applyCustomSnooze(e: React.FormEvent) {
+    e.preventDefault();
+    if (!customSnoozeDate || !customSnoozeTime) return;
+    const target = new Date(`${customSnoozeDate}T${customSnoozeTime}`);
+    if (Number.isNaN(target.getTime()) || target.getTime() <= Date.now()) {
+      setFeedback('Choisissez un jour et une heure dans le futur.');
+      return;
+    }
+    await patchConv(
+      { action: 'snooze', snoozed_until: target.toISOString() },
+      'snooze',
+      `En pause jusqu’au ${target.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.`
     );
   }
 
@@ -290,10 +312,10 @@ export function SupportDrawerTools({
           </div>
         </div>
 
-        {/* Mise en attente (Snooze) */}
-        <div className="space-y-1">
+        {/* Mise en pause (Snooze) */}
+        <div className="space-y-2">
           <div className="flex items-center justify-between">
-            <p className="text-2xs font-medium text-ink-500">En attente client (Snooze)</p>
+            <p className="text-2xs font-medium text-ink-500">Mise en pause (retour programmé)</p>
             {isSnoozed && (
               <span className="text-[10px] font-semibold text-sun-700">
                 Jusqu’au {new Date(conv.snoozed_until!).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
@@ -324,10 +346,33 @@ export function SupportDrawerTools({
                 onClick={() => applySnooze(null)}
                 className="rounded-md border border-sun-300/60 bg-sun-50 px-2 py-1 text-2xs font-medium text-sun-700 hover:bg-sun-100"
               >
-                Lever
+                Reprendre
               </button>
             )}
           </div>
+          <form onSubmit={applyCustomSnooze} className="grid grid-cols-[1fr_auto_auto] items-center gap-1">
+            <input
+              type="date"
+              value={customSnoozeDate}
+              onChange={(e) => setCustomSnoozeDate(e.target.value)}
+              aria-label="Jour de retour dans À traiter"
+              className="h-7 min-w-0 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[11px] text-ink outline-none focus:border-lagoon-500 focus:bg-white"
+            />
+            <input
+              type="time"
+              value={customSnoozeTime}
+              onChange={(e) => setCustomSnoozeTime(e.target.value)}
+              aria-label="Heure de retour dans À traiter"
+              className="h-7 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[11px] text-ink outline-none focus:border-lagoon-500 focus:bg-white"
+            />
+            <button
+              type="submit"
+              disabled={busyAction === 'snooze'}
+              className="h-7 rounded-md bg-ink-900 px-2 text-[11px] font-medium text-white hover:bg-ink-800 disabled:opacity-50"
+            >
+              OK
+            </button>
+          </form>
         </div>
       </section>
       )}

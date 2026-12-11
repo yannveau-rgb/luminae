@@ -17,7 +17,7 @@
  */
 
 import { forwardRef } from 'react';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
 import { Skeleton } from '@/components/ui';
 import { cn, timeAgo } from '@/lib/utils';
 import { computeSlaStatus, formatTicketRef } from '@/lib/support-helpers';
@@ -25,7 +25,7 @@ import { normalizeProfileKey, PROFILE_META, type ProfileKey } from '@/lib/profil
 import type { ConversationPriority, ConversationStatus } from '@/lib/types';
 import { Avatar, StatusBadge, UnreadBadge } from './parts';
 
-export type ListTab = 'open' | 'resolved';
+export type ListTab = 'open' | 'snoozed' | 'resolved';
 export type FilterSegment = 'all' | 'mine' | 'waiting' | 'bot' | 'resolved';
 
 export interface ListItem {
@@ -89,14 +89,21 @@ export const SearchField = forwardRef<HTMLInputElement, { value: string; onChang
 
 /* ── En cours / Résolues ───────────────────────────────────────────────────── */
 
-export function ListTabs({ tab, onChange }: { tab: ListTab; onChange: (t: ListTab) => void }) {
+export function ListTabs({
+  tab,
+  snoozedCount = 0,
+  onChange
+}: {
+  tab: ListTab;
+  snoozedCount?: number;
+  onChange: (t: ListTab) => void;
+}) {
   return (
-    // Groupe de boutons à état (aria-pressed) plutôt qu'un `tablist` : celui-ci
-    // promet une navigation aux flèches et des panneaux associés absents ici.
-    <div role="group" aria-label="État des conversations" className="grid grid-cols-2 gap-0.5 rounded-lg bg-mist-200/70 p-0.5">
+    <div role="group" aria-label="État des conversations" className="grid grid-cols-3 gap-0.5 rounded-lg bg-mist-200/70 p-0.5">
       {(
         [
-          ['open', 'En cours'],
+          ['open', 'À traiter'],
+          ['snoozed', 'En pause'],
           ['resolved', 'Résolues']
         ] as const
       ).map(([key, label]) => (
@@ -106,11 +113,21 @@ export function ListTabs({ tab, onChange }: { tab: ListTab; onChange: (t: ListTa
           aria-pressed={tab === key}
           onClick={() => onChange(key)}
           className={cn(
-            'h-8 rounded-md text-xs font-medium transition duration-150 ease-out-soft',
+            'flex h-8 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium transition duration-150 ease-out-soft',
             tab === key ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
           )}
         >
-          {label}
+          <span className="truncate">{label}</span>
+          {key === 'snoozed' && snoozedCount > 0 && (
+            <span
+              className={cn(
+                'rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums',
+                tab === key ? 'bg-sun-100 text-sun-700' : 'bg-sun-50 text-sun-700'
+              )}
+            >
+              {snoozedCount}
+            </span>
+          )}
         </button>
       ))}
     </div>
@@ -170,11 +187,11 @@ export function SegmentFilters({
 
 export type ProfileFilter = 'all' | Exclude<ProfileKey, 'visiteur'>;
 
-const PROFILE_FILTER_ITEMS: Array<{ key: ProfileFilter; label: string }> = [
+const PROFILE_FILTER_ITEMS: Array<{ key: ProfileFilter; label: string; icon?: IconName }> = [
   { key: 'all', label: 'Tous profils' },
-  { key: 'candidat', label: '🎓 Candidats' },
-  { key: 'intervenant', label: '🧑‍🏫 Interv.' },
-  { key: 'gestionnaire', label: '🛡️ Gestion.' }
+  { key: 'candidat', label: 'Candidats', icon: 'graduation' },
+  { key: 'intervenant', label: 'Interv.', icon: 'briefcase' },
+  { key: 'gestionnaire', label: 'Gestion.', icon: 'shield' }
 ];
 
 export function ProfileFilterPills({
@@ -195,12 +212,13 @@ export function ProfileFilterPills({
             aria-pressed={active}
             onClick={() => onChange(p.key)}
             className={cn(
-              'flex h-6 min-w-0 items-center justify-center rounded-md border px-1 text-[10px] font-medium transition',
+              'flex h-6 min-w-0 items-center justify-center gap-1 rounded-md border px-1 text-[10px] font-medium transition',
               active
                 ? 'border-lagoon-600 bg-lagoon-50 text-lagoon-700'
                 : 'border-mist-200 bg-mist-50/70 text-ink-600 hover:border-mist-300 hover:text-ink'
             )}
           >
+            {p.icon && <Icon name={p.icon} className="h-3 w-3 shrink-0" />}
             <span className="truncate">{p.label}</span>
           </button>
         );
@@ -422,11 +440,11 @@ export function ConversationRow({
               {item.visitor_profile && normalizeProfileKey(item.visitor_profile) !== 'visiteur' && (
                 <span
                   className={cn(
-                    'inline-flex h-5 items-center gap-0.5 rounded-md border px-1.5 text-[10px] font-semibold',
+                    'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10px] font-semibold',
                     PROFILE_META[normalizeProfileKey(item.visitor_profile)].badgeClass
                   )}
                 >
-                  <span>{PROFILE_META[normalizeProfileKey(item.visitor_profile)].emoji}</span>
+                  <Icon name={PROFILE_META[normalizeProfileKey(item.visitor_profile)].icon} className="h-3 w-3" />
                   <span>{PROFILE_META[normalizeProfileKey(item.visitor_profile)].short}</span>
                 </span>
               )}
@@ -436,9 +454,17 @@ export function ConversationRow({
                   P1 Urgent
                 </span>
               )}
-              {isSnoozed && (
-                <span className="inline-flex h-5 items-center rounded-md bg-mist-100 px-1.5 text-2xs font-medium text-ink-500">
-                  En attente
+              {isSnoozed && item.snoozed_until && (
+                <span className="inline-flex h-5 items-center gap-1 rounded-md border border-sun-300/60 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700">
+                  <Icon name="pause" className="h-2.5 w-2.5 shrink-0" />
+                  <span>
+                    {new Date(item.snoozed_until).toLocaleString('fr-FR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })}
+                  </span>
                 </span>
               )}
               {sla && sla.level !== 'ok' && (
@@ -516,22 +542,29 @@ export function ListEmpty({
     ? 'Aucun résultat'
     : tab === 'resolved'
       ? 'Aucune conversation résolue'
-      : segment === 'mine'
-        ? 'Rien ne vous est assigné'
-        : segment === 'waiting'
-          ? 'Personne n’attend de conseiller'
-          : segment === 'bot'
-            ? 'Aucune conversation avec le bot'
-            : 'Boîte de réception vide';
+      : tab === 'snoozed'
+        ? 'Aucune conversation en pause'
+        : segment === 'mine'
+          ? 'Rien ne vous est assigné'
+          : segment === 'waiting'
+            ? 'Personne n’attend de conseiller'
+            : segment === 'bot'
+              ? 'Aucune conversation avec le bot'
+              : 'Boîte de réception vide';
   const text = searching
     ? 'Aucune conversation ne correspond à cette recherche.'
-    : tab === 'open' && segment === 'all'
-      ? 'Les nouvelles conversations du widget apparaîtront ici en temps réel.'
-      : null;
+    : tab === 'snoozed'
+      ? 'Les conversations mises en pause reviendront automatiquement dans « À traiter » à l’heure programmée ou dès qu’un nouveau message arrive.'
+      : tab === 'open' && segment === 'all'
+        ? 'Les nouvelles conversations du widget apparaîtront ici en temps réel.'
+        : null;
   return (
     <li className="flex flex-col items-center px-6 py-14 text-center">
       <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-mist-300/70 bg-white text-ink-400 shadow-card">
-        <Icon name={searching ? 'search' : tab === 'resolved' ? 'check' : 'inbox'} className="h-5 w-5" />
+        <Icon
+          name={searching ? 'search' : tab === 'resolved' ? 'check' : tab === 'snoozed' ? 'pause' : 'inbox'}
+          className="h-5 w-5"
+        />
       </span>
       <p className="mt-3 text-ui font-semibold text-ink">{title}</p>
       {text && <p className="mt-1 max-w-[220px] text-xs text-ink-500">{text}</p>}

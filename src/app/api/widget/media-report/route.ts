@@ -86,7 +86,7 @@ export async function POST(req: Request) {
       const verdict = typeof speedTest.verdict === 'string' ? speedTest.verdict.slice(0, 40) : '';
       const connType = typeof speedTest.connectionType === 'string' ? speedTest.connectionType.slice(0, 24) : '';
 
-      lines.push('📶 Rapport Test de débit internet :');
+      lines.push('Rapport Test de débit internet :');
       if (verdict) lines.push(`• Qualité audio/visio : ${verdict}`);
       lines.push(
         `• Débit descendant : ${down !== null ? `${down} Mbps` : 'N/A'} · Montant : ${up !== null ? `${up} Mbps` : 'N/A'}`
@@ -100,11 +100,11 @@ export async function POST(req: Request) {
       const permLabel = (p?: string) =>
         p === 'granted' ? 'Autorisé' : p === 'denied' ? 'Bloqué' : p === 'prompt' ? 'À demander' : 'Inconnu';
 
-      lines.push('🎙️ Rapport Test Micro & Caméra :');
+      lines.push('Rapport Test Micro & Caméra :');
       lines.push(
         `• Micro : ${permLabel(report.micPermission)} (${mics.length} détecté${mics.length > 1 ? 's' : ''})${
           report.activeMic ? ` · Sélectionné : ${String(report.activeMic).slice(0, 80)}` : ''
-        }${report.audioDetected ? ' · Son capté ✓' : ''}`
+        }${report.audioDetected ? ' · Son capté' : ''}`
       );
       if (mics.length > 0) {
         lines.push(`  Liste micros : ${mics.join(' | ')}`);

@@ -73,7 +73,7 @@ export async function POST(req: Request) {
       await db.from('messages').insert({
         conversation_id: validConvId,
         sender: 'system',
-        content: `🔒 [RGPD] Le visiteur ${visitorLabel} a formulé une demande officielle de suppression de ses données personnelles (Droit à l'oubli). Une action manuelle de purge est requise par un conseiller ou l'administrateur.`,
+        content: `[RGPD] Le visiteur ${visitorLabel} a formulé une demande officielle de suppression de ses données personnelles (Droit à l'oubli). Une action manuelle de purge est requise par un conseiller ou l'administrateur.`,
         internal_note: true
       });
       await broadcast(`conv:${validConvId}`, 'message:new', {
@@ -87,7 +87,7 @@ export async function POST(req: Request) {
 
     await notifyAgents({
       type: 'new_message',
-      title: '🔒 Demande d’effacement RGPD',
+      title: 'Demande d’effacement RGPD',
       body: `Le visiteur ${visitorLabel} demande la purge manuelle de ses données personnelles.`,
       conversationId: validConvId ?? undefined,
       brandId: ctx.brandId

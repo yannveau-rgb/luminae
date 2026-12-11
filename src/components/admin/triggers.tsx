@@ -41,13 +41,16 @@ export function TriggersPanel({ botId }: { botId?: string | null } = {}) {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
+    setNotice(null);
     const qs = botId ? `&botId=${encodeURIComponent(botId)}` : '';
     fetch(`/api/admin/advanced-settings?section=triggers${qs}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
         setTriggers(Array.isArray(j.triggers) ? j.triggers : DEFAULT_TRIGGERS);
       })
-      .catch(() => {});
+      .catch(() => {
+        setNotice({ kind: 'error', text: 'Impossible de charger les messages proactifs.' });
+      });
   }, [botId]);
 
   function addTrigger() {
@@ -168,7 +171,7 @@ export function TriggersPanel({ botId }: { botId?: string | null } = {}) {
 
               <div className="sm:col-span-2">
                 <Field
-                  label="Message proactif envoyé par Lumi"
+                  label="Message proactif envoyé par l’assistant"
                   hint="Le visiteur recevra ce message dans le widget de façon engageante."
                 >
                   <textarea

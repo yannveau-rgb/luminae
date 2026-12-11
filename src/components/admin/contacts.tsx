@@ -339,7 +339,12 @@ export function ContactsPanel() {
               />
             </label>
 
-            {notice && <p className="text-xs font-medium text-lagoon-700">✓ {notice}</p>}
+            {notice && (
+              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-lagoon-700">
+                <Icon name="check" className="h-3.5 w-3.5" />
+                <span>{notice}</span>
+              </p>
+            )}
 
             <button
               type="submit"
@@ -365,8 +370,9 @@ export function ContactsPanel() {
                           <span className="font-mono text-[11px] font-semibold text-ink">
                             {formatTicketRef(cv.ticket_number, cv.id)}
                           </span>
-                          <span className="ml-1.5 text-[11px] text-ink-500">
-                            {(cv.source_url ?? '').startsWith('email://') ? '✉️ E-mail' : '💬 Chat'} · {cv.status}
+                          <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-ink-500">
+                            <Icon name={(cv.source_url ?? '').startsWith('email://') ? 'mail' : 'message'} className="h-3 w-3" />
+                            {(cv.source_url ?? '').startsWith('email://') ? 'E-mail' : 'Chat'} · {cv.status}
                           </span>
                         </div>
                         <span className="shrink-0 text-[10px] text-ink-400">{timeAgo(cv.updated_at)}</span>

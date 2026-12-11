@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { supabaseBrowser } from '@/lib/supabase/client';
 import { BotOrb } from '@/components/widget/parts';
+import { Icon } from '@/components/icons';
 
 function messageErreur(err: { message?: string; status?: number; code?: string }): string {
   const status = err.status ?? 0;
@@ -216,11 +217,12 @@ export default function LoginPage() {
                   setSuccess(null);
                   setMode('login');
                 }}
-                className={`flex-1 rounded-lg py-2 font-semibold transition ${
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 font-semibold transition ${
                   mode === 'login' ? 'bg-lagoon-600 text-white shadow-sm' : 'text-mist-300 hover:text-white'
                 }`}
               >
-                🔑 Mot de passe
+                <Icon name="key" className="h-3.5 w-3.5" />
+                <span>Mot de passe</span>
               </button>
               <button
                 type="button"
@@ -231,11 +233,12 @@ export default function LoginPage() {
                   setSuccess(null);
                   setMode('magic');
                 }}
-                className={`flex-1 rounded-lg py-2 font-semibold transition ${
+                className={`flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2 font-semibold transition ${
                   mode === 'magic' ? 'bg-aurora-500/25 text-aurora-300 border border-aurora-400/30' : 'text-mist-300 hover:text-white'
                 }`}
               >
-                ✨ Lien magique
+                <Icon name="sparkles" className="h-3.5 w-3.5" />
+                <span>Lien magique</span>
               </button>
             </div>
           )}
@@ -328,7 +331,7 @@ export default function LoginPage() {
 
               {error && (
                 <div role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300 flex items-start gap-2">
-                  <span className="shrink-0">⚠️</span>
+                  <Icon name="alert" className="h-4 w-4 shrink-0" />
                   <span>{error}</span>
                 </div>
               )}
@@ -372,13 +375,15 @@ export default function LoginPage() {
               </label>
 
               {error && (
-                <p role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
-                  ⚠️ {error}
+                <p role="alert" className="flex items-center gap-2 rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
+                  <Icon name="alert" className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
                 </p>
               )}
               {success && (
-                <p role="status" className="rounded-xl border border-lagoon-500/40 bg-lagoon-500/15 px-3.5 py-2.5 text-xs text-lagoon-200">
-                  ✅ {success}
+                <p role="status" className="flex items-center gap-2 rounded-xl border border-lagoon-500/40 bg-lagoon-500/15 px-3.5 py-2.5 text-xs text-lagoon-200">
+                  <Icon name="check" className="h-4 w-4 shrink-0" />
+                  <span>{success}</span>
                 </p>
               )}
 
@@ -387,7 +392,8 @@ export default function LoginPage() {
                 disabled={busy}
                 className="btn-moment flex w-full items-center justify-center gap-2 rounded-xl bg-aurora-500 py-3 text-sm font-semibold text-ink-950 shadow-glow-sm hover:bg-aurora-400 disabled:opacity-50"
               >
-                {busy ? 'Envoi en cours…' : '✨ Envoyer le lien de connexion'}
+                <Icon name="sparkles" className="h-4 w-4" />
+                <span>{busy ? 'Envoi en cours…' : 'Envoyer le lien de connexion'}</span>
               </button>
             </form>
           )}
@@ -409,13 +415,15 @@ export default function LoginPage() {
               </label>
 
               {error && (
-                <p role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
-                  ⚠️ {error}
+                <p role="alert" className="flex items-center gap-2 rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
+                  <Icon name="alert" className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
                 </p>
               )}
               {success && (
-                <p role="status" className="rounded-xl border border-lagoon-500/40 bg-lagoon-500/15 px-3.5 py-2.5 text-xs text-lagoon-200">
-                  ✅ {success}
+                <p role="status" className="flex items-center gap-2 rounded-xl border border-lagoon-500/40 bg-lagoon-500/15 px-3.5 py-2.5 text-xs text-lagoon-200">
+                  <Icon name="check" className="h-4 w-4 shrink-0" />
+                  <span>{success}</span>
                 </p>
               )}
 
@@ -481,8 +489,9 @@ export default function LoginPage() {
               </div>
 
               {error && (
-                <p role="alert" className="rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
-                  ⚠️ {error}
+                <p role="alert" className="flex items-center gap-2 rounded-xl border border-coral-500/40 bg-coral-500/15 px-3.5 py-2.5 text-xs text-coral-300">
+                  <Icon name="alert" className="h-4 w-4 shrink-0" />
+                  <span>{error}</span>
                 </p>
               )}
 
@@ -500,10 +509,11 @@ export default function LoginPage() {
         {/* Réassurance Souveraineté & RGPD */}
         <div className="mt-6 flex flex-col items-center justify-center gap-1 text-center text-2xs text-mist-400">
           <p className="flex items-center gap-1.5 font-medium text-mist-300">
-            <span>🇫🇷</span>
+            <Icon name="shield" className="h-3.5 w-3.5 text-aurora-300" />
             <span>Plateforme Souveraine Made in France</span>
             <span>·</span>
-            <span>🔒 Conforme RGPD &amp; CNIL</span>
+            <Icon name="lock" className="h-3.5 w-3.5 text-aurora-300" />
+            <span>Conforme RGPD &amp; CNIL</span>
           </p>
           <p className="text-2xs text-mist-400">
             Données chiffrées hébergées en Union Européenne.

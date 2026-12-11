@@ -25,6 +25,7 @@ import { playVisitorMessageSound } from '@/lib/browser-notify';
 import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 import { useVisitorCall, VisitorCallOverlay } from '@/components/widget/call-overlay';
 import { MediaAssistOverlay } from '@/components/widget/media-assist-overlay';
+import { Icon } from '@/components/icons';
 import { setWidgetContextToken, widgetFetch } from '@/lib/widget-client';
 
 interface UiAttachment {
@@ -894,6 +895,30 @@ export default function WidgetPage() {
           lastAgentSignalRef.current = Date.now();
           postToParent({ type: 'luminae:cobrowse_scroll', ...payload });
         })
+        .on('broadcast', { event: 'cobrowse:scroll_top' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_scroll_top', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:draw' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_draw', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:clear_draw' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_clear_draw', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:fill' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_fill', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:navigate' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_navigate', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:refresh' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_refresh', ...payload });
+        })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
           resetCobrowseSync();
           isCobrowsingRef.current = false;
@@ -1032,7 +1057,7 @@ export default function WidgetPage() {
     const optimistic: UiMessage = {
       id: tempId,
       sender: 'visitor',
-      content: text || '📎 Pièce jointe',
+      content: text || 'Pièce jointe',
       created_at: new Date().toISOString(),
       attachments: attsToSend.map((a, idx) => ({
         id: `tmp-att-${idx}`,
@@ -1520,7 +1545,7 @@ export default function WidgetPage() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 rounded-xl border border-lagoon-200 bg-white px-3 py-2 text-xs font-semibold text-lagoon-700 shadow-card transition hover:bg-lagoon-50"
                   >
-                    <span>📞</span>
+                    <Icon name="phone" className="h-3.5 w-3.5" />
                     <span>{telephony.button_label || 'Appeler notre équipe'}</span>
                     {telephony.phone_number && <span className="font-mono text-[11px] text-ink-500">{telephony.phone_number}</span>}
                   </a>
@@ -1711,7 +1736,7 @@ export default function WidgetPage() {
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-1 text-[10.5px] font-medium text-white hover:bg-white/25"
                             >
-                              <span>📎</span>
+                              <Icon name="paperclip" className="h-3 w-3 shrink-0" />
                               <span className="max-w-[140px] truncate">{a.file_name ?? 'Fichier'}</span>
                             </a>
                           )
@@ -1828,7 +1853,8 @@ export default function WidgetPage() {
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 px-2.5 py-1.5 text-xs text-ink-600 transition hover:bg-mist"
                         >
-                          📄 {a.file_name ?? 'Fichier'}
+                          <Icon name="file" className="h-3.5 w-3.5 shrink-0" />
+                          <span>{a.file_name ?? 'Fichier'}</span>
                         </a>
                       )
                     )}
@@ -1985,42 +2011,50 @@ export default function WidgetPage() {
           <div className="mb-3 rounded-2xl border border-aurora-300/80 bg-gradient-to-b from-white to-aurora-100/40 p-3.5 shadow-panel text-center animate-slide-up">
             {!csatSent ? (
               <>
-                <p className="font-display text-xs font-bold text-ink-800">
-                  ✨ Comment évaluez-vous notre réponse ?
+                <p className="inline-flex items-center justify-center gap-1.5 font-display text-xs font-bold text-ink-800">
+                  <Icon name="sparkles" className="h-3.5 w-3.5 text-lagoon-600" />
+                  <span>Comment évaluez-vous notre réponse ?</span>
                 </p>
                 <p className="mt-0.5 text-[10.5px] text-ink-500">
                   Votre avis nous aide à améliorer la qualité de notre assistance.
                 </p>
 
-                <div className="mt-2.5 flex items-center justify-center gap-2">
+                <div className="mt-2.5 flex items-center justify-center gap-1.5">
                   {[
-                    { val: 1, emoji: '😡', label: 'Décevant' },
-                    { val: 2, emoji: '🙁', label: 'Moyen' },
-                    { val: 3, emoji: '😐', label: 'Correct' },
-                    { val: 4, emoji: '😊', label: 'Très bien' },
-                    { val: 5, emoji: '😍', label: 'Parfait !' }
-                  ].map((s) => (
-                    <button
-                      key={s.val}
-                      type="button"
-                      aria-label={`Note ${s.val} sur 5 — ${s.label}`}
-                      aria-pressed={csatRating === s.val}
-                      onClick={() => {
-                        setCsatRating(s.val);
-                        if (s.val >= 4) {
-                          submitCsat(s.val);
-                        }
-                      }}
-                      title={`${s.val}/5 — ${s.label}`}
-                      className={cn(
-                        'flex flex-col items-center gap-0.5 rounded-xl p-1.5 transition transform hover:scale-125 active:scale-95',
-                        csatRating === s.val ? 'bg-aurora-100 scale-110 shadow-sm border border-aurora-300' : 'hover:bg-mist-100'
-                      )}
-                    >
-                      <span className="text-lg">{s.emoji}</span>
-                      <span className="text-2xs font-bold text-ink-600">{s.val}</span>
-                    </button>
-                  ))}
+                    { val: 1, label: 'Décevant' },
+                    { val: 2, label: 'Moyen' },
+                    { val: 3, label: 'Correct' },
+                    { val: 4, label: 'Très bien' },
+                    { val: 5, label: 'Parfait !' }
+                  ].map((s) => {
+                    const selected = csatRating !== null && s.val <= csatRating;
+                    return (
+                      <button
+                        key={s.val}
+                        type="button"
+                        aria-label={`Note ${s.val} sur 5 — ${s.label}`}
+                        aria-pressed={csatRating === s.val}
+                        onClick={() => {
+                          setCsatRating(s.val);
+                          if (s.val >= 4) {
+                            submitCsat(s.val);
+                          }
+                        }}
+                        title={`${s.val}/5 — ${s.label}`}
+                        className={cn(
+                          'flex flex-col items-center gap-0.5 rounded-xl border px-2.5 py-1.5 transition active:scale-95',
+                          csatRating === s.val
+                            ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700 shadow-sm'
+                            : selected
+                              ? 'border-sun-300 bg-sun-50 text-sun-700'
+                              : 'border-mist-200 bg-white text-ink-500 hover:border-lagoon-300 hover:bg-mist-50'
+                        )}
+                      >
+                        <Icon name="star" className={cn('h-4 w-4', selected ? 'text-sun-600' : 'text-ink-400')} />
+                        <span className="text-2xs font-bold tabular-nums">{s.val}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {csatRating && csatRating < 4 && (
@@ -2046,7 +2080,9 @@ export default function WidgetPage() {
               </>
             ) : (
               <div className="py-1 text-center animate-fade-in">
-                <span className="text-xl block mb-0.5">🙏</span>
+                <span className="mx-auto mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-lagoon-50 text-lagoon-600">
+                  <Icon name="check" className="h-4 w-4" />
+                </span>
                 <p className="text-xs font-bold text-ink-800">Merci pour votre retour !</p>
                 <p className="text-[10.5px] text-ink-500">Votre avis est précieux pour notre équipe.</p>
               </div>
@@ -2090,14 +2126,17 @@ export default function WidgetPage() {
                 key={a.storage_path}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-2 py-1 text-[10.5px] font-medium text-ink-700"
               >
-                <span className="max-w-[130px] truncate">📎 {a.file_name}</span>
+                <span className="inline-flex max-w-[130px] items-center gap-1 truncate">
+                  <Icon name="paperclip" className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{a.file_name}</span>
+                </span>
                 <button
                   type="button"
                   aria-label={`Retirer ${a.file_name}`}
                   onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
                   className="text-ink-400 hover:text-coral-600"
                 >
-                  ✕
+                  <Icon name="close" className="h-3 w-3" />
                 </button>
               </span>
             ))}
@@ -2240,8 +2279,8 @@ export default function WidgetPage() {
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 shadow-panel text-left">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-aurora-100 text-sm">
-                🔒
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-aurora-100 text-aurora-600">
+                <Icon name="lock" className="h-4 w-4" />
               </span>
               <div>
                 <h3 id="rgpd-title" className="font-display text-sm font-bold text-ink">
@@ -2254,7 +2293,10 @@ export default function WidgetPage() {
             {rgpdSent ? (
               <div className="mt-4 space-y-3">
                 <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-3.5 text-xs text-lagoon-700 leading-relaxed">
-                  <p className="font-bold text-ink-900">✓ Demande enregistrée</p>
+                  <p className="flex items-center gap-1.5 font-bold text-ink-900">
+                    <Icon name="check" className="h-3.5 w-3.5 text-lagoon-600" />
+                    <span>Demande enregistrée</span>
+                  </p>
                   <p className="mt-1">
                     Votre demande d&apos;effacement a été transmise à notre équipe. Vos coordonnées personnelles seront purgées manuellement par un conseiller.
                   </p>
@@ -2384,8 +2426,8 @@ export default function WidgetPage() {
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 shadow-panel text-left">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lagoon-100 text-lg">
-                🖥️
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700">
+                <Icon name="monitor" className="h-5 w-5" />
               </span>
               <div>
                 <h3 id="cobrowse-title" className="font-display text-sm font-bold text-ink">
@@ -2401,7 +2443,7 @@ export default function WidgetPage() {
               </p>
               <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-3 text-[11.5px] space-y-1.5 text-lagoon-700">
                 <div className="flex items-center gap-1.5 font-semibold text-ink-900">
-                  <span>🛡️</span>
+                  <Icon name="shield" className="h-3.5 w-3.5 text-lagoon-700" />
                   <span>Garanties de confidentialité :</span>
                 </div>
                 <p>• Le conseiller voit une représentation simplifiée de votre page (titres, boutons, liens), pas une copie d’écran.</p>

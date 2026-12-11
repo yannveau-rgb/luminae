@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { cn } from '@/lib/utils';
+import { Icon } from '@/components/icons';
 import { widgetFetch } from '@/lib/widget-client';
 
 type PermState = 'granted' | 'denied' | 'prompt' | 'unknown';
@@ -26,7 +27,7 @@ function browserUnblockGuide(ua: string): { name: string; steps: string[] } {
     return {
       name: 'Microsoft Edge',
       steps: [
-        'Cliquez sur le cadenas 🔒 (ou l’icône de réglages) à gauche de la barre d’adresse.',
+        'Cliquez sur le cadenas (ou l’icône de réglages) à gauche de la barre d’adresse.',
         'Passez « Microphone » et « Caméra » sur « Autoriser », puis rechargez la page.'
       ]
     };
@@ -268,7 +269,7 @@ export function MediaAssistOverlay({
         jitterMs > 30
           ? 'Instable'
           : downloadMbps >= 15 && uploadMbps >= 5 && pingMs < 80
-            ? 'Excellente ✓'
+            ? 'Excellente'
             : downloadMbps >= 5 && uploadMbps >= 1.5 && pingMs < 150
               ? 'Correcte'
               : 'Faible';
@@ -618,7 +619,7 @@ export function MediaAssistOverlay({
                 aria-label="Fermer"
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-400 hover:bg-mist hover:text-ink"
               >
-                ✕
+                <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
 
@@ -628,22 +629,46 @@ export function MediaAssistOverlay({
                 <span className="block text-[10px] text-ink-400">Microphone</span>
                 <span
                   className={cn(
-                    'font-semibold',
+                    'inline-flex items-center gap-1 font-semibold',
                     micPerm === 'granted' ? 'text-lagoon-700' : micPerm === 'denied' ? 'text-coral-600' : 'text-ink-700'
                   )}
                 >
-                  {micPerm === 'granted' ? 'Autorisé ✓' : micPerm === 'denied' ? 'Bloqué ✕' : 'À tester'}
+                  {micPerm === 'granted' ? (
+                    <>
+                      <span>Autorisé</span>
+                      <Icon name="check" className="h-3 w-3" />
+                    </>
+                  ) : micPerm === 'denied' ? (
+                    <>
+                      <span>Bloqué</span>
+                      <Icon name="close" className="h-3 w-3" />
+                    </>
+                  ) : (
+                    'À tester'
+                  )}
                 </span>
               </div>
               <div className="rounded-xl border border-mist-200 bg-mist-50 p-2">
                 <span className="block text-[10px] text-ink-400">Caméra</span>
                 <span
                   className={cn(
-                    'font-semibold',
+                    'inline-flex items-center gap-1 font-semibold',
                     camPerm === 'granted' ? 'text-lagoon-700' : camPerm === 'denied' ? 'text-coral-600' : 'text-ink-700'
                   )}
                 >
-                  {camPerm === 'granted' ? 'Autorisée ✓' : camPerm === 'denied' ? 'Bloquée ✕' : 'À tester'}
+                  {camPerm === 'granted' ? (
+                    <>
+                      <span>Autorisée</span>
+                      <Icon name="check" className="h-3 w-3" />
+                    </>
+                  ) : camPerm === 'denied' ? (
+                    <>
+                      <span>Bloquée</span>
+                      <Icon name="close" className="h-3 w-3" />
+                    </>
+                  ) : (
+                    'À tester'
+                  )}
                 </span>
               </div>
             </div>
@@ -657,7 +682,12 @@ export function MediaAssistOverlay({
             <div className="mt-3 space-y-1">
               <div className="flex items-center justify-between text-[11px]">
                 <span className="font-medium text-ink-600">Niveau du micro (parlez pour tester)</span>
-                {audioDetected && <span className="font-semibold text-lagoon-700">Son capté ✓</span>}
+                {audioDetected && (
+                  <span className="inline-flex items-center gap-1 font-semibold text-lagoon-700">
+                    <Icon name="check" className="h-3 w-3" />
+                    <span>Son capté</span>
+                  </span>
+                )}
               </div>
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-mist-200">
                 <div
@@ -739,8 +769,9 @@ export function MediaAssistOverlay({
             )}
 
             {reportSent && (
-              <p className="mt-3 rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
-                ✓ Bilan envoyé à {mediaAgentName}.
+              <p className="mt-3 flex items-center gap-1.5 rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
+                <Icon name="check" className="h-3.5 w-3.5 shrink-0" />
+                <span>Bilan envoyé à {mediaAgentName}.</span>
               </p>
             )}
 
@@ -837,7 +868,7 @@ export function MediaAssistOverlay({
                 aria-label="Fermer"
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-400 hover:bg-mist hover:text-ink"
               >
-                ✕
+                <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
 
@@ -912,8 +943,9 @@ export function MediaAssistOverlay({
                 </div>
 
                 {speedSent && (
-                  <p className="rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
-                    ✓ Résultat envoyé à {speedAgentName}.
+                  <p className="flex items-center gap-1.5 rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
+                    <Icon name="check" className="h-3.5 w-3.5 shrink-0" />
+                    <span>Résultat envoyé à {speedAgentName}.</span>
                   </p>
                 )}
               </div>
@@ -1011,7 +1043,7 @@ export function MediaAssistOverlay({
                 aria-label="Fermer"
                 className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-400 hover:bg-mist hover:text-ink"
               >
-                ✕
+                <Icon name="close" className="h-4 w-4" />
               </button>
             </div>
 
@@ -1031,9 +1063,10 @@ export function MediaAssistOverlay({
                   setCopiedCode(true);
                   setTimeout(() => setCopiedCode(false), 2000);
                 }}
-                className="rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-lagoon-700 shadow-card hover:bg-mist-50"
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-lagoon-700 shadow-card hover:bg-mist-50"
               >
-                {copiedCode ? 'Copié ✓' : 'Copier'}
+                <Icon name={copiedCode ? 'check' : 'copy'} className="h-3.5 w-3.5" />
+                <span>{copiedCode ? 'Copié' : 'Copier'}</span>
               </button>
             </div>
 

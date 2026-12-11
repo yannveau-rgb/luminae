@@ -165,7 +165,12 @@ export function InboxShell({
   }, []);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
-  const [tab, setTab] = useState<'open' | 'resolved'>('open');
+  const [tab, setTab] = useState<'open' | 'snoozed' | 'resolved'>('open');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
   const [segment, setSegment] = useState<FilterSegment>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [items, setItems] = useState<InboxItem[]>([]);
@@ -497,12 +502,16 @@ export function InboxShell({
   // Filtrage intelligent en mémoire
   const filteredItems = useMemo(() => {
     let list = items;
+    const isActiveSnooze = (c: InboxItem) =>
+      Boolean(c.snoozed_until && new Date(c.snoozed_until).getTime() > nowMs);
 
     // Filtre par onglet et segment
     if (tab === 'resolved') {
       list = list.filter((i) => i.status === 'resolved');
+    } else if (tab === 'snoozed') {
+      list = list.filter((i) => i.status !== 'resolved' && isActiveSnooze(i));
     } else {
-      list = list.filter((i) => i.status !== 'resolved');
+      list = list.filter((i) => i.status !== 'resolved' && !isActiveSnooze(i));
       if (segment === 'mine') {
         list = list.filter((i) => i.assigned_agent_id === agent.id);
       } else if (segment === 'waiting') {
@@ -537,17 +546,16 @@ export function InboxShell({
       });
     }
 
-    // Tri prioritaire sur les dossiers ouverts : P1 Urgent en tête, dossiers en attente (Snooze) en bas
+    // Tri prioritaire sur les dossiers à traiter : P1 Urgent en tête ; sur En pause : prochaine échéance en tête
     if (tab === 'open') {
-      const nowMs = Date.now();
       const score = (i: InboxItem) => {
-        const snoozed = i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs;
-        if (snoozed) return -1;
         if (i.priority === 'urgent') return 2;
         if (i.priority === 'low') return 0;
         return 1;
       };
       list = [...list].sort((a, b) => score(b) - score(a) || b.updated_at.localeCompare(a.updated_at));
+    } else if (tab === 'snoozed') {
+      list = [...list].sort((a, b) => (a.snoozed_until ?? '').localeCompare(b.snoozed_until ?? ''));
     }
 
     if (profileFilter !== 'all') {
@@ -569,12 +577,11 @@ export function InboxShell({
           (Array.isArray(c.tags) && c.tags.includes('email'))
       );
     } else if (quickView === 'snoozed') {
-      const nowMs = Date.now();
-      list = list.filter((c) => Boolean(c.snoozed_until && new Date(c.snoozed_until).getTime() > nowMs));
+      list = list.filter((c) => isActiveSnooze(c));
     }
 
     return list;
-  }, [items, tab, segment, searchQuery, agent.id, profileFilter, brandFilter, botFilter, quickView]);
+  }, [items, tab, segment, searchQuery, agent.id, profileFilter, brandFilter, botFilter, quickView, nowMs]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -615,17 +622,23 @@ export function InboxShell({
     }
   }
 
-  // Compteurs pour chaque segment (uniquement sur les dossiers ouverts)
+  // Compteurs pour chaque segment (uniquement sur les dossiers actifs, hors pause)
   const counts = useMemo(() => {
-    const open = openItems.filter((i) => i.status !== 'resolved');
+    const activeOpen = openItems.filter(
+      (i) => i.status !== 'resolved' && !(i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs)
+    );
+    const snoozed = openItems.filter(
+      (i) => i.status !== 'resolved' && Boolean(i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs)
+    ).length;
     return {
-      all: open.length,
-      mine: open.filter((i) => i.assigned_agent_id === agent.id).length,
-      waiting: open.filter((i) => i.status === 'waiting').length,
-      bot: open.filter((i) => i.status === 'bot').length,
-      unreadTotal: open.reduce((acc, i) => acc + (i.unread_count || 0), 0)
+      all: activeOpen.length,
+      mine: activeOpen.filter((i) => i.assigned_agent_id === agent.id).length,
+      waiting: activeOpen.filter((i) => i.status === 'waiting').length,
+      bot: activeOpen.filter((i) => i.status === 'bot').length,
+      snoozed,
+      unreadTotal: activeOpen.reduce((acc, i) => acc + (i.unread_count || 0), 0)
     };
-  }, [openItems, agent.id]);
+  }, [openItems, agent.id, nowMs]);
 
   // Raccourcis clavier (j/k et flèches pour changer de conversation)
   useEffect(() => {
@@ -861,6 +874,7 @@ export function InboxShell({
 
                 <ListTabs
                   tab={tab}
+                  snoozedCount={counts.snoozed}
                   onChange={(t) => {
                     setTab(t);
                     setSegment(t === 'open' ? 'all' : 'resolved');
@@ -921,10 +935,16 @@ export function InboxShell({
                         onClick={() => setQuickView('all')}
                         className="inline-flex items-center gap-1 rounded-full bg-ink-900 px-2 py-0.5 text-[10px] font-semibold text-white"
                       >
-                        <span>
-                          {quickView === 'urgent' ? '🔥 Urgences P1' : quickView === 'email' ? '✉️ E-mails' : '😴 En pause'}
+                        <span className="inline-flex items-center gap-1">
+                          <Icon
+                            name={quickView === 'urgent' ? 'flame' : quickView === 'email' ? 'mail' : 'pause'}
+                            className="h-3 w-3"
+                          />
+                          <span>
+                            {quickView === 'urgent' ? 'Urgences P1' : quickView === 'email' ? 'E-mails' : 'En pause'}
+                          </span>
                         </span>
-                        <span>×</span>
+                        <Icon name="close" className="h-2.5 w-2.5" />
                       </button>
                     )}
                   </div>
@@ -937,24 +957,24 @@ export function InboxShell({
                     <div className="flex flex-wrap items-center gap-1">
                       {(
                         [
-                          ['all', 'Toutes vues'],
-                          ['urgent', '🔥 Urgences P1'],
-                          ['email', '✉️ E-mails'],
-                          ['snoozed', '😴 En pause']
+                          ['all', 'Toutes vues', null],
+                          ['urgent', 'Urgences P1', 'flame'],
+                          ['email', 'E-mails', 'mail']
                         ] as const
-                      ).map(([vk, lbl]) => (
+                      ).map(([vk, lbl, iconName]) => (
                         <button
                           key={vk}
                           type="button"
                           onClick={() => setQuickView(vk)}
                           className={cn(
-                            'rounded-md border px-2 py-1 text-[10px] font-medium transition',
+                            'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition',
                             quickView === vk
                               ? 'border-ink-900 bg-ink-900 text-white'
                               : 'border-mist-200 bg-white text-ink-600 hover:border-mist-300'
                           )}
                         >
-                          {lbl}
+                          {iconName && <Icon name={iconName} className="h-3 w-3" />}
+                          <span>{lbl}</span>
                         </button>
                       ))}
                       {savedViews.map((sv) => (
@@ -970,9 +990,10 @@ export function InboxShell({
                               setQuickView(sv.quickView);
                               setSearchQuery(sv.q);
                             }}
-                            className="hover:underline"
+                            className="inline-flex items-center gap-1 hover:underline"
                           >
-                            ★ {sv.name}
+                            <Icon name="star" className="h-2.5 w-2.5" />
+                            <span>{sv.name}</span>
                           </button>
                           <button
                             type="button"
@@ -980,7 +1001,7 @@ export function InboxShell({
                             aria-label={`Supprimer la vue ${sv.name}`}
                             className="ml-0.5 text-lagoon-600 hover:text-coral-600"
                           >
-                            ×
+                            <Icon name="close" className="h-2.5 w-2.5" />
                           </button>
                         </span>
                       ))}
@@ -1008,9 +1029,10 @@ export function InboxShell({
                               setNewViewOpen(false);
                               setNewViewName('');
                             }}
-                            className="h-6 rounded-md border border-mist-300 bg-white px-1.5 text-2xs text-ink-500 hover:bg-mist-50"
+                            aria-label="Annuler"
+                            className="flex h-6 w-6 items-center justify-center rounded-md border border-mist-300 bg-white text-2xs text-ink-500 hover:bg-mist-50"
                           >
-                            ✕
+                            <Icon name="close" className="h-3 w-3" />
                           </button>
                         </form>
                       ) : (

@@ -13,8 +13,9 @@ import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/ty
 import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Icon, type IconName } from '@/components/icons';
 import { MessageRow, htmlEnTexte } from './messages';
-import { CobrowseStage, type CobrowseViewport } from './cobrowse';
+import { CobrowseStage, type CobrowseDrawColor, type CobrowseViewport } from './cobrowse';
 import { AgentCallPanel, useAgentCall } from './call-panel';
+import { SnoozePopover } from './snooze-popover';
 import { SupportDrawerTools } from './support-drawer-tools';
 import { formatTicketRef } from '@/lib/support-helpers';
 import { normalizeProfileKey, PROFILE_META } from '@/lib/profiles';
@@ -615,6 +616,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         .on('broadcast', { event: 'note:new' }, reloadFromServer)
         .on('broadcast', { event: 'message:update' }, reloadFromServer)
         .on('broadcast', { event: 'message:delete' }, reloadFromServer)
+        .on('broadcast', { event: 'conversation:update' }, reloadFromServer)
         .subscribe((st) => {
           if (st === 'SUBSCRIBED') {
             internalCh?.track({ name: agent.full_name ?? agent.email }).catch(() => {});
@@ -739,7 +741,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     if (conv?.source_url) {
       const last = entries[entries.length - 1];
       if (!last || last.url !== conv.source_url) {
-        const nav = parseNavigationDetails(`🧭 Page consultée : ${conv.source_url}`);
+        const nav = parseNavigationDetails(`Page consultée : ${conv.source_url}`);
         entries.push({
           url: conv.source_url,
           title: nav?.title || null,
@@ -768,6 +770,25 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       setConv(j.conversation);
     } catch {
       setError('Erreur réseau : l’action n’a pas pu être effectuée.');
+    }
+  }
+
+  async function doSnooze(snoozedUntil: string | null) {
+    try {
+      const res = await fetch(`/api/agent/conversations/${conversationId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'snooze', snoozed_until: snoozedUntil })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(j.error ?? 'La mise en pause a échoué.');
+        return;
+      }
+      setConv(j.conversation);
+      loadRef.current();
+    } catch {
+      setError('Erreur réseau lors de la mise en pause.');
     }
   }
 
@@ -1169,7 +1190,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }
 
   /** Pointeur / clic interactif chez le visiteur : WebSocket, et API seulement si le canal manque. */
-  function sendPointer(kind: 'cursor' | 'click', x: number, y: number, interactive = false) {
+  function sendPointer(kind: 'cursor' | 'click', x: number, y: number, interactive = false, label?: string) {
     setCobrowseLaser({ x, y });
     if (kind === 'cursor') {
       const now = Date.now();
@@ -1180,7 +1201,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       agent_name: formatAgentPublicName(agent.full_name),
       x,
       y,
-      ...(kind === 'click' ? { interactive } : {})
+      ...(kind === 'click' ? { interactive, ...(label ? { label } : {}) } : {})
     };
     if (channelRef.current) {
       try {
@@ -1191,7 +1212,23 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     fetch('/api/agent/cobrowse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId, action: kind, x, y, interactive })
+      body: JSON.stringify({ conversationId, action: kind, x, y, interactive, label })
+    }).catch(() => {});
+  }
+
+  /** Helper générique d'envoi d'une action Co-écran (WebSocket + repli HTTP). */
+  function sendCobrowseEvent(eventSuffix: string, payloadData: Record<string, unknown>) {
+    const payload = { agent_name: formatAgentPublicName(agent.full_name), ...payloadData };
+    if (channelRef.current) {
+      try {
+        channelRef.current.send({ type: 'broadcast', event: `cobrowse:${eventSuffix}`, payload });
+        return;
+      } catch {}
+    }
+    fetch('/api/agent/cobrowse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId, action: eventSuffix, ...payloadData })
     }).catch(() => {});
   }
 
@@ -1201,17 +1238,35 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     if (now - lastScrollSentRef.current < 120) return;
     lastScrollSentRef.current = now;
     const dy = Math.max(-1200, Math.min(1200, Math.round(deltaY)));
-    const payload = { agent_name: formatAgentPublicName(agent.full_name), deltaY: dy };
-    if (channelRef.current) {
-      try {
-        channelRef.current.send({ type: 'broadcast', event: 'cobrowse:scroll', payload });
-        return;
-      } catch {}
-    }
+    sendCobrowseEvent('scroll', { deltaY: dy });
+  }
+
+  function sendCobrowseScrollTop() {
+    sendCobrowseEvent('scroll_top', {});
+  }
+
+  function sendCobrowseRefresh() {
+    sendCobrowseEvent('refresh', {});
+  }
+
+  function sendCobrowseDraw(points: Array<{ x: number; y: number }>, color: CobrowseDrawColor) {
+    sendCobrowseEvent('draw', { points, color });
+  }
+
+  function sendCobrowseClearDraw() {
+    sendCobrowseEvent('clear_draw', {});
+  }
+
+  function sendCobrowseFill(x: number, y: number, value: string) {
+    sendCobrowseEvent('fill', { x, y, value });
+  }
+
+  function sendCobrowseNavigate(url: string, label?: string) {
+    // Passe par l'API serveur pour valider l'URL HTTPS publique avant diffusion.
     fetch('/api/agent/cobrowse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId, action: 'scroll', deltaY: dy })
+      body: JSON.stringify({ conversationId, action: 'navigate', url, label })
     }).catch(() => {});
   }
 
@@ -1445,6 +1500,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   ))}
                 </select>
 
+                <SnoozePopover snoozedUntil={conv.snoozed_until} onSnooze={doSnooze} />
+
                 <button
                   type="button"
                   onClick={() => doAction('resolve')}
@@ -1562,7 +1619,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       }}
                       className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
                     >
-                      <span>📞</span>
+                      <Icon name="phone" className="h-3.5 w-3.5 text-ink-500" />
                       <span>{call.status !== 'idle' && call.mode === 'audio' ? 'Raccrocher l’appel' : 'Appeler (audio)'}</span>
                     </button>
                     <button
@@ -1574,7 +1631,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       }}
                       className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
                     >
-                      <span>🖥️</span>
+                      <Icon name="monitor" className="h-3.5 w-3.5 text-ink-500" />
                       <span>
                         {call.status !== 'idle' && call.mode === 'screen_only'
                           ? 'Arrêter partage écran'
@@ -1590,7 +1647,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       }}
                       className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
                     >
-                      <span>🧭</span>
+                      <Icon name="compass" className="h-3.5 w-3.5 text-ink-500" />
                       <span>
                         {cobrowseStatus === 'active' ? 'Arrêter le Co-écran' : 'Co-écran (miroir de page)'}
                       </span>
@@ -1665,6 +1722,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         )}
 
         <AgentCallPanel call={call} visitorLabel={visitor?.display_name ?? 'Visiteur'} />
+
+        {/* Bandeau Mise en pause active */}
+        {!resolved && conv.snoozed_until && new Date(conv.snoozed_until).getTime() > Date.now() && (
+          <div
+            role="status"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-sun-300/70 bg-sun-50 px-4 py-2 text-xs text-sun-700"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Icon name="pause" className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                <strong>Conversation en pause</strong> — retour dans « À traiter » prévu le{' '}
+                {new Date(conv.snoozed_until).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} (ou dès un nouveau message).
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void doSnooze(null)}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-sun-300 bg-white px-2.5 font-semibold text-sun-700 shadow-card hover:bg-sun-100"
+            >
+              <Icon name="play" className="h-3 w-3" />
+              <span>Reprendre maintenant</span>
+            </button>
+          </div>
+        )}
 
         {/* Fiche de passation (Handoff Brief), rédigée par l'IA */}
         {conv.summary && (
@@ -1755,6 +1836,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   busy={busyMessageId === m.id}
                   groupedWithPrev={groupedWithPrev}
                   groupedWithNext={groupedWithNext}
+                  prevIsSystem={Boolean(prev && prev.sender === 'system')}
                   readByVisitor={readByVisitor}
                   autoTranslated={autoTranslateLang !== 'off' ? (autoTranslations[m.id] ?? null) : null}
                 />
@@ -1928,8 +2010,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               className="mb-2 flex items-center gap-2 rounded-xl border border-sun-300 bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-700 animate-fade-in"
             >
               <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sun-500" />
+              <Icon name="alert" className="h-3.5 w-3.5 shrink-0" />
               <span>
-                ⚠️ {Object.values(peersTyping).join(', ')}{' '}
+                {Object.values(peersTyping).join(', ')}{' '}
                 {Object.keys(peersTyping).length > 1 ? 'sont' : 'est'} en train de rédiger une réponse à ce correspondant…
               </span>
             </div>
@@ -1938,8 +2021,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lagoon-200 bg-lagoon-50/70 px-3 py-1.5 text-xs">
               {autoTranslateLang === 'off' && detectedForeignLang ? (
                 <>
-                  <span className="font-medium text-ink">
-                    🌐 Langue détectée : <strong>{detectedForeignLang.label}</strong>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                    <Icon name="globe" className="h-3.5 w-3.5 text-lagoon-600" />
+                    <span>
+                      Langue détectée : <strong>{detectedForeignLang.label}</strong>
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -1951,8 +2037,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 </>
               ) : (
                 <>
-                  <span className="font-medium text-lagoon-700">
-                    🌐 Traduction auto active ({detectedForeignLang?.label || autoTranslateLang.toUpperCase()} ⇄ Français)
+                  <span className="inline-flex items-center gap-1.5 font-medium text-lagoon-700">
+                    <Icon name="globe" className="h-3.5 w-3.5" />
+                    <span>Traduction auto active ({detectedForeignLang?.label || autoTranslateLang.toUpperCase()} ⇄ Français)</span>
                   </span>
                   <button
                     type="button"
@@ -2167,7 +2254,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                     <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
-                        <Icon name="monitor" className="h-3 w-3 text-aurora-600" />
+                        <Icon name="cpu" className="h-3 w-3 text-aurora-600" />
                         <span>Système</span>
                       </div>
                       <p className="mt-1 truncate text-xs font-semibold text-ink" title={conv.os ?? 'Inconnu'}>
@@ -2177,7 +2264,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                     <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
-                        <Icon name="user" className="h-3 w-3 text-ink-500" />
+                        <Icon name={conv.device_type === 'mobile' ? 'smartphone' : 'laptop'} className="h-3 w-3 text-ink-500" />
                         <span>Appareil</span>
                       </div>
                       <p className="mt-1 truncate text-xs font-semibold capitalize text-ink">
@@ -2187,7 +2274,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                     <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
-                        <Icon name="clock" className="h-3 w-3 text-sun-600" />
+                        <Icon name="activity" className="h-3 w-3 text-sun-600" />
                         <span>Activité</span>
                       </div>
                       <p className="mt-1 truncate text-xs font-semibold text-ink">
@@ -2224,7 +2311,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <section className="rounded-xl border border-mist-200 bg-white p-3 shadow-card">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <h3 className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-ink-500">
-                        <Icon name="globe" className="h-3.5 w-3.5 text-lagoon-600" />
+                        <Icon name="compass" className="h-3.5 w-3.5 text-lagoon-600" />
                         <span>Parcours pages ({visitedPages.length})</span>
                       </h3>
                       {visitor?.first_seen_at && !isNaN(new Date(visitor.first_seen_at).getTime()) && (
@@ -2589,6 +2676,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               onToggleMode={() => setCobrowseMode((m) => (m === 'dom' ? 'iframe' : 'dom'))}
               onPoint={sendPointer}
               onScroll={sendCobrowseScroll}
+              onScrollTop={sendCobrowseScrollTop}
+              onRefresh={sendCobrowseRefresh}
+              onDraw={sendCobrowseDraw}
+              onClearDraw={sendCobrowseClearDraw}
+              onFillField={sendCobrowseFill}
+              onNavigateUrl={sendCobrowseNavigate}
+              onStartScreenShare={
+                call.status === 'idle'
+                  ? () => {
+                      setCobrowseFullscreen(false);
+                      call.startScreenOnly();
+                    }
+                  : undefined
+              }
               interactiveClick={cobrowseInteractive}
               onToggleInteractive={() => setCobrowseInteractive((v) => !v)}
             />

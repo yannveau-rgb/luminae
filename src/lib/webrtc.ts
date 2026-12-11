@@ -184,11 +184,34 @@ export function watchConnection(pc: RTCPeerConnection, opts: ConnectionWatchdogO
   };
 }
 
-/** Contraintes de capture d'écran raisonnables : texte lisible sans saturer la liaison. */
-export const SCREEN_CAPTURE_CONSTRAINTS: DisplayMediaStreamOptions = {
-  video: { width: { max: 1920 }, frameRate: { ideal: 10, max: 15 } },
-  audio: false
-};
+/** Contraintes de capture d'écran : tout l'écran par défaut, texte lisible sans saturer la liaison. */
+export const SCREEN_CAPTURE_CONSTRAINTS = {
+  video: {
+    displaySurface: 'monitor',
+    width: { max: 1920 },
+    frameRate: { ideal: 10, max: 15 }
+  },
+  audio: false,
+  preferCurrentTab: false,
+  selfBrowserSurface: 'exclude',
+  monitorTypeSurfaces: 'include',
+  surfaceSwitching: 'include'
+} as DisplayMediaStreamOptions;
+
+/** Déclenche getDisplayMedia en ciblant tout l'écran d'abord, avec repli uniquement si les contraintes avancées ne sont pas supportées. */
+export async function requestDisplayMediaStream(): Promise<MediaStream> {
+  try {
+    return await navigator.mediaDevices.getDisplayMedia(SCREEN_CAPTURE_CONSTRAINTS);
+  } catch (err) {
+    if (err instanceof DOMException && (err.name === 'TypeError' || err.name === 'OverconstrainedError')) {
+      return navigator.mediaDevices.getDisplayMedia({
+        video: { width: { max: 1920 }, frameRate: { ideal: 10, max: 15 } },
+        audio: false
+      });
+    }
+    throw err;
+  }
+}
 
 /** Plafond de débit du flux d'écran (bit/s). */
 const SCREEN_MAX_BITRATE = 2_500_000;

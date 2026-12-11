@@ -124,7 +124,7 @@ export async function POST(req: Request) {
       isDomainAllowed,
       fetchError,
       message: verified
-        ? '🎉 Le widget Luminae a été détecté et validé avec succès sur votre site !'
+        ? 'Le widget Luminae a été détecté et validé avec succès sur votre site !'
         : htmlFoundScript && !htmlFoundKey
           ? 'Le script embed.js est présent, mais la clé data-luminae-key de ce site n’a pas été détectée.'
           : 'Le script Luminae n’a pas pu être détecté sur cette page. Vérifiez son placement avant la balise </body>.'

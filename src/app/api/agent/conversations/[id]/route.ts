@@ -9,6 +9,7 @@ import { chatCompletion } from '@/lib/mistral';
 import { asData, buildSummaryMessages, DATA_TAG } from '@/lib/ai-prompts';
 import { signAttachments } from '@/lib/storage';
 import { sendTranscriptEmail } from '@/lib/email-continuity';
+import { dispatchBrandWebhook } from '@/lib/integrations-dispatch';
 import { formatTicketRef, inferTagsHeuristic, sanitizeTags, SUPPORT_TAG_PRESETS } from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
@@ -404,11 +405,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       case 'snooze': {
         if (snoozed_until === null) {
           patch = { snoozed_until: null, updated_at: now };
-          timelineText = `Mise en attente levée par ${actorName}.`;
+          timelineText = `Mise en pause levée par ${actorName}.`;
         } else if (typeof snoozed_until === 'string' && !Number.isNaN(Date.parse(snoozed_until))) {
+          if (Date.parse(snoozed_until) <= Date.now()) {
+            return NextResponse.json({ error: 'La date et l’heure de reprise doivent être dans le futur.' }, { status: 400 });
+          }
           patch = { snoozed_until, updated_at: now };
           const dLabel = new Date(snoozed_until).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' });
-          timelineText = `Dossier mis en attente (Snooze) jusqu’au ${dLabel} par ${actorName}.`;
+          timelineText = `Conversation mise en pause jusqu’au ${dLabel} par ${actorName}.`;
         } else {
           return NextResponse.json({ error: 'Date de rappel invalide.' }, { status: 400 });
         }
@@ -529,9 +533,19 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       status: fresh.status,
       assigned_agent_id: fresh.assigned_agent_id,
       resolved_at: fresh.resolved_at,
+      snoozed_until: fresh.snoozed_until,
       summary: fresh.summary
     });
     await broadcast('inbox:all', 'inbox:update', { conversation_id: fresh.id });
+
+    if (action === 'resolve') {
+      void dispatchBrandWebhook(fresh.brand_id, 'conversation.resolved', {
+        conversationId: fresh.id,
+        botId: fresh.bot_id,
+        resolvedAt: fresh.resolved_at,
+        resolvedByAgentId: agent.id
+      });
+    }
 
     if (action === 'assign' && fresh.assigned_agent_id && fresh.assigned_agent_id !== agent.id) {
       await notifyAgents({

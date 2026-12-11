@@ -1,31 +1,32 @@
 import Link from 'next/link';
+import { Icon, type IconName } from '@/components/icons';
 
 export const dynamic = 'force-static';
 
-const SECTIONS = [
+const SECTIONS: Array<{ icon: IconName; title: string; items: string[] }> = [
   {
-    emoji: '💬',
+    icon: 'message',
     title: 'Boîte de réception & Conseillers',
     items: [
-      'Filtrez les conversations par état (Toutes, À moi, En attente, Bot) ET par profil (🎓 Candidats, 🧑‍🏫 Intervenants, 🛡️ Gestionnaires).',
+      'Filtrez les conversations par état (Toutes, À moi, En attente, Bot, En pause) et par profil (Candidats, Intervenants, Gestionnaires).',
       'Statut 1-clic En ligne / Hors ligne en bas de la barre latérale : passer Hors ligne stoppe l’attribution automatique des tickets et coupe vos notifications (configurable dans Mon profil).',
       'Cliquez sur votre nom/avatar en bas du menu pour modifier votre nom affiché, changer votre mot de passe et régler vos préférences de notifications individuelles.',
       'Continuité e-mail automatique : si le correspondant communique son e-mail (ou s’il est transmis automatiquement) et quitte la page, la réponse du conseiller lui est envoyée par e-mail.'
     ]
   },
   {
-    emoji: '🖥️',
+    icon: 'monitor',
     title: 'Assistance technique en direct (Audio, Écran, Co-écran & Diagnostics)',
     items: [
       'Partage d’écran sans appel audio : cliquez sur « Partage écran » dans une conversation pour voir le vrai écran du correspondant en direct, sans avoir besoin d’activer le micro.',
       'Appel audio WebRTC + partage d’écran à la demande : directement dans le navigateur, sans logiciel à installer.',
-      'Co-écran (Miroir de page) : faites défiler la page du correspondant à la molette ou via les boutons ↑/↓, pointez une zone ou cliquez directement sur les boutons non-sensibles (mode Clic actif / Pointeur seul).',
+      'Co-écran (Miroir de page) : faites défiler la page du correspondant à la molette ou via les boutons Haut/Bas, dessinez sur sa page, pré-remplissez un champ ou cliquez sur les boutons non-sensibles.',
       'Test Micro & Caméra et Test de débit internet : lancés en 1 clic côté correspondant, avec rapport visuel clair (jauges Mbps/Ping et statuts micro/caméra) reçu immédiatement dans le fil.',
-      'Assistance rapide Windows : ouvre directement l’outil natif Windows (ou via Ctrl + ⊞ Win + Q) avec votre code à 6 chiffres.'
+      'Assistance rapide Windows : ouvre directement l’outil natif Windows (ou via Ctrl + Win + Q) avec votre code à 6 chiffres.'
     ]
   },
   {
-    emoji: '🤖',
+    icon: 'bot',
     title: 'Studio Lumi : Profils, Règles contextuelles & Moteur IA',
     items: [
       'Un seul écran par profil (Visiteur, Candidat, Intervenant, Gestionnaire) pour définir : réponse IA ou transfert direct, ton, consignes métier et base de connaissances cloisonnée.',
@@ -36,7 +37,7 @@ const SECTIONS = [
     ]
   },
   {
-    emoji: '📞',
+    icon: 'phone',
     title: 'Hotline téléphonique, Statistiques & App Mobile (PWA)',
     items: [
       'Connecteur Hotline existante (Admin → Intégrations & Hotline) : branchez Ringover, Quicktalk, Aircall, OVH Télécom, Twilio, 3CX ou tout standard via Webhook pour suivre les appels dans Statistiques & Appels (volume, décroché, qui a répondu, durées).',
@@ -52,10 +53,10 @@ const CHANGELOG = [
     items: [
       'Boîte e-mail entrante (Admin → Intégrations & Hotline → Boîte e-mail entrante) : recevez vos e-mails clients directement en tickets Inbox (#email) avec simulation 1-clic.',
       'Détection de collision temps réel entre agents : alerte instantanée au-dessus du composeur si un collègue est déjà en train de rédiger une réponse.',
-      'Vues rapides & Vues personnalisées sauvegardées dans la Boîte de réception (🔥 Urgences P1, ✉️ E-mails, 😴 En pause + bouton « + Vue »).',
-      'Coach IA (Admin → Studio Lumi → 🧠 Coach IA) : analyse les conversations des 30 derniers jours, rédige automatiquement les articles manquants prêts à publier en 1 clic dans la base de connaissances et suggère des règles.',
+      'Vues rapides, Mise en pause programmée (Snooze avec date/heure) & Vues personnalisées sauvegardées dans la Boîte de réception.',
+      'Coach IA (Admin → Studio Lumi → Coach IA) : analyse les conversations des 30 derniers jours, rédige automatiquement les articles manquants prêts à publier en 1 clic dans la base de connaissances et suggère des règles.',
       'Annuaire CRM complet des contacts (Support client → Contacts CRM) : recherche, filtres par profil, fiche 360° éditable et historique complet des tickets.',
-      'Traduction automatique bidirectionnelle (13 langues ⇄ Français) et confirmation de lecture visible uniquement côté agent (« ✓✓ Lu »).'
+      'Traduction automatique bidirectionnelle (13 langues ⇄ Français) et confirmation de lecture visible uniquement côté agent (« Lu »).'
     ]
   },
   {
@@ -102,7 +103,9 @@ export default function GuidePage() {
           {SECTIONS.map((s) => (
             <section key={s.title} className="space-y-3 rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
               <h2 className="flex items-center gap-2 font-display text-sm font-bold text-ink">
-                <span className="text-base">{s.emoji}</span>
+                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-600">
+                  <Icon name={s.icon} className="h-4 w-4" />
+                </span>
                 <span>{s.title}</span>
               </h2>
               <ul className="space-y-2 text-xs leading-relaxed text-ink-600">
@@ -119,7 +122,10 @@ export default function GuidePage() {
 
         <section className="space-y-4 rounded-2xl border border-mist-200 bg-white p-5 shadow-card">
           <div>
-            <h2 className="font-display text-sm font-bold text-ink">🚀 Journal des mises à jour</h2>
+            <h2 className="flex items-center gap-2 font-display text-sm font-bold text-ink">
+              <Icon name="rocket" className="h-4 w-4 text-lagoon-600" />
+              <span>Journal des mises à jour</span>
+            </h2>
             <p className="text-xs text-ink-500">
               Alimenté automatiquement à chaque évolution de la plateforme.
             </p>
@@ -131,7 +137,7 @@ export default function GuidePage() {
                 <ul className="mt-2 space-y-1.5 text-xs text-ink-700">
                   {entry.items.map((it, i) => (
                     <li key={i} className="flex items-start gap-2">
-                      <span className="text-lagoon-600">✓</span>
+                      <Icon name="check" className="mt-0.5 h-3.5 w-3.5 shrink-0 text-lagoon-600" />
                       <span>{it}</span>
                     </li>
                   ))}

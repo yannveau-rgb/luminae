@@ -28,6 +28,14 @@ export async function GET(req: Request) {
 
     const db = supabaseAdmin();
 
+    // Réveille automatiquement les conversations dont l'échéance de mise en pause est dépassée.
+    const nowIso = new Date().toISOString();
+    await db
+      .from('conversations')
+      .update({ snoozed_until: null, updated_at: nowIso })
+      .not('snoozed_until', 'is', null)
+      .lte('snoozed_until', nowIso);
+
     // Charger le catalogue marques/bots dans le périmètre de l'agent pour les filtres & badges.
     let brandsQ = db.from('brands').select('id, name, primary_color').neq('status', 'archived').order('created_at');
     let botsQ = db.from('bots').select('id, brand_id, name, display_name, accent_color').neq('status', 'archived').order('created_at');

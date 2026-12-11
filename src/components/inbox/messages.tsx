@@ -17,12 +17,35 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { BotOrb } from '@/components/widget/parts';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
 import { cn, formatTime } from '@/lib/utils';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
 import { sanitizeHtml } from '@/lib/sanitize';
 import type { Attachment, Message } from '@/lib/types';
 import { Avatar } from './parts';
+
+/** Retire les anciens emojis en début de ligne ou de libellé pour un rendu uniforme par icônes SVG. */
+function stripLeadingEmoji(raw: string): string {
+  return raw.replace(/^[\s\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{200D}]+/gu, '').trim();
+}
+
+/** Choisit une icône vectorielle sémantique pour chaque événement système du fil. */
+function systemEventIcon(text: string): IconName {
+  const lower = text.toLowerCase();
+  if (lower.includes('partage d’écran') || lower.includes("partage d'écran") || lower.includes('écran')) return 'monitor';
+  if (lower.includes('appel')) return 'phone';
+  if (lower.includes('co-écran') || lower.includes('co-navigation')) return 'compass';
+  if (lower.includes('micro') || lower.includes('caméra')) return 'mic';
+  if (lower.includes('débit')) return 'gauge';
+  if (lower.includes('pause') || lower.includes('attente') || lower.includes('snooze')) return 'pause';
+  if (lower.includes('résolu') || lower.includes('réouvert') || lower.includes('clôtur')) return 'check';
+  if (lower.includes('assign') || lower.includes('pris en charge')) return 'user';
+  if (lower.includes('tag')) return 'tag';
+  if (lower.includes('priorité')) return 'flame';
+  if (lower.includes('e-mail') || lower.includes('email')) return 'mail';
+  if (lower.includes('rgpd') || lower.includes('anonymis') || lower.includes('effacement')) return 'shield';
+  return 'info';
+}
 
 /** Texte exploitable d'un HTML — sert à refuser un message vide (balises seules). */
 export function htmlEnTexte(html: string): string {
@@ -52,6 +75,7 @@ export function MessageRow({
   busy = false,
   groupedWithPrev = false,
   groupedWithNext = false,
+  prevIsSystem = false,
   readByVisitor = false,
   autoTranslated = null
 }: {
@@ -69,6 +93,7 @@ export function MessageRow({
   busy?: boolean;
   groupedWithPrev?: boolean;
   groupedWithNext?: boolean;
+  prevIsSystem?: boolean;
   /** Confirmation de lecture côté correspondant (visible uniquement côté agent). */
   readByVisitor?: boolean;
   /** Traduction automatique en français (quand le mode Traduction auto est actif). */
@@ -109,7 +134,8 @@ export function MessageRow({
     }
 
     // ── Carte visuelle riche : Test de débit internet ──────────────────────
-    if (rawContent.startsWith('📶 Rapport Test de débit internet')) {
+    const cleanRaw = stripLeadingEmoji(rawContent);
+    if (cleanRaw.startsWith('Rapport Test de débit internet')) {
       const verdictMatch = /Qualité audio\/visio\s*:\s*(.+)/i.exec(rawContent);
       const downMatch = /Débit descendant\s*:\s*([0-9.,]+)\s*Mbps/i.exec(rawContent);
       const upMatch = /Montant\s*:\s*([0-9.,]+)\s*Mbps/i.exec(rawContent);
@@ -126,13 +152,15 @@ export function MessageRow({
 
       return (
         <div className="my-3 flex justify-center px-2">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-mist-300/80 bg-white shadow-card">
-            <div className="flex items-center justify-between gap-2 border-b border-mist-200 bg-mist-50/80 px-3.5 py-2.5">
-              <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-lagoon-50 text-sm">📶</span>
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-mist-200 bg-white p-4 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-lagoon-50 text-lagoon-600">
+                  <Icon name="gauge" className="h-4 w-4" />
+                </span>
                 <div>
                   <p className="text-xs font-bold text-ink">Test de débit internet</p>
-                  <p className="text-[10px] text-ink-500">
+                  <p className="text-[11px] text-ink-500">
                     {netMatch ? `Réseau ${netMatch[1].trim()} · ` : ''}
                     {formatTime(m.created_at)}
                   </p>
@@ -140,27 +168,27 @@ export function MessageRow({
               </div>
               <span
                 className={cn(
-                  'rounded-full px-2.5 py-0.5 text-[10px] font-bold',
+                  'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
                   isGood
-                    ? 'bg-lagoon-50 text-lagoon-700'
+                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
                     : isBad
-                      ? 'bg-coral-50 text-coral-600'
-                      : 'bg-sun-50 text-sun-700'
+                      ? 'border-coral-300/70 bg-coral-50 text-coral-600'
+                      : 'border-sun-300/70 bg-sun-50 text-sun-700'
                 )}
               >
-                {isGood ? '● ' : isBad ? '▲ ' : '◆ '}
-                {verdict}
+                <Icon name="wifi" className="h-3 w-3" />
+                <span>{netMatch ? `${netMatch[1].trim()} · ${verdict}` : verdict}</span>
               </span>
             </div>
 
-            <div className="grid grid-cols-3 gap-2 p-3">
-              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5 text-center">
-                <p className="text-[10px] font-medium text-ink-500">Descendant</p>
+            <div className="mt-3 grid grid-cols-3 gap-2.5">
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-3 py-2.5 text-center">
+                <p className="text-[11px] font-medium text-ink-500">Download</p>
                 <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
                   {down !== null ? `${down}` : '—'}
-                  <span className="ml-0.5 text-[10px] font-normal text-ink-500">Mbps</span>
+                  <span className="ml-1 text-[11px] font-normal text-ink-500">Mbps</span>
                 </p>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-mist-200">
+                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-mist-200">
                   <div
                     className={cn('h-full rounded-full', (down ?? 0) >= 10 ? 'bg-lagoon-600' : (down ?? 0) >= 3 ? 'bg-sun-500' : 'bg-coral-500')}
                     style={{ width: `${Math.min(100, Math.max(8, ((down ?? 0) / 50) * 100))}%` }}
@@ -168,13 +196,13 @@ export function MessageRow({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5 text-center">
-                <p className="text-[10px] font-medium text-ink-500">Montant</p>
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-3 py-2.5 text-center">
+                <p className="text-[11px] font-medium text-ink-500">Upload</p>
                 <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
                   {up !== null ? `${up}` : '—'}
-                  <span className="ml-0.5 text-[10px] font-normal text-ink-500">Mbps</span>
+                  <span className="ml-1 text-[11px] font-normal text-ink-500">Mbps</span>
                 </p>
-                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-mist-200">
+                <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-mist-200">
                   <div
                     className={cn('h-full rounded-full', (up ?? 0) >= 5 ? 'bg-lagoon-600' : (up ?? 0) >= 1.5 ? 'bg-sun-500' : 'bg-coral-500')}
                     style={{ width: `${Math.min(100, Math.max(8, ((up ?? 0) / 25) * 100))}%` }}
@@ -182,11 +210,11 @@ export function MessageRow({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5 text-center">
-                <p className="text-[10px] font-medium text-ink-500">Ping</p>
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-3 py-2.5 text-center">
+                <p className="text-[11px] font-medium text-ink-500">Ping</p>
                 <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
                   {ping !== null ? `${ping}` : '—'}
-                  <span className="ml-0.5 text-[10px] font-normal text-ink-500">ms</span>
+                  <span className="ml-1 text-[11px] font-normal text-ink-500">ms</span>
                 </p>
                 <p className="mt-1 text-[10px] text-ink-400">
                   {jitterMatch ? `Gigue ${jitterMatch[1]} ms` : ping !== null && ping <= 60 ? 'Stable' : 'Élevé'}
@@ -199,7 +227,7 @@ export function MessageRow({
     }
 
     // ── Carte visuelle riche : Test Micro & Caméra ─────────────────────────
-    if (rawContent.startsWith('🎙️ Rapport Test Micro & Caméra')) {
+    if (cleanRaw.startsWith('Rapport Test Micro & Caméra')) {
       const micLine = /•\s*Micro\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
       const camLine = /•\s*Caméra\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
       const errLine = /•\s*Erreur navigateur\s*:\s*([^\n]+)/i.exec(rawContent)?.[1] ?? '';
@@ -208,7 +236,7 @@ export function MessageRow({
 
       const micOk = /Autorisé/i.test(micLine);
       const micBlocked = /Bloqué/i.test(micLine);
-      const voiceDetected = /Signal vocal capté/i.test(micLine);
+      const voiceDetected = /Signal vocal capté|Son capté/i.test(micLine);
       const camOk = /Autorisé/i.test(camLine);
       const camBlocked = /Bloqué/i.test(camLine);
       const activeMic = /Sélectionné\s*:\s*([^·]+)/i.exec(micLine)?.[1]?.trim();
@@ -216,71 +244,62 @@ export function MessageRow({
 
       return (
         <div className="my-3 flex justify-center px-2">
-          <div className="w-full max-w-md overflow-hidden rounded-2xl border border-mist-300/80 bg-white shadow-card">
-            <div className="flex items-center justify-between gap-2 border-b border-mist-200 bg-mist-50/80 px-3.5 py-2.5">
-              <div className="flex items-center gap-2">
-                <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-lagoon-50 text-sm">🎙️</span>
+          <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-mist-200 bg-white p-4 shadow-card">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-lagoon-50 text-lagoon-600">
+                  <Icon name="mic" className="h-4 w-4" />
+                </span>
                 <div>
                   <p className="text-xs font-bold text-ink">Diagnostic Micro &amp; Caméra</p>
-                  <p className="text-[10px] text-ink-500">Test effectué côté correspondant · {formatTime(m.created_at)}</p>
+                  <p className="text-[11px] text-ink-500">Test effectué côté correspondant · {formatTime(m.created_at)}</p>
                 </div>
               </div>
               <span
                 className={cn(
-                  'rounded-full px-2 py-0.5 text-[10px] font-bold',
+                  'inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
                   micOk && camOk
-                    ? 'bg-lagoon-50 text-lagoon-700'
+                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
                     : micBlocked || camBlocked
-                      ? 'bg-coral-50 text-coral-600'
-                      : 'bg-sun-50 text-sun-700'
+                      ? 'border-coral-300/70 bg-coral-50 text-coral-600'
+                      : 'border-sun-300/70 bg-sun-50 text-sun-700'
                 )}
               >
-                {micOk && camOk ? '✓ Matériel prêt' : micBlocked || camBlocked ? '✕ Accès bloqué' : 'À vérifier'}
+                <Icon name={micOk && camOk ? 'check' : 'alert'} className="h-3 w-3" />
+                <span>{micOk && camOk ? 'Matériel prêt · OK' : micBlocked || camBlocked ? 'Accès bloqué' : 'À vérifier'}</span>
               </span>
             </div>
 
-            <div className="grid gap-2 p-3 sm:grid-cols-2">
-              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-2xs font-bold text-ink">🎤 Microphone</span>
-                  <span
-                    className={cn(
-                      'rounded-full px-1.5 py-0.5 text-[10px] font-semibold',
-                      micOk ? 'bg-lagoon-50 text-lagoon-700' : micBlocked ? 'bg-coral-50 text-coral-600' : 'bg-sun-50 text-sun-700'
-                    )}
-                  >
-                    {micOk ? 'Autorisé' : micBlocked ? 'Bloqué' : 'À demander'}
-                  </span>
+            <div className="mt-3 grid gap-2.5 sm:grid-cols-2">
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 p-3">
+                <div className="flex items-center gap-2">
+                  <Icon name="mic" className="h-3.5 w-3.5 shrink-0 text-ink-600" />
+                  <p className="truncate text-xs font-semibold text-ink" title={activeMic || micList}>
+                    {activeMic || (micList ? micList.split('|')[0]?.trim() : 'Microphone')}
+                  </p>
                 </div>
-                <p className="mt-1 truncate text-[11px] font-medium text-ink-700" title={activeMic || micList}>
-                  {activeMic || (micList ? micList.split('|')[0]?.trim() : 'Aucun micro détecté')}
+                <p className={cn('mt-1 pl-5 text-[11px] font-medium', micOk ? 'text-lagoon-700' : micBlocked ? 'text-coral-600' : 'text-ink-500')}>
+                  {micOk ? (voiceDetected ? 'Autorisé · Prêt (voix captée)' : 'Autorisé · Prêt') : micBlocked ? 'Bloqué' : 'À demander'}
                 </p>
-                {voiceDetected && (
-                  <p className="mt-1 text-[10px] font-semibold text-lagoon-700">✓ Voix captée pendant le test</p>
-                )}
               </div>
 
-              <div className="rounded-xl border border-mist-200 bg-mist-50/60 p-2.5">
-                <div className="flex items-center justify-between gap-1">
-                  <span className="text-2xs font-bold text-ink">📷 Caméra</span>
-                  <span
-                    className={cn(
-                      'rounded-full px-1.5 py-0.5 text-[10px] font-semibold',
-                      camOk ? 'bg-lagoon-50 text-lagoon-700' : camBlocked ? 'bg-coral-50 text-coral-600' : 'bg-sun-50 text-sun-700'
-                    )}
-                  >
-                    {camOk ? 'Autorisée' : camBlocked ? 'Bloquée' : 'À demander'}
-                  </span>
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 p-3">
+                <div className="flex items-center gap-2">
+                  <Icon name="video" className="h-3.5 w-3.5 shrink-0 text-ink-600" />
+                  <p className="truncate text-xs font-semibold text-ink" title={activeCam || camList}>
+                    {activeCam || (camList ? camList.split('|')[0]?.trim() : 'Caméra')}
+                  </p>
                 </div>
-                <p className="mt-1 truncate text-[11px] font-medium text-ink-700" title={activeCam || camList}>
-                  {activeCam || (camList ? camList.split('|')[0]?.trim() : 'Aucune caméra détectée')}
+                <p className={cn('mt-1 pl-5 text-[11px] font-medium', camOk ? 'text-lagoon-700' : camBlocked ? 'text-coral-600' : 'text-ink-500')}>
+                  {camOk ? 'Autorisée · Prête' : camBlocked ? 'Bloquée' : 'À demander'}
                 </p>
               </div>
             </div>
 
             {errLine && (
-              <div className="border-t border-coral-300 bg-coral-50 px-3.5 py-2 text-[11px] font-medium text-coral-600">
-                Erreur navigateur : {errLine}
+              <div className="mt-2.5 flex items-center gap-1.5 rounded-xl border border-coral-300/70 bg-coral-50 px-3 py-2 text-[11px] font-medium text-coral-600">
+                <Icon name="alert" className="h-3.5 w-3.5 shrink-0" />
+                <span>Erreur navigateur : {errLine}</span>
               </div>
             )}
           </div>
@@ -288,12 +307,38 @@ export function MessageRow({
       );
     }
 
+    // ── Carte visuelle riche : Résumé technique / Diagnostic navigateur ────
+    if (cleanRaw.startsWith('Diagnostic technique reçu')) {
+      const detail = cleanRaw.replace(/^Diagnostic technique reçu\s*/i, '').replace(/^\(/, '').replace(/\)\.?\s*$/, '');
+      return (
+        <div className="my-3 flex justify-center px-2">
+          <div className="flex w-full max-w-lg items-center gap-3 rounded-2xl border border-mist-200 bg-white px-4 py-3 shadow-card">
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-aurora-100/70 text-aurora-600">
+              <Icon name="sparkles" className="h-4 w-4" />
+            </span>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-ink">Résumé technique (IA Copilot)</p>
+              <p className="mt-0.5 truncate text-[11px] text-ink-500" title={detail}>
+                {detail || cleanRaw}
+              </p>
+            </div>
+            <span className="shrink-0 text-[11px] tabular-nums text-ink-400">{formatTime(m.created_at)}</span>
+          </div>
+        </div>
+      );
+    }
+
+    const displaySystem = cleanRaw.replace(/✓/g, '').trim() || rawContent;
+    const evIcon = systemEventIcon(displaySystem);
+
     return (
-      <div className="my-2 flex justify-center px-4">
-        <span className="max-w-full rounded-full bg-mist-200/60 px-3 py-1 text-center text-2xs text-ink-600">
-          {rawContent}
-          <span className="ml-1.5 tabular-nums text-ink-500">{formatTime(m.created_at)}</span>
-        </span>
+      <div className={cn('flex flex-col items-center px-4', prevIsSystem ? 'pb-1.5' : 'my-1.5')}>
+        {prevIsSystem && <span aria-hidden className="mb-1.5 h-3 w-px bg-mist-200" />}
+        <div className="inline-flex max-w-full items-center gap-2 text-center text-xs text-ink-600">
+          <Icon name={evIcon} className="h-3.5 w-3.5 shrink-0 text-ink-400" />
+          <span className="min-w-0 truncate sm:whitespace-normal">{displaySystem}</span>
+          <span className="shrink-0 tabular-nums text-ink-400">· {formatTime(m.created_at)}</span>
+        </div>
       </div>
     );
   }
@@ -466,7 +511,19 @@ export function MessageRow({
                     : 'Envoyé au correspondant'
               }
             >
-              {m.id.startsWith('tmp-') ? 'Envoi…' : readByVisitor ? '✓✓ Lu' : '✓ Envoyé'}
+              {m.id.startsWith('tmp-') ? (
+                'Envoi…'
+              ) : readByVisitor ? (
+                <>
+                  <Icon name="check-double" className="h-3 w-3" />
+                  <span>Lu</span>
+                </>
+              ) : (
+                <>
+                  <Icon name="check" className="h-3 w-3" />
+                  <span>Envoyé</span>
+                </>
+              )}
             </span>
           )}
           {isAgent && m.edited_at && (

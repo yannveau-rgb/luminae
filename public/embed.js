@@ -250,7 +250,7 @@
         );
       } else {
         showProactiveBubble(
-          '👋 Vous n’avez pas trouvé ce que vous cherchiez ? Posez votre question à notre assistant !',
+          'Vous n’avez pas trouvé ce que vous cherchiez ? Posez votre question à notre assistant !',
           'Je cherche une information précise sur votre site'
         );
       }
@@ -350,11 +350,35 @@
   var cobrowseBar = document.createElement('div');
   cobrowseBar.id = 'luminae-cobrowse-bar';
   cobrowseBar.innerHTML =
-    '<span>🤝 <strong>Assistance en direct active</strong> avec votre conseiller Luminae (co-navigation)</span>' +
+    '<span><strong>Assistance en direct active</strong> avec votre conseiller Luminae (co-navigation)</span>' +
     '<button type="button" id="luminae-cobrowse-stop">Arrêter l’assistance</button>';
+
+  var cobrowseCanvas = document.createElement('canvas');
+  cobrowseCanvas.id = 'luminae-cobrowse-canvas';
+  cobrowseCanvas.setAttribute('aria-hidden', 'true');
+  cobrowseCanvas.style.cssText =
+    'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483002;display:none;';
+
+  var cobrowseNavToast = document.createElement('div');
+  cobrowseNavToast.id = 'luminae-cobrowse-nav-toast';
+  cobrowseNavToast.style.cssText =
+    'position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:2147483004;display:none;' +
+    'align-items:center;gap:10px;background:#081624;color:#fff;padding:10px 14px;border-radius:12px;' +
+    'box-shadow:0 12px 30px rgba(8,22,36,0.35);font-family:system-ui,-apple-system,sans-serif;font-size:12px;max-width:92vw;';
+
+  function resizeCobrowseCanvas() {
+    cobrowseCanvas.width = window.innerWidth;
+    cobrowseCanvas.height = window.innerHeight;
+  }
+
+  function clearCobrowseCanvas() {
+    var ctx = cobrowseCanvas.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, cobrowseCanvas.width, cobrowseCanvas.height);
+  }
 
   var isCobrowsing = false;
   var scrollDebounceTimer = null;
+  var proactiveTimers = [];
 
   function stopCobrowse() {
     if (!isCobrowsing) return;
@@ -363,6 +387,9 @@
     laser.style.display = 'none';
     cobrowseBar.style.display = 'none';
     cobrowseFrame.style.display = 'none';
+    cobrowseCanvas.style.display = 'none';
+    cobrowseNavToast.style.display = 'none';
+    clearCobrowseCanvas();
     try {
       frame.contentWindow.postMessage({ type: 'luminae:cobrowse_stop_from_host' }, expectedOrigin);
     } catch (e) {}
@@ -591,7 +618,10 @@
   }, { passive: true });
 
   window.addEventListener('resize', function () {
-    if (isCobrowsing) sendViewportSync();
+    if (isCobrowsing) {
+      resizeCobrowseCanvas();
+      sendViewportSync();
+    }
   }, { passive: true });
 
   var cobrowseFrame = document.createElement('div');
@@ -617,15 +647,22 @@
         clearTimeout(defaultTriggerTimer);
         defaultTriggerTimer = null;
       }
-      var currentPath = window.location.pathname.toLowerCase();
+      proactiveTimers.forEach(function (tm) { clearTimeout(tm); });
+      proactiveTimers = [];
+      var currentPath = (window.location.pathname || '/').toLowerCase();
       e.data.triggers.forEach(function (t) {
         if (!t || !t.enabled || !t.message) return;
-        var matchPattern = (t.url_pattern || '*').toLowerCase().replace(/\*/g, '');
-        if (matchPattern && !currentPath.includes(matchPattern)) return;
+        var rawPat = String(t.url_pattern || '*').trim().toLowerCase();
+        if (rawPat === '/' && currentPath !== '/' && currentPath !== '') return;
+        if (rawPat && rawPat !== '*' && rawPat !== '/') {
+          var matchPattern = rawPat.replace(/\*/g, '');
+          if (matchPattern && !currentPath.includes(matchPattern)) return;
+        }
         var delayMs = Math.max(1, Number(t.delay_seconds) || 10) * 1000;
-        setTimeout(function () {
+        var tm = setTimeout(function () {
           showProactiveBubble(String(t.message));
         }, delayMs);
+        proactiveTimers.push(tm);
       });
     } else if (e.data.type === 'luminae:open') {
       // Demande de co-navigation, d'appel ou de diagnostic alors que le widget est replié.
@@ -672,6 +709,115 @@
           setTimeout(sendViewportSync, 260);
         } catch (err) {}
       }
+    } else if (e.data.type === 'luminae:cobrowse_scroll_top') {
+      if (!isCobrowsing) return;
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        setTimeout(sendViewportSync, 280);
+      } catch (err) {}
+    } else if (e.data.type === 'luminae:cobrowse_refresh') {
+      if (isCobrowsing) sendViewportSync();
+    } else if (e.data.type === 'luminae:cobrowse_draw') {
+      if (!isCobrowsing || !Array.isArray(e.data.points) || e.data.points.length < 2) return;
+      try {
+        resizeCobrowseCanvas();
+        cobrowseCanvas.style.display = 'block';
+        var ctx = cobrowseCanvas.getContext('2d');
+        if (ctx) {
+          ctx.save();
+          ctx.strokeStyle = typeof e.data.color === 'string' ? e.data.color : '#E25C4A';
+          ctx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = 'rgba(8,22,36,0.35)';
+          ctx.shadowBlur = 4;
+          ctx.beginPath();
+          e.data.points.forEach(function (pt, idx) {
+            var px = (Number(pt.x) / 100) * cobrowseCanvas.width;
+            var py = (Number(pt.y) / 100) * cobrowseCanvas.height;
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+      } catch (err) {}
+    } else if (e.data.type === 'luminae:cobrowse_clear_draw') {
+      if (!isCobrowsing) return;
+      clearCobrowseCanvas();
+    } else if (e.data.type === 'luminae:cobrowse_fill') {
+      if (!isCobrowsing || typeof e.data.value !== 'string') return;
+      try {
+        var fx = (Number(e.data.x) / 100) * window.innerWidth;
+        var fy = (Number(e.data.y) / 100) * window.innerHeight;
+        var prevPtrF = cobrowseFrame.style.pointerEvents;
+        cobrowseFrame.style.pointerEvents = 'none';
+        var fillTarget = document.elementFromPoint(fx, fy);
+        cobrowseFrame.style.pointerEvents = prevPtrF;
+        if (
+          fillTarget &&
+          !fillTarget.closest('#luminae-frame') &&
+          !fillTarget.closest('#luminae-launcher') &&
+          !fillTarget.closest('#luminae-cobrowse-bar')
+        ) {
+          var field = fillTarget.closest('input, textarea') || fillTarget;
+          var tag = (field.tagName || '').toLowerCase();
+          var inputType = (field.type || '').toLowerCase();
+          if (
+            (tag === 'input' || tag === 'textarea') &&
+            inputType !== 'password' &&
+            inputType !== 'hidden' &&
+            inputType !== 'file' &&
+            !isSensitiveDomField(field)
+          ) {
+            var proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+            var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+            if (desc && desc.set) desc.set.call(field, e.data.value);
+            else field.value = e.data.value;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+            var oldOutline = field.style.outline;
+            field.style.outline = '2px solid #0E8C7D';
+            setTimeout(function () { field.style.outline = oldOutline; }, 1600);
+            setTimeout(sendViewportSync, 200);
+          }
+        }
+      } catch (err) {}
+    } else if (e.data.type === 'luminae:cobrowse_navigate' && typeof e.data.url === 'string') {
+      if (!isCobrowsing) return;
+      try {
+        var navUrl = new URL(e.data.url);
+        if (navUrl.protocol === 'https:') {
+          cobrowseNavToast.innerHTML = '';
+          var navMsg = document.createElement('span');
+          navMsg.textContent =
+            (typeof e.data.label === 'string' && e.data.label.trim()
+              ? e.data.label.trim() + ' : '
+              : 'Votre conseiller vous propose d’ouvrir : ') +
+            navUrl.hostname +
+            navUrl.pathname;
+          var navGo = document.createElement('button');
+          navGo.type = 'button';
+          navGo.textContent = 'Ouvrir';
+          navGo.style.cssText =
+            'background:#0E8C7D;color:#fff;border:0;border-radius:8px;padding:5px 10px;font-weight:600;cursor:pointer;flex-shrink:0;';
+          navGo.addEventListener('click', function () {
+            window.location.href = navUrl.toString();
+          });
+          var navDismiss = document.createElement('button');
+          navDismiss.type = 'button';
+          navDismiss.textContent = 'Ignorer';
+          navDismiss.style.cssText =
+            'background:rgba(255,255,255,0.14);color:#fff;border:0;border-radius:8px;padding:5px 10px;cursor:pointer;flex-shrink:0;';
+          navDismiss.addEventListener('click', function () {
+            cobrowseNavToast.style.display = 'none';
+          });
+          cobrowseNavToast.appendChild(navMsg);
+          cobrowseNavToast.appendChild(navGo);
+          cobrowseNavToast.appendChild(navDismiss);
+          cobrowseNavToast.style.display = 'flex';
+        }
+      } catch (err) {}
     } else if (e.data.type === 'luminae:diagnostic_capture') {
       try {
         frame.contentWindow.postMessage(
@@ -692,8 +838,11 @@
       } catch (err) {}
     } else if (e.data.type === 'luminae:cobrowse_start') {
       isCobrowsing = true;
+      resizeCobrowseCanvas();
+      clearCobrowseCanvas();
       cobrowseBar.style.display = 'flex';
       cobrowseFrame.style.display = 'block';
+      cobrowseCanvas.style.display = 'block';
       sendViewportSync();
       watchMutations();
     } else if (e.data.type === 'luminae:cobrowse_stop') {
@@ -702,6 +851,9 @@
       laser.style.display = 'none';
       cobrowseBar.style.display = 'none';
       cobrowseFrame.style.display = 'none';
+      cobrowseCanvas.style.display = 'none';
+      cobrowseNavToast.style.display = 'none';
+      clearCobrowseCanvas();
     } else if (e.data.type === 'luminae:cobrowse_cursor') {
       if (!isCobrowsing) return;
       var cx = (Number(e.data.x) / 100) * window.innerWidth;
@@ -794,7 +946,7 @@
                 'transition:opacity 0.35s ease;left:' + Math.max(0, r.left - 4) + 'px;top:' + Math.max(0, r.top - 4) + 'px;' +
                 'width:' + (r.width + 8) + 'px;height:' + (r.height + 8) + 'px;';
               var pill = document.createElement('div');
-              pill.textContent = (typeof e.data.label === 'string' && e.data.label.trim()) ? e.data.label.trim().slice(0, 60) : '👈 Ici';
+              pill.textContent = (typeof e.data.label === 'string' && e.data.label.trim()) ? e.data.label.trim().slice(0, 60) : 'Ici';
               pill.style.cssText =
                 'position:absolute;top:-28px;left:0;background:#081624;color:#fff;font-size:11px;font-weight:600;' +
                 'padding:3px 9px;border-radius:999px;white-space:nowrap;font-family:system-ui,-apple-system,sans-serif;' +
@@ -847,6 +999,8 @@
     document.body.appendChild(laser);
     document.body.appendChild(cobrowseBar);
     document.body.appendChild(cobrowseFrame);
+    document.body.appendChild(cobrowseCanvas);
+    document.body.appendChild(cobrowseNavToast);
   }
   if (document.body) mount();
   else document.addEventListener('DOMContentLoaded', mount);
