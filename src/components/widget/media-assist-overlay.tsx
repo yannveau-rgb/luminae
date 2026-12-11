@@ -14,6 +14,20 @@ import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 
 import { cn } from '@/lib/utils';
 import { Icon } from '@/components/icons';
 import { widgetFetch } from '@/lib/widget-client';
+import {
+  chooseDownloadPlan,
+  chooseUploadPlan,
+  computeLatencyStats,
+  computeSpeedVerdict,
+  computeSteadyThroughputMbps,
+  computeUploadThroughputMbps,
+  resolveConnectionLabel,
+  roundSpeedMbps,
+  type NetworkInfoLike,
+  type SpeedTestResult,
+  type ThroughputSample,
+  type UploadChunkStat
+} from '@/lib/speedtest';
 
 type PermState = 'granted' | 'denied' | 'prompt' | 'unknown';
 
@@ -121,18 +135,12 @@ export function MediaAssistOverlay({
   const [sendingReport, setSendingReport] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
 
-  // Test de débit internet intégré (Ping + Descendant + Montant)
+  // Test de débit internet intégré (Latence filtrée + Descendant & Montant multi-flux)
   const [speedRunning, setSpeedRunning] = useState(false);
   const [speedStep, setSpeedStep] = useState<string>('');
+  const [speedLiveHint, setSpeedLiveHint] = useState<string>('');
   const [speedProgress, setSpeedProgress] = useState(0);
-  const [speedResult, setSpeedResult] = useState<{
-    pingMs: number;
-    jitterMs: number;
-    downloadMbps: number;
-    uploadMbps: number;
-    connectionType: string;
-    verdict: string;
-  } | null>(null);
+  const [speedResult, setSpeedResult] = useState<SpeedTestResult | null>(null);
   const [speedError, setSpeedError] = useState<string | null>(null);
   const [speedSent, setSpeedSent] = useState(false);
   const [sendingSpeed, setSendingSpeed] = useState(false);
@@ -159,6 +167,8 @@ export function MediaAssistOverlay({
     speedAbortRef.current?.abort();
     speedAbortRef.current = null;
     setSpeedRunning(false);
+    setSpeedStep('');
+    setSpeedLiveHint('');
     setSpeedResult(null);
     setSpeedError(null);
     setSpeedSent(false);
@@ -205,83 +215,314 @@ export function MediaAssistOverlay({
     setSpeedError(null);
     setSpeedSent(false);
     setSpeedResult(null);
-    setSpeedProgress(8);
+    setSpeedLiveHint('');
+    setSpeedProgress(4);
+
+    const createLinkedTimeout = (parent: AbortSignal, ms: number) => {
+      const sub = new AbortController();
+      const onParentAbort = () => sub.abort();
+      if (parent.aborted) {
+        sub.abort();
+      } else {
+        parent.addEventListener('abort', onParentAbort, { once: true });
+      }
+      const timer = setTimeout(() => sub.abort(), ms);
+      return {
+        signal: sub.signal,
+        cleanup: () => {
+          clearTimeout(timer);
+          parent.removeEventListener('abort', onParentAbort);
+        }
+      };
+    };
 
     try {
-      // 1. Latence (Ping + gigue) : 5 mesures, on écarte la 1re (échauffement TLS
-      // et contrôle de quota côté serveur, qui ne se fait que sur ce premier ping).
+      // ── 1. Latence & gigue (2 échauffements écartés + 10 pings mesurés) ──────
       setSpeedStep('Mesure de la latence (ping)…');
       const rtts: number[] = [];
-      for (let i = 0; i < 5; i++) {
-        const t0 = performance.now();
-        const res = await fetch(`/api/widget/speedtest?mode=ping&r=${Date.now()}-${i}${i === 0 ? '&first=1' : ''}`, {
+      let failedPings = 0;
+
+      for (let i = 0; i < 12; i++) {
+        if (signal.aborted) throw new Error('aborted');
+        const isFirst = i === 0;
+        const t = createLinkedTimeout(signal, 3000);
+        try {
+          const t0 = performance.now();
+          const res = await fetch(
+            `/api/widget/speedtest?mode=ping&r=${i}-${Math.round(t0)}${isFirst ? '&first=1' : ''}`,
+            { cache: 'no-store', signal: t.signal }
+          );
+          if (res.status === 429) {
+            throw new Error('rate_limit');
+          }
+          if (!res.ok) {
+            if (i >= 2) failedPings += 1;
+            continue;
+          }
+          await res.text();
+          const dt = performance.now() - t0;
+          if (i >= 2) {
+            rtts.push(dt);
+          }
+        } catch (err) {
+          if (signal.aborted) throw err;
+          if (err instanceof Error && err.message === 'rate_limit') throw err;
+          if (i >= 2) failedPings += 1;
+        } finally {
+          t.cleanup();
+        }
+        setSpeedProgress(6 + Math.round(((i + 1) / 12) * 19));
+      }
+
+      if (rtts.length === 0) {
+        throw new Error('ping');
+      }
+
+      const { pingMs, jitterMs, packetLossPct } = computeLatencyStats(rtts, failedPings);
+      setSpeedLiveHint(`Ping ${pingMs} ms · Gigue ${jitterMs} ms`);
+      setSpeedProgress(25);
+
+      // ── 2. Sonde + téléchargement multi-flux en streaming (hors TTFB) ───────
+      setSpeedStep('Évaluation de la capacité descendante…');
+      let probeDlMbps = 10;
+      {
+        const probeRes = await fetch(`/api/widget/speedtest?mode=download&kb=512&r=${Math.round(performance.now())}`, {
           cache: 'no-store',
           signal
         });
-        if (!res.ok) throw new Error('ping');
-        await res.text();
-        const dt = performance.now() - t0;
-        if (i > 0) rtts.push(dt);
-        setSpeedProgress(12 + i * 5);
+        if (probeRes.status === 429) throw new Error('rate_limit');
+        if (!probeRes.ok) throw new Error('download');
+
+        const bodyStart = performance.now();
+        let probeBytes = 0;
+        if (probeRes.body) {
+          const reader = probeRes.body.getReader();
+          try {
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              if (value) probeBytes += value.byteLength;
+            }
+          } finally {
+            reader.releaseLock();
+          }
+        } else {
+          const buf = await probeRes.arrayBuffer();
+          probeBytes = buf.byteLength;
+        }
+        const probeSec = Math.max(0.015, (performance.now() - bodyStart) / 1000);
+        probeDlMbps = (probeBytes * 8) / probeSec / 1_000_000;
       }
-      const pingMs = Math.round(rtts.reduce((a, b) => a + b, 0) / Math.max(1, rtts.length));
-      const jitterMs =
-        rtts.length > 1
-          ? Math.round(
-              rtts.slice(1).reduce((acc, v, idx) => acc + Math.abs(v - rtts[idx]), 0) / (rtts.length - 1)
-            )
-          : 0;
 
-      // 2. Débit descendant (1 Mo incompressible)
-      setSpeedStep('Mesure du débit descendant…');
-      setSpeedProgress(45);
-      const dlStart = performance.now();
-      const dlRes = await fetch(`/api/widget/speedtest?mode=download&kb=1024&r=${Date.now()}`, { cache: 'no-store', signal });
-      if (!dlRes.ok) throw new Error('download');
-      const dlBuf = await dlRes.arrayBuffer();
-      const dlSec = Math.max(0.02, (performance.now() - dlStart) / 1000);
-      const downloadMbps = Number(((dlBuf.byteLength * 8) / dlSec / 1_000_000).toFixed(1));
-      setSpeedProgress(72);
+      const dlPlan = chooseDownloadPlan(probeDlMbps);
+      setSpeedStep(`Mesure du débit descendant (${dlPlan.streams} flux)…`);
+      setSpeedProgress(28);
 
-      // 3. Débit montant (384 Ko)
-      setSpeedStep('Mesure du débit montant…');
-      const upSize = 384 * 1024;
-      const upPayload = new Uint8Array(upSize);
-      for (let i = 0; i < upSize; i += 257) upPayload[i] = i & 255;
-      const ulStart = performance.now();
-      const ulRes = await fetch('/api/widget/speedtest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/octet-stream' },
-        body: upPayload,
-        signal
-      });
-      if (!ulRes.ok) throw new Error('upload');
-      await ulRes.json().catch(() => {});
-      const ulSec = Math.max(0.02, (performance.now() - ulStart) / 1000);
-      const uploadMbps = Number(((upSize * 8) / ulSec / 1_000_000).toFixed(1));
-      setSpeedProgress(95);
+      const dlSamples: ThroughputSample[] = [];
+      const dlPhaseCtrl = new AbortController();
+      const onMainAbortDl = () => dlPhaseCtrl.abort();
+      signal.addEventListener('abort', onMainAbortDl, { once: true });
+      let dlStopped = false;
+      const dlWallStart = performance.now();
+      let dlTotalBytes = 0;
 
-      const navConn = (navigator as unknown as { connection?: { effectiveType?: string } }).connection;
-      const connectionType = navConn?.effectiveType ? String(navConn.effectiveType).toUpperCase() : '';
+      const dlStopTimer = setTimeout(() => {
+        dlStopped = true;
+        dlPhaseCtrl.abort();
+      }, dlPlan.targetMs);
 
-      // Une gigue élevée rend l'audio/visio hachée même avec un bon débit.
-      const verdict =
-        jitterMs > 30
-          ? 'Instable'
-          : downloadMbps >= 15 && uploadMbps >= 5 && pingMs < 80
-            ? 'Excellente'
-            : downloadMbps >= 5 && uploadMbps >= 1.5 && pingMs < 150
-              ? 'Correcte'
-              : 'Faible';
+      const dlProgressTimer = setInterval(() => {
+        const elapsed = performance.now() - dlWallStart;
+        const pct = Math.min(1, elapsed / dlPlan.targetMs);
+        setSpeedProgress(28 + Math.round(pct * 34));
+        if (dlSamples.length >= 2) {
+          const live = computeSteadyThroughputMbps(dlSamples);
+          if (live > 0) setSpeedLiveHint(`Descendant ~${live} Mbps`);
+        }
+      }, 160);
+
+      try {
+        const dlWorkers = Array.from({ length: dlPlan.streams }, (_, workerIdx) =>
+          (async () => {
+            let iter = 0;
+            while (!dlStopped && !signal.aborted && !dlPhaseCtrl.signal.aborted) {
+              iter += 1;
+              try {
+                const res = await fetch(
+                  `/api/widget/speedtest?mode=download&kb=${dlPlan.chunkKb}&r=${workerIdx}-${iter}-${Math.round(performance.now())}`,
+                  { cache: 'no-store', signal: dlPhaseCtrl.signal }
+                );
+                if (!res.ok) break;
+                if (res.body) {
+                  const reader = res.body.getReader();
+                  try {
+                    while (!dlStopped && !dlPhaseCtrl.signal.aborted) {
+                      const { done, value } = await reader.read();
+                      if (done) break;
+                      if (value && value.byteLength > 0) {
+                        dlTotalBytes += value.byteLength;
+                        dlSamples.push({
+                          elapsedMs: Math.max(0, performance.now() - dlWallStart),
+                          bytes: value.byteLength
+                        });
+                      }
+                    }
+                  } finally {
+                    reader.releaseLock();
+                  }
+                } else {
+                  const buf = await res.arrayBuffer();
+                  if (buf.byteLength > 0) {
+                    dlTotalBytes += buf.byteLength;
+                    dlSamples.push({
+                      elapsedMs: Math.max(0, performance.now() - dlWallStart),
+                      bytes: buf.byteLength
+                    });
+                  }
+                }
+              } catch {
+                if (dlStopped || dlPhaseCtrl.signal.aborted || signal.aborted) break;
+                break;
+              }
+            }
+          })()
+        );
+        await Promise.all(dlWorkers);
+      } finally {
+        clearTimeout(dlStopTimer);
+        clearInterval(dlProgressTimer);
+        signal.removeEventListener('abort', onMainAbortDl);
+      }
+
+      if (signal.aborted) throw new Error('aborted');
+      if (dlTotalBytes === 0) throw new Error('download');
+
+      const computedDl = computeSteadyThroughputMbps(dlSamples);
+      const downloadMbps = computedDl > 0 ? computedDl : roundSpeedMbps(probeDlMbps);
+      setSpeedProgress(62);
+      setSpeedLiveHint(`Descendant ${downloadMbps} Mbps`);
+
+      // ── 3. Sonde + envoi multi-flux parallèle ───────────────────────────────
+      setSpeedStep('Évaluation de la capacité montante…');
+      // Buffer incompressible de 2 Mo préparé une fois pour alimenter sonde et flux sans compression proxy.
+      const maxUploadBytes = 2048 * 1024;
+      const masterUploadBuf = new Uint8Array(maxUploadBytes);
+      let ulSeed = 0x517cc1b7;
+      for (let i = 0; i < maxUploadBytes; i++) {
+        ulSeed = (Math.imul(ulSeed, 1664525) + 1013904223) >>> 0;
+        masterUploadBuf[i] = ulSeed >>> 24;
+      }
+
+      let probeUlMbps = 5;
+      {
+        const probePayload = masterUploadBuf.subarray(0, 128 * 1024);
+        const pStart = performance.now();
+        const pRes = await fetch('/api/widget/speedtest', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: probePayload,
+          signal
+        });
+        if (pRes.status === 429) throw new Error('rate_limit');
+        if (!pRes.ok) throw new Error('upload');
+        await pRes.json().catch(() => {});
+        const pMs = performance.now() - pStart;
+        const pSec = Math.max(0.03, (pMs - Math.min(pingMs, pMs * 0.4)) / 1000);
+        probeUlMbps = (probePayload.byteLength * 8) / pSec / 1_000_000;
+      }
+
+      const upPlan = chooseUploadPlan(probeUlMbps);
+      setSpeedStep(`Mesure du débit montant (${upPlan.streams} flux)…`);
+      setSpeedProgress(65);
+
+      const upPayload = masterUploadBuf.subarray(0, upPlan.chunkKb * 1024);
+      const upChunks: UploadChunkStat[] = [];
+      const upHardCtrl = new AbortController();
+      const onMainAbortUl = () => upHardCtrl.abort();
+      signal.addEventListener('abort', onMainAbortUl, { once: true });
+      const upWallStart = performance.now();
+
+      const upHardTimer = setTimeout(() => {
+        upHardCtrl.abort();
+      }, upPlan.targetMs + 1500);
+
+      const upProgressTimer = setInterval(() => {
+        const elapsed = performance.now() - upWallStart;
+        const pct = Math.min(1, elapsed / upPlan.targetMs);
+        setSpeedProgress(65 + Math.round(pct * 32));
+        if (upChunks.length >= 2) {
+          const liveUp = computeUploadThroughputMbps(upChunks, pingMs);
+          if (liveUp > 0) setSpeedLiveHint(`Montant ~${liveUp} Mbps`);
+        }
+      }, 160);
+
+      try {
+        const upWorkers = Array.from({ length: upPlan.streams }, () =>
+          (async () => {
+            while (!signal.aborted && !upHardCtrl.signal.aborted) {
+              const nowStart = performance.now();
+              if (nowStart - upWallStart >= upPlan.targetMs) break;
+              try {
+                const res = await fetch('/api/widget/speedtest', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/octet-stream' },
+                  body: upPayload,
+                  signal: upHardCtrl.signal
+                });
+                if (!res.ok) break;
+                const payloadJson = (await res.json().catch(() => ({}))) as { bytes?: number; rxMs?: number };
+                const nowEnd = performance.now();
+                upChunks.push({
+                  bytes: typeof payloadJson.bytes === 'number' && payloadJson.bytes > 0 ? payloadJson.bytes : upPayload.byteLength,
+                  startMs: nowStart - upWallStart,
+                  endMs: nowEnd - upWallStart,
+                  serverRxMs: typeof payloadJson.rxMs === 'number' ? payloadJson.rxMs : undefined
+                });
+              } catch {
+                break;
+              }
+            }
+          })()
+        );
+        await Promise.all(upWorkers);
+      } finally {
+        clearTimeout(upHardTimer);
+        clearInterval(upProgressTimer);
+        signal.removeEventListener('abort', onMainAbortUl);
+      }
+
+      if (signal.aborted) throw new Error('aborted');
+
+      const computedUl = computeUploadThroughputMbps(upChunks, pingMs);
+      const uploadMbps = computedUl > 0 ? computedUl : roundSpeedMbps(probeUlMbps);
+
+      const navConn = (navigator as unknown as { connection?: NetworkInfoLike }).connection ?? null;
+      const connectionType = resolveConnectionLabel(downloadMbps, navConn);
+      const verdict = computeSpeedVerdict({ pingMs, jitterMs, downloadMbps, uploadMbps, packetLossPct });
 
       // RGPD : résultat calculé localement, jamais transmis au conseiller sans clic explicite du correspondant.
-      const result = { pingMs, jitterMs, downloadMbps, uploadMbps, connectionType, verdict };
+      const result: SpeedTestResult = {
+        pingMs,
+        jitterMs,
+        downloadMbps,
+        uploadMbps,
+        connectionType,
+        verdict,
+        ...(packetLossPct > 0 ? { packetLossPct } : {})
+      };
       setSpeedResult(result);
+      setSpeedLiveHint('');
       setSpeedProgress(100);
       setSpeedStep('Terminé');
-    } catch {
+    } catch (err) {
       // Annulation volontaire (fermeture) : pas de message d'erreur.
-      if (!signal.aborted) setSpeedError('Impossible de terminer le test de débit. Vérifiez votre connexion.');
+      if (!signal.aborted) {
+        setSpeedError(
+          err instanceof Error && err.message === 'rate_limit'
+            ? 'Trop de tests effectués en peu de temps. Réessayez dans une minute.'
+            : 'Impossible de terminer le test de débit. Vérifiez votre connexion.'
+        );
+      }
     } finally {
       if (speedAbortRef.current === ctrl) speedAbortRef.current = null;
       if (!signal.aborted) setSpeedRunning(false);
@@ -874,9 +1115,10 @@ export function MediaAssistOverlay({
 
             {!speedRunning && !speedResult && (
               <p className="mt-3 text-xs leading-relaxed text-ink-600">
-                <span className="font-semibold text-ink">{speedAgentName}</span> vous propose de mesurer la qualité
-                de votre connexion (latence, débit descendant et montant). Aucune donnée personnelle n’est collectée et
-                vous choisirez ensuite d’envoyer ou non le résultat. Le test échange environ 1,5 Mo de données.
+                <span className="font-semibold text-ink">{speedAgentName}</span> vous propose de mesurer la qualité réelle
+                de votre connexion (latence, gigue, débit descendant et montant sur ~10 s, volume adapté automatiquement à
+                votre ligne). Aucune donnée personnelle n’est collectée et vous choisirez ensuite d’envoyer ou non le
+                résultat.
               </p>
             )}
 
@@ -892,6 +1134,9 @@ export function MediaAssistOverlay({
                     style={{ width: `${speedProgress}%` }}
                   />
                 </div>
+                {speedLiveHint && (
+                  <p className="text-[11px] font-medium tabular-nums text-ink-400">{speedLiveHint}</p>
+                )}
               </div>
             )}
 
@@ -908,8 +1153,17 @@ export function MediaAssistOverlay({
                   )}
                 >
                   <span>Qualité audio / visio</span>
-                  <span>{speedResult.verdict}</span>
+                  <span>
+                    {speedResult.connectionType ? `${speedResult.connectionType} · ` : ''}
+                    {speedResult.verdict}
+                  </span>
                 </div>
+
+                {typeof speedResult.packetLossPct === 'number' && speedResult.packetLossPct > 0 && (
+                  <p className="rounded-lg border border-coral-300 bg-coral-50 px-3 py-1.5 text-[11px] font-medium text-coral-600">
+                    Perte de paquets détectée : {speedResult.packetLossPct} %
+                  </p>
+                )}
 
                 <div className="grid grid-cols-4 gap-2 text-center">
                   <div className="rounded-xl border border-mist-200 bg-mist-50 p-2.5">

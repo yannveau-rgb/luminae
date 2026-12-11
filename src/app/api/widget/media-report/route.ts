@@ -46,6 +46,7 @@ export async function POST(req: Request) {
         uploadMbps?: number;
         connectionType?: string;
         verdict?: string;
+        packetLossPct?: number;
       };
     };
 
@@ -81,10 +82,24 @@ export async function POST(req: Request) {
     } else if (speedTest && typeof speedTest === 'object') {
       const ping = typeof speedTest.pingMs === 'number' && Number.isFinite(speedTest.pingMs) ? Math.round(speedTest.pingMs) : null;
       const jitter = typeof speedTest.jitterMs === 'number' && Number.isFinite(speedTest.jitterMs) ? Math.round(speedTest.jitterMs) : null;
-      const down = typeof speedTest.downloadMbps === 'number' && Number.isFinite(speedTest.downloadMbps) ? Number(speedTest.downloadMbps.toFixed(1)) : null;
-      const up = typeof speedTest.uploadMbps === 'number' && Number.isFinite(speedTest.uploadMbps) ? Number(speedTest.uploadMbps.toFixed(1)) : null;
+      const down =
+        typeof speedTest.downloadMbps === 'number' && Number.isFinite(speedTest.downloadMbps)
+          ? speedTest.downloadMbps >= 100
+            ? Math.round(speedTest.downloadMbps)
+            : Number(speedTest.downloadMbps.toFixed(1))
+          : null;
+      const up =
+        typeof speedTest.uploadMbps === 'number' && Number.isFinite(speedTest.uploadMbps)
+          ? speedTest.uploadMbps >= 100
+            ? Math.round(speedTest.uploadMbps)
+            : Number(speedTest.uploadMbps.toFixed(1))
+          : null;
+      const loss =
+        typeof speedTest.packetLossPct === 'number' && Number.isFinite(speedTest.packetLossPct) && speedTest.packetLossPct > 0
+          ? Math.round(speedTest.packetLossPct)
+          : null;
       const verdict = typeof speedTest.verdict === 'string' ? speedTest.verdict.slice(0, 40) : '';
-      const connType = typeof speedTest.connectionType === 'string' ? speedTest.connectionType.slice(0, 24) : '';
+      const connType = typeof speedTest.connectionType === 'string' ? speedTest.connectionType.slice(0, 36) : '';
 
       lines.push('Rapport Test de débit internet :');
       if (verdict) lines.push(`• Qualité audio/visio : ${verdict}`);
@@ -92,7 +107,7 @@ export async function POST(req: Request) {
         `• Débit descendant : ${down !== null ? `${down} Mbps` : 'N/A'} · Montant : ${up !== null ? `${up} Mbps` : 'N/A'}`
       );
       lines.push(
-        `• Latence (ping) : ${ping !== null ? `${ping} ms` : 'N/A'}${jitter !== null ? ` · Gigue : ${jitter} ms` : ''}${connType ? ` · Réseau : ${connType}` : ''}`
+        `• Latence (ping) : ${ping !== null ? `${ping} ms` : 'N/A'}${jitter !== null ? ` · Gigue : ${jitter} ms` : ''}${loss !== null ? ` · Perte : ${loss} %` : ''}${connType ? ` · Réseau : ${connType}` : ''}`
       );
     } else if (report) {
       const mics = cleanList(report.mics);

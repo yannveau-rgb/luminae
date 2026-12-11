@@ -141,6 +141,7 @@ export function MessageRow({
       const upMatch = /Montant\s*:\s*([0-9.,]+)\s*Mbps/i.exec(rawContent);
       const pingMatch = /Latence \(ping\)\s*:\s*([0-9.,]+)\s*ms/i.exec(rawContent);
       const jitterMatch = /Gigue\s*:\s*([0-9.,]+)\s*ms/i.exec(rawContent);
+      const lossMatch = /Perte\s*:\s*([0-9.,]+)\s*%/i.exec(rawContent);
       const netMatch = /Réseau\s*:\s*([^\n·]+)/i.exec(rawContent);
 
       const verdict = (verdictMatch?.[1] ?? 'Mesuré').trim();
@@ -161,7 +162,7 @@ export function MessageRow({
                 <div>
                   <p className="text-xs font-bold text-ink">Test de débit internet</p>
                   <p className="text-[11px] text-ink-500">
-                    {netMatch ? `Réseau ${netMatch[1].trim()} · ` : ''}
+                    {netMatch ? `${netMatch[1].trim()} · ` : ''}
                     {formatTime(m.created_at)}
                   </p>
                 </div>
@@ -190,8 +191,8 @@ export function MessageRow({
                 </p>
                 <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-mist-200">
                   <div
-                    className={cn('h-full rounded-full', (down ?? 0) >= 10 ? 'bg-lagoon-600' : (down ?? 0) >= 3 ? 'bg-sun-500' : 'bg-coral-500')}
-                    style={{ width: `${Math.min(100, Math.max(8, ((down ?? 0) / 50) * 100))}%` }}
+                    className={cn('h-full rounded-full', (down ?? 0) >= 15 ? 'bg-lagoon-600' : (down ?? 0) >= 5 ? 'bg-sun-500' : 'bg-coral-500')}
+                    style={{ width: `${Math.min(100, Math.max(8, (Math.log10(Math.max(1, down ?? 0) + 1) / Math.log10(501)) * 100))}%` }}
                   />
                 </div>
               </div>
@@ -205,7 +206,7 @@ export function MessageRow({
                 <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-mist-200">
                   <div
                     className={cn('h-full rounded-full', (up ?? 0) >= 5 ? 'bg-lagoon-600' : (up ?? 0) >= 1.5 ? 'bg-sun-500' : 'bg-coral-500')}
-                    style={{ width: `${Math.min(100, Math.max(8, ((up ?? 0) / 25) * 100))}%` }}
+                    style={{ width: `${Math.min(100, Math.max(8, (Math.log10(Math.max(1, up ?? 0) + 1) / Math.log10(251)) * 100))}%` }}
                   />
                 </div>
               </div>
@@ -218,6 +219,7 @@ export function MessageRow({
                 </p>
                 <p className="mt-1 text-[10px] text-ink-400">
                   {jitterMatch ? `Gigue ${jitterMatch[1]} ms` : ping !== null && ping <= 60 ? 'Stable' : 'Élevé'}
+                  {lossMatch && Number(lossMatch[1].replace(',', '.')) > 0 ? ` · Perte ${lossMatch[1]} %` : ''}
                 </p>
               </div>
             </div>
