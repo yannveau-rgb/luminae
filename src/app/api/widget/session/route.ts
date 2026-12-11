@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { teamAvailability } from '@/lib/business-hours';
+import { interpolateHoursMessage } from '@/lib/hours-behavior';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
@@ -168,13 +169,38 @@ export async function POST(req: Request) {
 
     const conversationId = active?.id ?? randomUUID();
 
-    // Disponibilité réelle de l'équipe sur cette marque
-    let availability: { open: boolean; waitPhrase: string } = { open: true, waitPhrase: '' };
+    // Disponibilité réelle de l'équipe et réactions configurées sur cette marque
+    let availability: {
+      open: boolean;
+      state: 'open' | 'busy' | 'offline';
+      waitPhrase: string;
+      expectedReplyTime?: string;
+      offlineMode?: string;
+      offlineBanner?: string;
+      collectEmailOffline?: boolean;
+      showNextOpening?: boolean;
+      hideHumanButtonOffline?: boolean;
+    } = { open: true, state: 'open', waitPhrase: '' };
     try {
       const avail = await teamAvailability(brand.id);
       availability = {
-        open: avail.open && avail.availableAgents.length > 0,
-        waitPhrase: avail.waitPhrase
+        open: avail.state === 'open',
+        state: avail.state,
+        waitPhrase: avail.waitPhrase,
+        expectedReplyTime: avail.behavior.expected_reply_time,
+        offlineMode: avail.behavior.offline_mode,
+        offlineBanner:
+          avail.state === 'offline'
+            ? interpolateHoursMessage(avail.behavior.offline_banner_message, {
+                waitPhrase: avail.waitPhrase,
+                expectedReplyTime: avail.behavior.expected_reply_time,
+                nextDay: avail.nextOpening?.dayLabel,
+                nextTime: avail.nextOpening?.time
+              })
+            : '',
+        collectEmailOffline: avail.behavior.collect_email_offline || avail.behavior.offline_mode === 'capture_email',
+        showNextOpening: avail.behavior.show_next_opening_in_widget,
+        hideHumanButtonOffline: avail.behavior.hide_human_button_offline || avail.behavior.offline_mode === 'bot_only'
       };
     } catch {}
 

@@ -1,8 +1,13 @@
 import type { AgentAbsence, BusinessHours } from './types';
 import { supabaseAdmin } from './supabase/admin';
+import {
+  normalizeHoursBehavior,
+  type AvailabilityState,
+  type HoursBehaviorConfig
+} from './hours-behavior';
 
 /**
- * Horaires d'ouverture & disponibilités.
+ * Horaires d'ouverture, disponibilités & réactions associées.
  * Calculs dans le fuseau horaire configuré, via Intl (pas de dépendance).
  */
 
@@ -95,17 +100,22 @@ export function isAgentAbsent(absences: AgentAbsence[], at: Date = new Date()): 
  */
 export async function teamAvailability(brandId?: string): Promise<{
   open: boolean;
-  availableAgents: string[]; // ids des agents disponibles (en ligne, non absents et autorisés sur la marque)
+  state: AvailabilityState;
+  availableAgents: string[];
   waitPhrase: string;
+  nextOpening: { dayLabel: string; time: string } | null;
+  behavior: HoursBehaviorConfig;
 }> {
   const db = supabaseAdmin();
-  const [{ data: hoursRow }, { data: brandRow }, agentsRes, { data: absences }, { data: agentBrands }] = await Promise.all([
-    db.from('business_hours').select('*').eq('id', 1).maybeSingle(),
-    brandId ? db.from('brands').select('business_hours, timezone').eq('id', brandId).maybeSingle() : Promise.resolve({ data: null }),
-    db.from('agents').select('id, role, is_online, brand_access_scope').in('role', ['admin', 'agent']),
-    db.from('agent_absences').select('*'),
-    brandId ? db.from('agent_brands').select('agent_id').eq('brand_id', brandId) : Promise.resolve({ data: [] })
-  ]);
+  const [{ data: hoursRow }, { data: brandRow }, { data: orgRow }, agentsRes, { data: absences }, { data: agentBrands }] =
+    await Promise.all([
+      db.from('business_hours').select('*').eq('id', 1).maybeSingle(),
+      brandId ? db.from('brands').select('business_hours, timezone').eq('id', brandId).maybeSingle() : Promise.resolve({ data: null }),
+      db.from('organizations').select('settings').order('created_at', { ascending: true }).limit(1).maybeSingle(),
+      db.from('agents').select('id, role, is_online, brand_access_scope').in('role', ['admin', 'agent']),
+      db.from('agent_absences').select('*'),
+      brandId ? db.from('agent_brands').select('agent_id').eq('brand_id', brandId) : Promise.resolve({ data: [] })
+    ]);
 
   let agents: Array<{ id: string; role?: string; is_online?: boolean | null; brand_access_scope?: string | null }> =
     (agentsRes.data as any) ?? [];
@@ -123,6 +133,16 @@ export async function teamAvailability(brandId?: string): Promise<{
         holidays: []
       });
 
+  const orgSettings =
+    orgRow?.settings && typeof orgRow.settings === 'object' && !Array.isArray(orgRow.settings)
+      ? (orgRow.settings as Record<string, unknown>)
+      : {};
+  const brandRawBehavior =
+    brandHours && typeof brandHours === 'object' && !Array.isArray(brandHours)
+      ? (brandHours as unknown as Record<string, unknown>).behavior
+      : undefined;
+  const behavior = normalizeHoursBehavior(brandRawBehavior ?? orgSettings.hours_behavior);
+
   const allowedSet = new Set((agentBrands ?? []).map((r: { agent_id: string }) => r.agent_id));
   const open = isOpenNow(hours);
   const agentAbsences = (absences ?? []) as AgentAbsence[];
@@ -139,5 +159,14 @@ export async function teamAvailability(brandId?: string): Promise<{
         .filter((id) => !isAgentAbsent(agentAbsences.filter((ab) => ab.agent_id === id)))
     : [];
 
-  return { open, availableAgents, waitPhrase: offlineWaitPhrase(hours) };
+  const state: AvailabilityState = !open ? 'offline' : availableAgents.length > 0 ? 'open' : 'busy';
+
+  return {
+    open,
+    state,
+    availableAgents,
+    waitPhrase: offlineWaitPhrase(hours),
+    nextOpening: open ? null : nextOpening(hours),
+    behavior
+  };
 }

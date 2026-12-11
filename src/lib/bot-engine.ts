@@ -6,6 +6,7 @@ import { retrieveContext } from './rag';
 import { wantsHumanAgent } from './human-intent';
 import { buildBotMessages, buildSummaryMessages, NO_ANSWER, smallTalkKind } from './ai-prompts';
 import { teamAvailability } from './business-hours';
+import { resolveEscalationReaction } from './hours-behavior';
 import { notifyAgents } from './notify';
 import { dispatchBrandWebhook, dispatchSlackAlert } from './integrations-dispatch';
 import { getBotWithBrand, getDefaultBot } from './multi-brand';
@@ -368,25 +369,28 @@ export async function escalateConversation(
   const bundle = conv.bot_id ? await getBotWithBrand(conv.bot_id) : await getDefaultBot();
   const brandId = conv.brand_id || bundle?.brand.id;
   const botId = conv.bot_id || bundle?.bot.id;
-  const { open, availableAgents, waitPhrase } = await teamAvailability(brandId);
+  const avail = await teamAvailability(brandId);
+  const { open, availableAgents, waitPhrase, nextOpening, behavior } = avail;
 
   const routingConfig = (bundle?.bot.routing_config as Record<string, unknown> | null) ?? null;
+  const reaction = resolveEscalationReaction({
+    open,
+    availableAgentsCount: availableAgents.length,
+    reason,
+    behavior,
+    waitPhrase,
+    nextOpening,
+    fallbackMessage: settings.fallback_message,
+    offlineMessage: settings.offline_message
+  });
 
-  const intro =
-    reason === 'explicit'
-      ? 'Bien sûr, je vous mets en relation avec notre équipe. '
-      : reason === 'ai_down'
-        ? 'Notre assistant rencontre un souci technique, je transmets votre question à notre équipe. '
-        : '';
-
-  let text: string;
-  if (open && availableAgents.length > 0) {
-    text = intro + settings.fallback_message;
-  } else {
-    text = `${intro}${settings.offline_message} ${waitPhrase}`;
+  // Mode « bot_only » ou « bot_continue » : on affiche le message adapté sans transférer en file agent.
+  if (!reaction.shouldQueue) {
+    await insertBotMessage(conv.id, reaction.message);
+    return;
   }
 
-  const routedAgentId = open && availableAgents.length > 0
+  const routedAgentId = reaction.state === 'open' && availableAgents.length > 0
     ? await pickRoutedAgent(availableAgents, routingConfig)
     : null;
   const nextStatus: 'waiting' | 'assigned' = routedAgentId ? 'assigned' : 'waiting';
@@ -408,7 +412,7 @@ export async function escalateConversation(
 
   const { data: msg } = await db
     .from('messages')
-    .insert({ conversation_id: conv.id, sender: 'bot', content: text })
+    .insert({ conversation_id: conv.id, sender: 'bot', content: reaction.message })
     .select('*')
     .single();
 
@@ -423,38 +427,45 @@ export async function escalateConversation(
   await broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id });
 
   const lastText = await lastVisitorText(conv.id);
-  const queued = open && availableAgents.length > 0;
-  await notifyAgents({
-    type: 'assigned',
-    title:
-      reason === 'ai_down'
-        ? '⚠️ IA indisponible — conversation transmise'
-        : routedAgentId
-          ? 'Conversation assignée automatiquement'
-          : queued
-            ? 'Nouvelle conversation en attente'
-            : 'Conversation en file (hors horaires)',
-    body: lastText,
-    conversationId: conv.id,
-    brandId,
-    onlyAgentId: routedAgentId ?? undefined
-  });
+  const queued = reaction.state === 'open' && availableAgents.length > 0;
+  if (reaction.shouldNotifyAgents) {
+    await notifyAgents({
+      type: 'assigned',
+      title:
+        reason === 'ai_down'
+          ? 'IA indisponible — conversation transmise'
+          : routedAgentId
+            ? 'Conversation assignée automatiquement'
+            : queued
+              ? 'Nouvelle conversation en attente'
+              : reaction.state === 'busy'
+                ? 'Nouvelle conversation en file prioritaire'
+                : 'Conversation en file (hors horaires)',
+      body: lastText,
+      conversationId: conv.id,
+      brandId,
+      onlyAgentId: routedAgentId ?? undefined
+    });
+  }
 
   // Webhooks sortants (si activés et abonné à conversation.escalated) + alerte Slack / Discord
   void dispatchBrandWebhook(brandId, 'conversation.escalated', {
     conversationId: conv.id,
     botId,
     reason,
+    availabilityState: reaction.state,
     status: nextStatus,
     assignedAgentId: routedAgentId,
     lastMessage: lastText ?? null
   });
-  void dispatchSlackAlert(brandId, 'escalation', {
-    title: `Escalade Luminae (${reason})`,
-    summary: lastText ? `"${lastText}"` : 'Nouvelle demande',
-    conversationId: conv.id,
-    brandName: bundle?.brand.name
-  });
+  if (reaction.shouldNotifyAgents) {
+    void dispatchSlackAlert(brandId, 'escalation', {
+      title: `Escalade Luminae (${reason})`,
+      summary: lastText ? `"${lastText}"` : 'Nouvelle demande',
+      conversationId: conv.id,
+      brandName: bundle?.brand.name
+    });
+  }
 
   // Génération proactive du résumé d'escalade IA pour le conseiller (non bloquant)
   if (!conv.summary) {

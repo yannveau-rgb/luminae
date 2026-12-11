@@ -186,7 +186,18 @@ export default function WidgetPage() {
     button_label?: string;
     widget_display?: string;
   } | null>(null);
-  const [availability, setAvailability] = useState<{ open: boolean; waitPhrase: string } | null>(null);
+  const [availability, setAvailability] = useState<{
+    open: boolean;
+    state?: 'open' | 'busy' | 'offline';
+    waitPhrase: string;
+    expectedReplyTime?: string;
+    offlineMode?: string;
+    offlineBanner?: string;
+    collectEmailOffline?: boolean;
+    showNextOpening?: boolean;
+    hideHumanButtonOffline?: boolean;
+  } | null>(null);
+  const [offlineEmailDraft, setOfflineEmailDraft] = useState('');
   const [incident, setIncident] = useState<{
     enabled: boolean;
     title: string;
@@ -1351,11 +1362,27 @@ export default function WidgetPage() {
   const botName = settings?.bot_name ?? 'Assistant Luminae';
   const hasVisitorMessage = messages.some((m) => m.sender === 'visitor');
 
+  const availState = availability?.state ?? (availability ? (availability.open ? 'open' : 'offline') : 'open');
+  const isTeamOffline = availState === 'offline';
+  const isChatPausedOffline = isTeamOffline && availability?.offlineMode === 'pause_chat';
+  const chatPaused = Boolean(incident?.enabled && incident?.pause_new_messages) || isChatPausedOffline;
+  const hideHumanButton = isTeamOffline && Boolean(availability?.hideHumanButtonOffline);
+
   const statusLine =
     status === 'bot'
-      ? 'Assistant IA · En ligne'
+      ? availState === 'offline'
+        ? availability?.showNextOpening !== false && availability?.waitPhrase
+          ? availability.waitPhrase
+          : 'Équipe actuellement fermée'
+        : availState === 'busy'
+          ? 'Conseillers occupés · Bot disponible'
+          : availability?.expectedReplyTime
+            ? `Répond en ${availability.expectedReplyTime}`
+            : 'Assistant IA · En ligne'
       : status === 'waiting'
-        ? 'Conseiller notifié'
+        ? isTeamOffline
+          ? availability?.waitPhrase || 'Message enregistré pour notre retour'
+          : 'Conseiller notifié'
         : status === 'assigned'
           ? 'Conseiller en ligne'
           : 'Terminée';
@@ -1407,7 +1434,6 @@ export default function WidgetPage() {
       : telephony?.phone_number
         ? `tel:${telephony.phone_number.replace(/[\s.-]/g, '')}`
         : undefined;
-  const isTeamOffline = availability ? !availability.open : false;
   const showPrechat =
     Boolean(prechat?.enabled) &&
     !visitorName &&
@@ -1521,6 +1547,17 @@ export default function WidgetPage() {
         >
           <p className="font-bold">{incident.title}</p>
           <p className="mt-0.5 text-[11px] opacity-90">{incident.message}</p>
+        </div>
+      )}
+
+      {/* ── Bandeau Hors horaires / Fermeture (configurable dans Admin -> Horaires) ── */}
+      {isTeamOffline && availability?.offlineBanner && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-2 border-b border-mist-200 bg-mist-50 px-4 py-2 text-[11px] font-medium text-ink-600"
+        >
+          <Icon name="clock" className="h-3.5 w-3.5 shrink-0 text-ink-500" />
+          <span className="truncate">{availability.offlineBanner}</span>
         </div>
       )}
 
@@ -1802,7 +1839,7 @@ export default function WidgetPage() {
                       <button
                         key={choice}
                         type="button"
-                        disabled={sending || Boolean(incident?.enabled && incident?.pause_new_messages)}
+                        disabled={sending || chatPaused}
                         onClick={() => send(choice)}
                         className="inline-flex items-center rounded-xl border border-lagoon-300 bg-white px-3 py-1.5 text-left text-[11px] font-semibold text-lagoon-700 shadow-sm transition hover:border-lagoon-500 hover:bg-lagoon-50 active:scale-[0.99] disabled:opacity-40"
                       >
@@ -1862,8 +1899,19 @@ export default function WidgetPage() {
                 )}
 
                 {m.sender === 'bot' && (
-                  <div className="mt-2.5 flex items-center justify-between border-t border-mist-200/80 pt-2 text-[11px] text-ink-400">
-                    <span className="text-[10px] font-semibold text-aurora-600">{botName}</span>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-mist-200/80 pt-2 text-[11px] text-ink-400">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-semibold text-aurora-600">{botName}</span>
+                      {status === 'bot' && !hideHumanButton && m.id === messages.filter((x) => x.sender === 'bot').slice(-1)[0]?.id && (
+                        <button
+                          type="button"
+                          onClick={askHuman}
+                          className="rounded-md bg-mist-100 px-2 py-0.5 text-[10px] font-semibold text-ink-600 transition hover:bg-lagoon-50 hover:text-lagoon-700"
+                        >
+                          Parler à un conseiller
+                        </button>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5">
                       {feedbacks[m.id] ? (
                         <span className="font-semibold text-lagoon-600">Merci pour votre retour !</span>
@@ -1970,13 +2018,39 @@ export default function WidgetPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (isTeamOffline && availability?.collectEmailOffline && offlineEmailDraft.trim()) {
+                const email = offlineEmailDraft.trim();
+                const name = nameDraft.trim() || email.split('@')[0] || 'Visiteur';
+                setVisitorName(name);
+                setNameDraft('');
+                setOfflineEmailDraft('');
+                widgetFetch('/api/widget/identify', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ name, email, token: tokenRef.current })
+                }).catch(() => {});
+                return;
+              }
               submitName();
             }}
-            className="mb-2.5 animate-slide-up rounded-xl border border-lagoon-300 bg-lagoon-50/70 p-3 shadow-sm"
+            className="mb-2.5 animate-slide-up space-y-1.5 rounded-xl border border-lagoon-300 bg-lagoon-50/70 p-3 shadow-sm"
           >
             <label htmlFor="luminae-prenom" className="block text-xs font-semibold text-lagoon-700">
-              Quel est votre prénom ? (pour personnaliser l&apos;échange)
+              {isTeamOffline && availability?.collectEmailOffline
+                ? 'Laissez vos coordonnées pour recevoir notre réponse par e-mail'
+                : 'Quel est votre prénom ? (pour personnaliser l’échange)'}
             </label>
+            {isTeamOffline && availability?.collectEmailOffline && (
+              <input
+                type="email"
+                value={offlineEmailDraft}
+                onChange={(e) => setOfflineEmailDraft(e.target.value)}
+                maxLength={80}
+                placeholder="Votre adresse e-mail"
+                aria-label="Votre adresse e-mail"
+                className="w-full rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs outline-none transition focus:border-lagoon-400"
+              />
+            )}
             <div className="mt-1.5 flex items-center gap-1.5">
               <input
                 id="luminae-prenom"
@@ -1989,7 +2063,7 @@ export default function WidgetPage() {
               />
               <button
                 type="submit"
-                disabled={!nameDraft.trim()}
+                disabled={!nameDraft.trim() && !offlineEmailDraft.trim()}
                 className="shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white transition disabled:opacity-40 shadow-glow-sm"
                 style={{ background: accent }}
               >
@@ -2154,7 +2228,7 @@ export default function WidgetPage() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={uploadingFile || sending || pendingAttachments.length >= 3}
+            disabled={chatPaused || uploadingFile || sending || pendingAttachments.length >= 3}
             aria-label="Joindre un fichier"
             title="Joindre une image ou un document (max 5 Mo)"
             className="btn-moment-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-mist-300 bg-white text-ink-500 shadow-card hover:border-mist-400 hover:bg-mist-50 hover:text-ink disabled:opacity-40"
@@ -2168,7 +2242,7 @@ export default function WidgetPage() {
             <textarea
               value={input}
               maxLength={2000}
-              disabled={Boolean(incident?.enabled && incident?.pause_new_messages)}
+              disabled={chatPaused}
               onChange={(e) => onInput(e.target.value)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
@@ -2180,9 +2254,13 @@ export default function WidgetPage() {
               placeholder={
                 incident?.enabled && incident?.pause_new_messages
                   ? 'Messagerie momentanément en pause pendant l’incident…'
-                  : status === 'resolved'
-                    ? 'Conversation terminée — écrivez pour rouvrir'
-                    : 'Écrivez votre message…'
+                  : isChatPausedOffline
+                    ? availability?.waitPhrase
+                      ? `Chat fermé — ${availability.waitPhrase}`
+                      : 'Chat fermé en dehors des horaires d’ouverture…'
+                    : status === 'resolved'
+                      ? 'Conversation terminée — écrivez pour rouvrir'
+                      : 'Écrivez votre message…'
               }
               aria-label="Votre message"
               className="max-h-32 w-full resize-none rounded-xl border border-mist-300 bg-mist-50/50 px-3.5 py-2.5 text-xs leading-relaxed text-ink outline-none transition focus:border-lagoon-400 focus:bg-white focus:ring-2 focus:ring-lagoon-400/20"
@@ -2201,7 +2279,7 @@ export default function WidgetPage() {
           <button
             type="button"
             onClick={toggleVoiceDictation}
-            disabled={transcribing}
+            disabled={transcribing || chatPaused}
             aria-label={isRecording ? 'Arrêter la dictée vocale' : 'Dicter un message à la voix'}
             title={
               isRecording
@@ -2228,7 +2306,7 @@ export default function WidgetPage() {
           <button
             onClick={() => send(input)}
             disabled={
-              Boolean(incident?.enabled && incident?.pause_new_messages) ||
+              chatPaused ||
               (!input.trim() && pendingAttachments.length === 0) ||
               sending ||
               uploadingFile

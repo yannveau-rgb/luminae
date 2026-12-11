@@ -1,6 +1,9 @@
 import { NextResponse } from 'next/server';
 import { AuthError, requireAgent } from '@/lib/auth';
+import { teamAvailability } from '@/lib/business-hours';
 import { origineEtrangere } from '@/lib/csrf';
+import { normalizeHoursBehavior } from '@/lib/hours-behavior';
+import { getDefaultOrganization, invalidateMultiBrandCache } from '@/lib/multi-brand';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import type { Database, Json } from '@/lib/supabase/database.types';
 
@@ -10,22 +13,42 @@ const DAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'satur
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
-/** GET /api/admin/business-hours — horaires d'ouverture (singleton). */
+/** GET /api/admin/business-hours — horaires, réactions configurées et état temps réel. */
 export async function GET() {
   try {
     await requireAgent('admin');
-    const { data: hours } = await supabaseAdmin().from('business_hours').select('*').eq('id', 1).maybeSingle();
+    const db = supabaseAdmin();
+    const [{ data: hours }, org, live] = await Promise.all([
+      db.from('business_hours').select('*').eq('id', 1).maybeSingle(),
+      getDefaultOrganization(),
+      teamAvailability()
+    ]);
     if (!hours) {
       return NextResponse.json({ error: 'Horaires introuvables — exécutez le seed.' }, { status: 404 });
     }
-    return NextResponse.json({ hours });
+    const orgSettings =
+      org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : {};
+    const behavior = normalizeHoursBehavior(orgSettings.hours_behavior);
+    return NextResponse.json({
+      hours,
+      behavior,
+      liveStatus: {
+        open: live.open,
+        state: live.state,
+        availableAgentsCount: live.availableAgents.length,
+        waitPhrase: live.waitPhrase,
+        nextOpening: live.nextOpening
+      }
+    });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
     return NextResponse.json({ error: 'Impossible de charger les horaires.' }, { status: 500 });
   }
 }
 
-/** PUT /api/admin/business-hours — fuseau, créneaux hebdo et jours fériés. */
+/** PUT /api/admin/business-hours — fuseau, créneaux hebdo, jours fériés et réactions chat. */
 export async function PUT(req: Request) {
   if (origineEtrangere(req)) {
     return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
@@ -72,14 +95,52 @@ export async function PUT(req: Request) {
       patch.holidays = holidays as unknown as Json;
     }
 
-    const { data: hours, error } = await supabaseAdmin()
-      .from('business_hours')
-      .update(patch)
-      .eq('id', 1)
-      .select('*')
-      .single();
-    if (error) throw new Error(error.message);
-    return NextResponse.json({ hours });
+    const db = supabaseAdmin();
+    let hours: Database['public']['Tables']['business_hours']['Row'] | null = null;
+    if (Object.keys(patch).length > 0) {
+      const { data: updatedHours, error } = await db
+        .from('business_hours')
+        .update(patch)
+        .eq('id', 1)
+        .select('*')
+        .single();
+      if (error) throw new Error(error.message);
+      hours = updatedHours;
+    } else {
+      const { data: existingHours } = await db.from('business_hours').select('*').eq('id', 1).single();
+      hours = existingHours;
+    }
+
+    const org = await getDefaultOrganization();
+    const orgSettings =
+      org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? { ...(org.settings as Record<string, unknown>) }
+        : {};
+
+    let savedBehavior = normalizeHoursBehavior(orgSettings.hours_behavior);
+    if (body.behavior && typeof body.behavior === 'object' && org) {
+      savedBehavior = normalizeHoursBehavior(body.behavior);
+      orgSettings.hours_behavior = savedBehavior;
+      const { error: orgErr } = await db
+        .from('organizations')
+        .update({ settings: orgSettings as unknown as Json })
+        .eq('id', org.id);
+      if (orgErr) throw new Error(orgErr.message);
+      invalidateMultiBrandCache();
+    }
+
+    const live = await teamAvailability();
+    return NextResponse.json({
+      hours,
+      behavior: savedBehavior,
+      liveStatus: {
+        open: live.open,
+        state: live.state,
+        availableAgentsCount: live.availableAgents.length,
+        waitPhrase: live.waitPhrase,
+        nextOpening: live.nextOpening
+      }
+    });
   } catch (err) {
     if (err instanceof AuthError) return NextResponse.json({ error: err.message }, { status: err.status });
     console.error('[admin/business-hours]', err);
