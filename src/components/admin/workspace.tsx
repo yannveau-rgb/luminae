@@ -4,12 +4,15 @@
  * Rendu unique des écrans d'administration (hubs unifiés, zéro doublon).
  */
 
+import { useRouter, useSearchParams } from 'next/navigation';
 import { PageChromeContext } from './page-chrome';
 import { PageHeader } from '@/components/ui';
 import { PanelBoundary } from '@/components/panel-boundary';
 import { OverviewPanel } from './overview';
+import { BrandsPanel } from './brands';
 import { AgentStudio } from './agent-studio';
 import { ArticlesPanel } from './articles';
+import { WorkflowsPanel } from './workflows';
 import { TeamHub } from './team-hub';
 import { WidgetHub } from './widget-hub';
 import { IntegrationsPanel } from './integrations';
@@ -28,7 +31,7 @@ export function AdminWorkspace({
 }: {
   tab: AdminTabKey;
   /**
-   * Clé brute de l'URL. Les alias (`agent-test`, `workflows`) sont résolus vers
+   * Clé brute de l'URL. Les alias (`agent-test`) sont résolus vers
    * `bot` pour la navigation ; on la garde pour ouvrir le bon sous-onglet.
    */
   rawTab?: string | null;
@@ -46,7 +49,7 @@ export function AdminWorkspace({
           <PageHeader eyebrow={group?.label ?? 'Pilotage'} title={meta.label} description={meta.description} />
           <div className="mt-5">
             <PanelBoundary key={rawTab ?? tab} onReset={() => onNavigate('overview')}>
-              <Panel tab={rawTab === 'agent-test' || rawTab === 'workflows' ? rawTab : tab} agent={agent} onNavigate={onNavigate} />
+              <Panel tab={rawTab === 'agent-test' ? 'agent-test' : tab} agent={agent} onNavigate={onNavigate} />
             </PanelBoundary>
           </div>
         </div>
@@ -64,18 +67,28 @@ function Panel({
   agent: Agent;
   onNavigate: (tab: AdminTabKey) => void;
 }) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlBotId = searchParams?.get('botId') ?? undefined;
   switch (tab) {
     case 'overview':
     case 'health':
       return <OverviewPanel onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
+    case 'brands':
+      return (
+        <BrandsPanel
+          onOpenBot={(botId) => router.push(`/admin?tab=bot&botId=${encodeURIComponent(botId)}`)}
+          onOpenStats={(brandId) => router.push(`/admin?tab=stats&brandId=${encodeURIComponent(brandId)}`)}
+        />
+      );
     case 'bot':
       return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
     case 'agent-test':
       return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="test" />;
     case 'workflows':
-      return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="workflows" />;
+      return <WorkflowsPanel initialBotId={urlBotId} />;
     case 'kb':
-      return <ArticlesPanel />;
+      return <ArticlesPanel initialBotId={urlBotId} />;
     case 'canned':
       return <CannedPanel agent={agent} variant="inline" />;
     case 'contacts':

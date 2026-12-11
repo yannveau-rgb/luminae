@@ -101,15 +101,9 @@ const nextConfig = {
   async headers() {
     return [
       {
-        // Le widget est cadrable, mais uniquement par les domaines autorisés.
-        // `frame-ancestors` remplace l'ancien X-Frame-Options: ALLOWALL, qui
-        // n'était pas une valeur valide de l'en-tête (donc ignorée par les
-        // navigateurs) et n'offrait de toute façon aucune liste blanche.
+        // La CSP dynamique (`frame-ancestors` par site via `?key=`) est posée par `src/proxy.ts`.
         source: '/widget',
-        headers: headerSet(BASE_HEADERS, {
-          key: 'Content-Security-Policy',
-          value: contentSecurityPolicy({ frameable: true })
-        })
+        headers: headerSet(BASE_HEADERS)
       },
       {
         source: '/embed.js',

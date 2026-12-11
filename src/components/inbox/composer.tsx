@@ -37,6 +37,7 @@ export interface PendingAttachment {
 
 interface ComposerProps {
   conversationId: string;
+  botId?: string | null;
   visitorName: string;
   visitorEmail?: string | null;
   visitorCompany?: string | null;
@@ -81,6 +82,7 @@ function formatBytes(bytes: number): string {
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
   {
     conversationId,
+    botId,
     visitorName,
     visitorEmail,
     visitorCompany,
@@ -122,7 +124,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [kbArticles, setKbArticles] = useState<
     Array<{ id: string; title: string; content?: string; category: string | null; tags?: string[]; audiences?: string[] }>
   >([]);
-  const [kbLoaded, setKbLoaded] = useState(false);
+  const kbLoadedForBotRef = useRef<string | null>(null);
 
   // Liens et uploads
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -1063,9 +1065,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 const next = !kbOpen;
                 setKbOpen(next);
                 setPickerOpen(false);
-                if (next && !kbLoaded) {
-                  setKbLoaded(true);
-                  fetch('/api/agent/articles', { cache: 'no-store' })
+                if (next && kbLoadedForBotRef.current !== (botId ?? '')) {
+                  kbLoadedForBotRef.current = botId ?? '';
+                  const qs = botId ? `?botId=${encodeURIComponent(botId)}` : '';
+                  fetch(`/api/agent/articles${qs}`, { cache: 'no-store' })
                     .then((r) => (r.ok ? r.json() : null))
                     .then((j) => j && setKbArticles(j.articles ?? []))
                     .catch(() => {});

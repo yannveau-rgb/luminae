@@ -3,6 +3,8 @@ import { AuthError, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { classifyConversationIntent } from '@/lib/intent-classifier';
 import { fetchAll } from '@/lib/supabase/fetch-all';
+import { loadBotsCatalogMap } from '@/lib/multi-brand';
+import { isUuid } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
@@ -12,38 +14,52 @@ const ALLOWED_DAYS = [7, 30, 90, 365] as const;
 function escapeCsvCell(val: unknown): string {
   if (val === null || val === undefined) return '""';
   let str = String(val).replace(/"/g, '""').replace(/\r?\n/g, ' ');
-  // Protection contre l'injection de formules tableur (CSV Injection)
   if (/^[\s]*[=+\-@\t\r]/.test(str)) {
     str = `'${str}`;
   }
   return `"${str}"`;
 }
 
-/** GET /api/admin/stats/export?days=30&format=csv|json — Export de données complet. */
+/** GET /api/admin/stats/export?days=30&format=csv|json&brandId=&botId= — Export multi-marques. */
 export async function GET(req: Request) {
   try {
     await requireAgent('admin');
     const db = supabaseAdmin();
 
     const url = new URL(req.url);
-    // Liste blanche : une durée arbitraire (`?days=100000`) lisait toute la base.
     const daysParam = Number(url.searchParams.get('days'));
     const days = (ALLOWED_DAYS as readonly number[]).includes(daysParam) ? daysParam : 30;
     const format = url.searchParams.get('format') === 'json' ? 'json' : 'csv';
+    const rawBrandId = url.searchParams.get('brandId');
+    const rawBotId = url.searchParams.get('botId');
+    const filterBot = rawBotId && isUuid(rawBotId) ? rawBotId : null;
+    const filterBrand = !filterBot && rawBrandId && isUuid(rawBrandId) ? rawBrandId : null;
 
     const now = new Date();
     const from = new Date(now.getTime() - days * 86400000);
 
-    // Lecture paginée : PostgREST tronque sans erreur au-delà de `max_rows`.
-    const [convos, messages, feedbacks] = await Promise.all([
-      fetchAll<{ id: string; created_at: string; escalated_at: string | null; resolved_at: string | null; source_url: string | null; status: string; visitor_id: string }>((a, b) =>
-        db
+    const [convos, messages, feedbacks, catalogMap, { data: brandsList }] = await Promise.all([
+      fetchAll<{
+        id: string;
+        brand_id: string;
+        bot_id: string;
+        created_at: string;
+        escalated_at: string | null;
+        resolved_at: string | null;
+        source_url: string | null;
+        status: string;
+        visitor_id: string;
+      }>((a, b) => {
+        let q = db
           .from('conversations')
-          .select('id, created_at, escalated_at, resolved_at, source_url, status, visitor_id')
+          .select('id, brand_id, bot_id, created_at, escalated_at, resolved_at, source_url, status, visitor_id')
           .gte('created_at', from.toISOString())
           .order('id')
-          .range(a, b)
-      ),
+          .range(a, b);
+        if (filterBot) q = q.eq('bot_id', filterBot);
+        else if (filterBrand) q = q.eq('brand_id', filterBrand);
+        return q;
+      }),
       fetchAll<{ id: string; conversation_id: string; content: string | null; sender: string; created_at: string }>((a, b) =>
         db
           .from('messages')
@@ -55,11 +71,14 @@ export async function GET(req: Request) {
       ),
       fetchAll<{ id: string; message_id: string; value: string }>((a, b) =>
         db.from('message_feedback').select('id, message_id, value').gte('created_at', from.toISOString()).order('id').range(a, b)
-      )
+      ),
+      loadBotsCatalogMap(),
+      db.from('brands').select('id, name')
     ]);
     convos.sort((x, y) => y.created_at.localeCompare(x.created_at));
     messages.sort((x, y) => x.created_at.localeCompare(y.created_at));
 
+    const brandNameMap = new Map((brandsList ?? []).map((b) => [b.id, b.name]));
     const msgToConvMap = new Map<string, string>();
     const firstMsgMap = new Map<string, string>();
     for (const m of messages ?? []) {
@@ -88,9 +107,14 @@ export async function GET(req: Request) {
       const isBotOnly = !c.escalated_at;
       const isResolved = Boolean(c.resolved_at);
       const csat = feedbackMap.get(c.id) ?? 'Non évalué';
+      const botMeta = catalogMap.get(c.bot_id);
+      const brandName = botMeta?.brand_name ?? brandNameMap.get(c.brand_id) ?? '—';
+      const botName = botMeta?.display_name ?? botMeta?.name ?? '—';
 
       return {
         id: c.id,
+        brand: brandName,
+        bot: botName,
         created_at: new Date(c.created_at).toLocaleString('fr-FR'),
         status: c.status,
         intent_label: intent.label,
@@ -112,6 +136,7 @@ export async function GET(req: Request) {
           platform: 'Luminae 2.0 (Made in France)',
           exported_at: now.toISOString(),
           period_days: days,
+          scope: { brandId: filterBrand, botId: filterBot },
           total_records: exportRows.length,
           data: exportRows
         },
@@ -128,14 +153,15 @@ export async function GET(req: Request) {
       });
     }
 
-    // Format CSV (séparateur point-virgule avec BOM UTF-8 pour Excel)
     const headers = [
       'ID Conversation',
+      'Marque',
+      'Bot',
       'Date et Heure',
       'Statut',
       'Intention / Motif de Contact',
       'Catégorie',
-      'Géré uniquement par Bot Lumi',
+      'Géré uniquement par Bot',
       'Escaladé Conseiller',
       'Résolu',
       'Évaluation CSAT',
@@ -148,6 +174,8 @@ export async function GET(req: Request) {
       ...exportRows.map((r) =>
         [
           escapeCsvCell(r.id),
+          escapeCsvCell(r.brand),
+          escapeCsvCell(r.bot),
           escapeCsvCell(r.created_at),
           escapeCsvCell(r.status),
           escapeCsvCell(r.intent_label),

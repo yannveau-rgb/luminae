@@ -3,18 +3,19 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { isUuid } from '@/lib/utils';
 import { broadcast } from '@/lib/broadcast';
+import { authenticateWidgetAction } from '@/lib/widget-context';
 
 /**
  * POST /api/widget/csat
- * Enregistrement de l'évaluation de satisfaction globale (CSAT 1 à 5 étoiles + commentaire)
- * lors de la résolution d'une conversation.
+ * Enregistrement de l'évaluation de satisfaction globale (CSAT 1 à 5 étoiles + commentaire).
  */
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { conversationId, token, rating, comment } = body as {
+    const { conversationId, token, contextToken, rating, comment } = body as {
       conversationId?: string;
       token?: string;
+      contextToken?: string;
       rating?: number;
       comment?: string;
     };
@@ -26,19 +27,19 @@ export async function POST(req: Request) {
     const limited = await enforce(WIDGET_RULES.csat, req, token);
     if (limited) return limited;
 
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId,
+      requireExistingConversation: true
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+    const { ctx } = auth;
     const db = supabaseAdmin();
 
-    // Vérifie que le visiteur est bien l'auteur de cette conversation
-    const [{ data: visitor }, { data: conv }] = await Promise.all([
-      db.from('visitors').select('id, display_name').eq('token', token).maybeSingle(),
-      db.from('conversations').select('id, visitor_id, status, assigned_agent_id').eq('id', conversationId).maybeSingle()
-    ]);
-
-    if (!visitor || !conv || conv.visitor_id !== visitor.id) {
-      return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
-    }
-
-    // Recherche le dernier message de la conversation pour y attacher le feedback
     const { data: lastMsg } = await db
       .from('messages')
       .select('id')
@@ -55,17 +56,16 @@ export async function POST(req: Request) {
       const { error: fbErr } = await db.from('message_feedback').upsert(
         {
           message_id: lastMsg.id,
-          visitor_id: visitor.id,
+          visitor_id: ctx.visitorId,
           value: feedbackValue
         },
         { onConflict: 'message_id' }
       );
       if (fbErr) {
-        console.warn('[widget/csat] contrainte message_feedback (migration 0015 requise) :', fbErr.message);
+        console.warn('[widget/csat] contrainte message_feedback :', fbErr.message);
       }
     }
 
-    // Trace interne pour que le conseiller voie l'évaluation dans le fil de conversation
     const stars = '⭐'.repeat(Math.round(rating));
     const { data: csatNote } = await db
       .from('messages')
@@ -82,12 +82,13 @@ export async function POST(req: Request) {
       await broadcast(`conv:internal:${conversationId}`, 'note:new', csatNote);
     }
 
-    // Diffusion temps réel aux conseillers et superviseurs connectés
     await broadcast('inbox:all', 'csat:new', {
       conversationId,
+      brandId: ctx.brandId,
+      botId: ctx.botId,
       rating,
       comment: cleanComment,
-      visitorName: visitor.display_name ?? 'Visiteur'
+      visitorName: ctx.visitor.display_name ?? 'Visiteur'
     });
 
     return NextResponse.json({ ok: true, rating });

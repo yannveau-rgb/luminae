@@ -4,6 +4,7 @@ import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isUuid } from '@/lib/utils';
 import { sanitizeIceCandidates, sanitizeSdp } from '@/lib/webrtc';
+import { authenticateWidgetAction } from '@/lib/widget-context';
 
 type VisitorCallAction =
   | 'accept'
@@ -55,8 +56,9 @@ const ALLOWED_ACTIONS: readonly VisitorCallAction[] = [
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, callId, action, sdp, candidates, reason, mode } = body as {
+    const { token, contextToken, conversationId, callId, action, sdp, candidates, reason, mode } = body as {
       token?: string;
+      contextToken?: string;
       conversationId?: string;
       callId?: string;
       action?: VisitorCallAction;
@@ -79,15 +81,18 @@ export async function POST(req: Request) {
     const limited = await enforce(rule, req, token);
     if (limited) return limited;
 
-    const db = supabaseAdmin();
-    const [{ data: visitor }, { data: conv }] = await Promise.all([
-      db.from('visitors').select('id, display_name').eq('token', token).maybeSingle(),
-      db.from('conversations').select('id, visitor_id').eq('id', conversationId).maybeSingle()
-    ]);
-
-    if (!visitor || !conv || conv.visitor_id !== visitor.id) {
-      return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId,
+      requireExistingConversation: true
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
+    const visitor = auth.ctx.visitor;
+    const db = supabaseAdmin();
 
     const safeCallId = typeof callId === 'string' && isUuid(callId) ? callId : '';
     const visitorName = visitor.display_name || 'Le visiteur';

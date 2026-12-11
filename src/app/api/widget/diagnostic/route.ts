@@ -4,6 +4,7 @@ import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { sanitizeDiagnostic } from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
 import type { Json } from '@/lib/supabase/database.types';
 
 /**
@@ -14,8 +15,9 @@ import type { Json } from '@/lib/supabase/database.types';
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, diagnostic } = body as {
+    const { token, contextToken, conversationId, diagnostic } = body as {
       token?: string;
+      contextToken?: string;
       conversationId?: string;
       diagnostic?: unknown;
     };
@@ -32,15 +34,21 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Données de diagnostic invalides.' }, { status: 400 });
     }
 
-    const db = supabaseAdmin();
-    const [{ data: visitor }, { data: conv }] = await Promise.all([
-      db.from('visitors').select('id').eq('token', token).maybeSingle(),
-      db.from('conversations').select('id, visitor_id').eq('id', conversationId).maybeSingle()
-    ]);
-
-    if (!visitor || !conv || conv.visitor_id !== visitor.id) {
-      return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId,
+      requireExistingConversation: true
+    });
+    if (!auth.ok || !auth.conversation) {
+      return NextResponse.json(
+        { error: auth.ok ? 'Conversation introuvable.' : auth.error },
+        { status: auth.ok ? 404 : auth.status }
+      );
     }
+    const db = supabaseAdmin();
+    const conv = auth.conversation;
 
     // Sauvegarde sur conversations.diagnostic (tolère l'absence de la migration 0019)
     await db

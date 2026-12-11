@@ -20,6 +20,7 @@
     (script && script.src ? new URL(script.src).origin : window.location.origin);
   base = base.replace(/\/+$/, '');
 
+  var siteKey = ((script && script.getAttribute('data-luminae-key')) || '').trim();
   var rawAccent = (script && script.getAttribute('data-accent')) || '#0B7A6E';
   var accent = /^#[0-9a-fA-F]{6}$/.test(rawAccent.trim()) ? rawAccent.trim() : '#0B7A6E';
   var expectedOrigin = window.location.origin;
@@ -127,7 +128,7 @@
   frame.id = 'luminae-frame';
   frame.title = 'Assistant Luminae';
   frame.setAttribute('allow', 'clipboard-write; microphone; camera; display-capture; autoplay');
-  frame.src = base + '/widget?embed=1';
+  frame.src = base + '/widget?embed=1' + (siteKey ? '&key=' + encodeURIComponent(siteKey) : '');
 
   // ── Bulle d'accroche proactive (Trigger) ──────────────────────────────────
   var bubble = document.createElement('div');
@@ -276,7 +277,7 @@
   function sendInit() {
     try {
       frame.contentWindow.postMessage(
-        { type: 'luminae:init', href: window.location.href, title: document.title, open: isOpen },
+        { type: 'luminae:init', href: window.location.href, title: document.title, open: isOpen, siteKey: siteKey || null },
         expectedOrigin
       );
     } catch (e) {}

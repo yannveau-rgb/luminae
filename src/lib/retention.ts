@@ -51,10 +51,29 @@ function moisAvant(mois: number): string {
   return d.toISOString();
 }
 
-/** Lit `retention_days` configuré dans l'onglet Sécurité (borné 30..3650 j, défaut 365 j). */
+/** Lit `retention_days` configuré dans l'organisation (ou repli `bot_settings`), borné 30..3650 j, défaut 365 j. */
 async function lireRetentionJours(): Promise<number> {
   try {
     const db = supabaseAdmin();
+    const { data: org } = await db
+      .from('organizations')
+      .select('settings')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    const orgSettings =
+      org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : null;
+    const orgSec =
+      orgSettings?.security && typeof orgSettings.security === 'object'
+        ? (orgSettings.security as Record<string, unknown>)
+        : null;
+    const orgDays = Number(orgSec?.retention_days);
+    if (Number.isFinite(orgDays) && orgDays >= 30 && orgDays <= 3650) {
+      return Math.round(orgDays);
+    }
+
     const { data } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
     const store = data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
       ? (data.suggestions as Record<string, unknown>)
@@ -254,17 +273,18 @@ async function eraseVisitorRecord(visitor: { id: string; auth_user_id: string | 
 }
 
 /**
- * Droit à l'effacement : supprime le visiteur porteur de ce token et tout ce
+ * Droit à l'effacement : supprime le visiteur porteur de ce token (scopé optionnellement par botId) et tout ce
  * qui s'y rattache. Irréversible.
  */
-export async function eraseVisitor(token: string): Promise<PurgeReport | null> {
+export async function eraseVisitor(token: string, botId?: string): Promise<PurgeReport | null> {
   const db = supabaseAdmin();
 
-  const { data: visitor } = await db
+  let query = db
     .from('visitors')
     .select('id, auth_user_id')
-    .eq('token', token)
-    .maybeSingle();
+    .eq('token', token);
+  if (botId) query = query.eq('bot_id', botId);
+  const { data: visitor } = await query.limit(1).maybeSingle();
   if (!visitor) return null;
 
   return eraseVisitorRecord(visitor);

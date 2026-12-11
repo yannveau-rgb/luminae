@@ -2,17 +2,35 @@
 
 /**
  * Gestionnaire des workflows intelligents et automatisations (Design épuré & moderne Lumen).
- * Accès direct au Studio Visuel Flow Canvas, bibliothèque de modèles et liste épurée.
+ * Gère les règles linéaires et le Studio Visuel Flow Canvas avec portée multi-bots dynamique.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Card, EmptyState, Field, FormNotice, SaveButton, SectionHeader, SkeletonCard, inputCls } from './parts';
 import { type WorkflowActionType, type WorkflowRule, type WorkflowTriggerType, WORKFLOW_TEMPLATES } from '@/lib/workflow-types';
 import { type VisualWorkflow, VISUAL_WORKFLOW_TEMPLATES } from '@/lib/visual-workflow';
 import { FlowCanvas } from './flow-canvas';
 import { Badge, Button, IconButton, Modal } from '@/components/ui';
 import { Icon } from '@/components/icons';
-import { cn, timeAgo } from '@/lib/utils';
+import { cn, isUuid } from '@/lib/utils';
+import {
+  BotScopeSelector,
+  ResourceScopeBadges,
+  type LinkedBotSummary,
+  type ScopeBrandOption
+} from './bot-scope-selector';
+
+type ScopedRule = WorkflowRule & {
+  scope?: 'global' | 'scoped';
+  bot_ids?: string[];
+  bots?: LinkedBotSummary[];
+};
+
+type ScopedVisual = VisualWorkflow & {
+  scope?: 'global' | 'scoped';
+  bot_ids?: string[];
+  bots?: LinkedBotSummary[];
+};
 
 const AI_STARTER_PROMPTS = [
   {
@@ -65,12 +83,11 @@ function summarizeRule(wf: WorkflowRule): string {
   return `${when} → ${actionLabels.join(' · ')}`;
 }
 
-/** Scénario visuel ouvert par la carte d'une règle (même règle de correspondance partout). */
-function linkedVisualOf(wf: WorkflowRule, visual: VisualWorkflow[]): VisualWorkflow | undefined {
-  return visual.find((v) => v.id === `vwf_${wf.id}` || v.id === wf.id || v.name === wf.name);
+function linkedVisualOf(wf: WorkflowRule, visual: ScopedVisual[]): ScopedVisual | undefined {
+  return visual.find((v) => v.id === wf.id || v.name === wf.name);
 }
 
-function createBlankDraftVisual(): VisualWorkflow {
+function createBlankDraftVisual(scope: 'global' | 'scoped', botIds: string[]): ScopedVisual {
   const now = Date.now();
   const trigId = `node_trig_${now}`;
   const msgId = `node_msg_${now}`;
@@ -81,6 +98,8 @@ function createBlankDraftVisual(): VisualWorkflow {
     enabled: false,
     execution_count: 0,
     last_executed_at: null,
+    scope,
+    bot_ids: botIds,
     nodes: [
       {
         id: trigId,
@@ -101,59 +120,156 @@ function createBlankDraftVisual(): VisualWorkflow {
   };
 }
 
-export function WorkflowsPanel() {
-  // Démarre vide : afficher les modèles ici les faisait passer pour des règles
-  // « En ligne » alors que le moteur n'exécute que ce qui est enregistré.
-  const [workflows, setWorkflows] = useState<WorkflowRule[]>([]);
-  const [visualWorkflows, setVisualWorkflows] = useState<VisualWorkflow[]>([]);
+export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {}) {
+  const [workflows, setWorkflows] = useState<ScopedRule[]>([]);
+  const [visualWorkflows, setVisualWorkflows] = useState<ScopedVisual[]>([]);
+  const [brands, setBrands] = useState<ScopeBrandOption[]>([]);
+  const [filterBrandId, setFilterBrandId] = useState<string>('all');
+  const [filterBotId, setFilterBotId] = useState<string>(initialBotId ?? 'all');
+  const [filterScope, setFilterScope] = useState<'all' | 'global' | 'scoped'>('all');
+
   const [loadFailed, setLoadFailed] = useState(false);
-  const [activeVisualWf, setActiveVisualWf] = useState<VisualWorkflow | null>(null);
+  const [activeVisualWf, setActiveVisualWf] = useState<ScopedVisual | null>(null);
+  const [visualScope, setVisualScope] = useState<'global' | 'scoped'>('scoped');
+  const [visualBotIds, setVisualBotIds] = useState<string[]>([]);
+  const [visualScopeDrawerOpen, setVisualScopeDrawerOpen] = useState(false);
+
   const [initialAiPrompt, setInitialAiPrompt] = useState<string | undefined>(undefined);
   const [aiQuickPrompt, setAiQuickPrompt] = useState('');
   const [toolsMenuOpen, setToolsMenuOpen] = useState(false);
-  const [editingWf, setEditingWf] = useState<WorkflowRule | null>(null);
+  const [editingWf, setEditingWf] = useState<ScopedRule | null>(null);
   const [templatePickerOpen, setTemplatePickerOpen] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
-  useEffect(() => {
-    fetch('/api/admin/advanced-settings?section=workflows', { cache: 'no-store' })
-      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
-      .then((j) => {
-        if (Array.isArray(j.workflows)) setWorkflows(j.workflows);
-        if (Array.isArray(j.visualWorkflows)) setVisualWorkflows(j.visualWorkflows);
-      })
-      // Sans liste chargée, tout enregistrement écraserait les scénarios existants.
-      .catch(() => setLoadFailed(true))
-      .finally(() => setLoading(false));
-  }, []);
+  const loadAll = useCallback(async () => {
+    try {
+      const [wfRes, brRes] = await Promise.all([
+        fetch('/api/admin/workflows', { cache: 'no-store' }),
+        fetch('/api/admin/brands', { cache: 'no-store' })
+      ]);
 
-  /** Enregistre puis met à jour l'écran ; renvoie false si rien n'a été écrit. */
-  async function saveWorkflowsList(list: WorkflowRule[], vList?: VisualWorkflow[]): Promise<boolean> {
+      if (brRes.ok) {
+        const bj = await brRes.json().catch(() => ({}));
+        const loadedBrands: ScopeBrandOption[] = (bj.brands ?? []).map((b: any) => ({
+          id: b.id,
+          name: b.name,
+          primary_color: b.primary_color || '#0B7A6E',
+          status: b.status,
+          bots: b.bots ?? []
+        }));
+        setBrands(loadedBrands);
+        if (initialBotId) {
+          const owner = loadedBrands.find((b) => b.bots.some((bt) => bt.id === initialBotId));
+          if (owner) setFilterBrandId(owner.id);
+        }
+      }
+
+      if (!wfRes.ok) throw new Error('http');
+      const j = await wfRes.json();
+      const rows: any[] = Array.isArray(j.workflows) ? j.workflows : [];
+
+      const rules: ScopedRule[] = [];
+      const visuals: ScopedVisual[] = [];
+      for (const row of rows) {
+        const def = (row.definition && typeof row.definition === 'object' ? row.definition : {}) as Record<string, any>;
+        const baseMeta = {
+          id: row.id,
+          name: row.name,
+          description: row.description ?? '',
+          enabled: Boolean(row.enabled),
+          execution_count: Number(row.execution_count ?? 0),
+          last_executed_at: row.last_executed_at ?? null,
+          scope: (row.scope === 'global' ? 'global' : 'scoped') as 'global' | 'scoped',
+          bot_ids: Array.isArray(row.bot_ids) ? row.bot_ids : [],
+          bots: Array.isArray(row.bots) ? row.bots : []
+        };
+        if (row.kind === 'visual') {
+          visuals.push({
+            ...baseMeta,
+            nodes: Array.isArray(def.nodes) ? def.nodes : [],
+            edges: Array.isArray(def.edges) ? def.edges : []
+          });
+        } else {
+          rules.push({
+            ...baseMeta,
+            trigger: def.trigger || 'message_received',
+            trigger_value: def.trigger_value,
+            conditions: def.conditions || { keywords: [] },
+            actions: Array.isArray(def.actions) ? def.actions : []
+          });
+        }
+      }
+      setWorkflows(rules);
+      setVisualWorkflows(visuals);
+      setLoadFailed(false);
+    } catch {
+      setLoadFailed(true);
+    } finally {
+      setLoading(false);
+    }
+  }, [initialBotId]);
+
+  useEffect(() => {
+    loadAll();
+  }, [loadAll]);
+
+  function defaultTargetBotIds(): string[] {
+    if (filterBotId !== 'all') return [filterBotId];
+    if (filterBrandId !== 'all') {
+      const br = brands.find((b) => b.id === filterBrandId);
+      if (br && br.bots.length > 0) return br.bots.map((bt) => bt.id);
+    }
+    const allBots = brands.flatMap((b) => b.bots);
+    return allBots.length === 1 ? [allBots[0].id] : [];
+  }
+
+  function openVisualEditor(v: ScopedVisual, aiPrompt?: string) {
+    setInitialAiPrompt(aiPrompt);
+    setVisualScope(v.scope === 'global' ? 'global' : 'scoped');
+    setVisualBotIds(v.bot_ids && v.bot_ids.length > 0 ? v.bot_ids : defaultTargetBotIds());
+    setVisualScopeDrawerOpen(false);
+    setActiveVisualWf(v);
+  }
+
+  async function saveWorkflowApi(payload: {
+    id?: string;
+    kind: 'linear' | 'visual';
+    name: string;
+    description: string;
+    enabled: boolean;
+    scope: 'global' | 'scoped';
+    bot_ids: string[];
+    definition: Record<string, unknown>;
+  }): Promise<boolean> {
     if (loadFailed) {
       setNotice({ kind: 'error', text: 'Scénarios non chargés : rechargez la page avant de modifier.' });
+      return false;
+    }
+    if (payload.scope === 'scoped' && payload.bot_ids.length === 0) {
+      setNotice({
+        kind: 'error',
+        text: 'Sélectionnez au moins un assistant associé (ou choisissez le partage global).'
+      });
       return false;
     }
     setBusy(true);
     setNotice(null);
     try {
-      const res = await fetch('/api/admin/advanced-settings', {
-        method: 'PUT',
+      const isExisting = Boolean(payload.id && isUuid(payload.id));
+      const res = await fetch(isExisting ? `/api/admin/workflows/${payload.id}` : '/api/admin/workflows', {
+        method: isExisting ? 'PATCH' : 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          section: 'workflows',
-          data: list,
-          visualWorkflows: vList || visualWorkflows
-        })
+        body: JSON.stringify(payload)
       });
+      const j = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setNotice({ kind: 'error', text: 'Impossible d’enregistrer les scénarios.' });
+        setNotice({ kind: 'error', text: j.error || 'Impossible d’enregistrer le workflow.' });
         return false;
       }
-      setWorkflows(list);
-      if (vList) setVisualWorkflows(vList);
-      setNotice({ kind: 'ok', text: 'Enregistré.' });
+      await loadAll();
+      setNotice({ kind: 'ok', text: 'Workflow enregistré.' });
       return true;
     } catch {
       setNotice({ kind: 'error', text: 'Erreur réseau : rien n’a été enregistré.' });
@@ -163,57 +279,84 @@ export function WorkflowsPanel() {
     }
   }
 
-  async function handleSaveVisualWf(savedWf: VisualWorkflow) {
-    const exists = visualWorkflows.some((w) => w.id === savedWf.id);
-    const updated = exists
-      ? visualWorkflows.map((w) => (w.id === savedWf.id ? savedWf : w))
-      : [savedWf, ...visualWorkflows];
-    // Le canevas reste ouvert en cas d'échec (il l'affiche) : la saisie n'est pas perdue.
-    const ok = await saveWorkflowsList(workflows, updated);
+  async function handleSaveVisualWf(savedWf: VisualWorkflow): Promise<boolean> {
+    const ok = await saveWorkflowApi({
+      id: savedWf.id,
+      kind: 'visual',
+      name: savedWf.name,
+      description: savedWf.description ?? '',
+      enabled: savedWf.enabled,
+      scope: visualScope,
+      bot_ids: visualScope === 'global' ? [] : visualBotIds,
+      definition: {
+        nodes: savedWf.nodes,
+        edges: savedWf.edges
+      }
+    });
     if (ok) {
       setInitialAiPrompt(undefined);
       setActiveVisualWf(null);
+      setVisualScopeDrawerOpen(false);
     }
     return ok;
   }
 
-  function toggleVisualWorkflow(id: string) {
-    saveWorkflowsList(
-      workflows,
-      visualWorkflows.map((v) => (v.id === id ? { ...v, enabled: !v.enabled } : v))
-    );
+  async function toggleEnabled(id: string, currentEnabled: boolean) {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/workflows/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled: !currentEnabled })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNotice({ kind: 'error', text: j.error || 'Impossible de modifier le statut.' });
+        return;
+      }
+      await loadAll();
+      setNotice({ kind: 'ok', text: !currentEnabled ? 'Workflow mis en ligne.' : 'Workflow repassé en brouillon.' });
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau.' });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function removeVisualWorkflow(v: VisualWorkflow) {
-    if (!window.confirm(`Supprimer le scénario « ${v.name} » ?`)) return;
-    saveWorkflowsList(
-      workflows,
-      visualWorkflows.filter((w) => w.id !== v.id)
-    );
+  async function deleteWorkflowById(id: string, name: string) {
+    if (!window.confirm(`Supprimer le scénario « ${name} » ?`)) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/workflows/${id}`, { method: 'DELETE' });
+      if (!res.ok) {
+        setNotice({ kind: 'error', text: 'La suppression a échoué.' });
+        return;
+      }
+      await loadAll();
+      setNotice({ kind: 'ok', text: 'Scénario supprimé.' });
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau.' });
+    } finally {
+      setBusy(false);
+    }
   }
 
-  function toggleWorkflow(id: string) {
-    const updated = workflows.map((w) => (w.id === id ? { ...w, enabled: !w.enabled } : w));
-    saveWorkflowsList(updated);
-  }
-
-  function removeWorkflow(id: string) {
-    const target = workflows.find((w) => w.id === id);
-    if (!window.confirm(`Supprimer le scénario « ${target?.name ?? ''} » ?`)) return;
-    const updated = workflows.filter((w) => w.id !== id);
-    saveWorkflowsList(updated);
-  }
-
-  function duplicateWorkflow(wf: WorkflowRule) {
-    const clone: WorkflowRule = {
-      ...wf,
-      id: `wf_${Date.now()}`,
+  async function duplicateWorkflow(wf: ScopedRule) {
+    await saveWorkflowApi({
+      kind: 'linear',
       name: `${wf.name} (Copie)`,
-      execution_count: 0,
-      last_executed_at: null
-    };
-    void saveWorkflowsList([clone, ...workflows]).then((ok) => {
-      if (ok) setNotice({ kind: 'ok', text: `Scénario « ${clone.name} » dupliqué.` });
+      description: wf.description,
+      enabled: false,
+      scope: wf.scope === 'global' ? 'global' : 'scoped',
+      bot_ids: wf.bot_ids ?? defaultTargetBotIds(),
+      definition: {
+        trigger: wf.trigger,
+        trigger_value: wf.trigger_value,
+        conditions: wf.conditions,
+        actions: wf.actions
+      }
     });
   }
 
@@ -238,88 +381,55 @@ export function WorkflowsPanel() {
     dlAnchor.click();
   }
 
-  function exportSingleRule(wf: WorkflowRule) {
-    const pkg = {
-      format: 'luminae-workflows',
-      version: 1,
-      metadata: {
-        exportedAt: new Date().toISOString(),
-        sourceApp: 'luminae'
-      },
-      type: 'rule',
-      workflow: wf
-    };
-    const dataStr = 'data:text/json;charset=utf-8,' + encodeURIComponent(JSON.stringify(pkg, null, 2));
-    const dlAnchor = document.createElement('a');
-    dlAnchor.setAttribute('href', dataStr);
-    dlAnchor.setAttribute('download', `${wf.name.toLowerCase().replace(/[^a-z0-9]/g, '_') || 'workflow'}.json`);
-    dlAnchor.click();
-  }
-
   function handleImportCatalogue(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
     const reader = new FileReader();
-    reader.onload = (event) => {
+    reader.onload = async (event) => {
       try {
         const raw = event.target?.result as string;
         const parsed = JSON.parse(raw);
+        const fallbackBots = defaultTargetBotIds();
+        const items: Array<{ type: 'visual' | 'rule'; data: any }> = [];
 
-        // Format Multi-workflow Luminae
         if (parsed.format === 'luminae-workflows' && Array.isArray(parsed.workflows)) {
-          const newRules: WorkflowRule[] = [];
-          const newVisual: VisualWorkflow[] = [];
-
           for (const item of parsed.workflows) {
-            if (item.type === 'visual' && item.data) {
-              newVisual.push({ ...item.data, id: `vwf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}` });
-            } else if (item.data) {
-              newRules.push({ ...item.data, id: `wf_${Date.now()}_${Math.random().toString(36).substring(2, 6)}` });
-            }
+            if (item?.data) items.push({ type: item.type === 'visual' ? 'visual' : 'rule', data: item.data });
           }
+        } else if (parsed.format === 'luminae-workflows' && parsed.workflow) {
+          const isVis = parsed.type === 'visual' || Array.isArray(parsed.workflow.nodes);
+          items.push({ type: isVis ? 'visual' : 'rule', data: parsed.workflow });
+        } else if (Array.isArray(parsed.nodes)) {
+          items.push({ type: 'visual', data: parsed });
+        } else {
+          setNotice({ kind: 'error', text: 'Format de fichier de workflows non reconnu.' });
+          return;
+        }
 
-          const mergedRules = [...newRules, ...workflows];
-          const mergedVisual = [...newVisual, ...visualWorkflows];
-          void saveWorkflowsList(mergedRules, mergedVisual).then((ok) => {
-            if (ok) {
-              setNotice({
-                kind: 'ok',
-                text: `Catalogue importé : +${newRules.length} règles et +${newVisual.length} scénarios visuels.`
-              });
-            }
+        let imported = 0;
+        for (const it of items) {
+          const d = it.data;
+          const scope: 'global' | 'scoped' = d.scope === 'global' ? 'global' : 'scoped';
+          const botIds = Array.isArray(d.bot_ids) && d.bot_ids.length > 0 ? d.bot_ids : fallbackBots;
+          const ok = await saveWorkflowApi({
+            kind: it.type === 'visual' ? 'visual' : 'linear',
+            name: String(d.name || 'Scénario importé').slice(0, 120),
+            description: String(d.description || '').slice(0, 400),
+            enabled: false,
+            scope,
+            bot_ids: scope === 'global' ? [] : botIds,
+            definition:
+              it.type === 'visual'
+                ? { nodes: d.nodes ?? [], edges: d.edges ?? [] }
+                : { trigger: d.trigger ?? 'message_received', trigger_value: d.trigger_value, conditions: d.conditions ?? {}, actions: d.actions ?? [] }
           });
-          return;
+          if (ok) imported++;
         }
-
-        // Format Single-workflow Luminae
-        if (parsed.format === 'luminae-workflows' && parsed.workflow) {
-          if (parsed.type === 'visual' || Array.isArray(parsed.workflow.nodes)) {
-            const vwf = { ...parsed.workflow, id: `vwf_${Date.now()}` };
-            const mergedVisual = [vwf, ...visualWorkflows];
-            void saveWorkflowsList(workflows, mergedVisual).then((ok) => {
-              if (ok) setActiveVisualWf(vwf);
-            });
-          } else {
-            const rule = { ...parsed.workflow, id: `wf_${Date.now()}` };
-            void saveWorkflowsList([rule, ...workflows]).then((ok) => {
-              if (ok) setNotice({ kind: 'ok', text: `Scénario « ${rule.name} » importé.` });
-            });
-          }
-          return;
+        if (imported > 0) {
+          setNotice({ kind: 'ok', text: `${imported} scénario(x) importé(s) en brouillon.` });
         }
-
-        // Format hérité brut
-        if (Array.isArray(parsed.nodes)) {
-          const vwf = { ...parsed, id: `vwf_${Date.now()}` };
-          void saveWorkflowsList(workflows, [vwf, ...visualWorkflows]).then((ok) => {
-            if (ok) setActiveVisualWf(vwf);
-          });
-          return;
-        }
-
-        alert('Format de fichier de workflows non reconnu.');
       } catch (err: any) {
-        alert('Erreur lors de la lecture du JSON : ' + (err.message || ''));
+        setNotice({ kind: 'error', text: 'Erreur lors de la lecture du JSON : ' + (err?.message || '') });
       }
     };
     reader.readAsText(file);
@@ -329,12 +439,23 @@ export function WorkflowsPanel() {
   async function saveEdited(e: React.FormEvent) {
     e.preventDefault();
     if (!editingWf) return;
-    const exists = workflows.some((w) => w.id === editingWf.id);
-    const updated = exists
-      ? workflows.map((w) => (w.id === editingWf.id ? editingWf : w))
-      : [...workflows, editingWf];
-    // L'éditeur ne se ferme qu'une fois l'écriture confirmée.
-    if (await saveWorkflowsList(updated)) setEditingWf(null);
+    const scope: 'global' | 'scoped' = editingWf.scope === 'global' ? 'global' : 'scoped';
+    const ok = await saveWorkflowApi({
+      id: editingWf.id,
+      kind: 'linear',
+      name: editingWf.name,
+      description: editingWf.description,
+      enabled: editingWf.enabled,
+      scope,
+      bot_ids: scope === 'global' ? [] : (editingWf.bot_ids ?? []),
+      definition: {
+        trigger: editingWf.trigger,
+        trigger_value: editingWf.trigger_value,
+        conditions: editingWf.conditions,
+        actions: editingWf.actions
+      }
+    });
+    if (ok) setEditingWf(null);
   }
 
   function createNew() {
@@ -343,16 +464,11 @@ export function WorkflowsPanel() {
       name: 'Nouveau Scénario',
       description: 'Déclenche une action selon les intentions du visiteur.',
       enabled: false,
+      scope: 'scoped',
+      bot_ids: defaultTargetBotIds(),
       trigger: 'message_received',
-      conditions: {
-        keywords: ['aide']
-      },
-      actions: [
-        {
-          type: 'send_message',
-          payload: 'Bonjour ! Comment pouvons-nous vous assister ?'
-        }
-      ],
+      conditions: { keywords: ['aide'] },
+      actions: [{ type: 'send_message', payload: 'Bonjour ! Comment pouvons-nous vous assister ?' }],
       execution_count: 0
     });
   }
@@ -365,7 +481,7 @@ export function WorkflowsPanel() {
         : type === 'add_tag'
           ? 'Nouveau Tag'
           : type === 'add_internal_note'
-            ? '🔒 Note interne déclenchée par le workflow.'
+            ? 'Note interne déclenchée par le workflow.'
             : type === 'suggest_call'
               ? 'Demander un rappel'
               : 'https://webhook.site/...';
@@ -388,64 +504,137 @@ export function WorkflowsPanel() {
     setEditingWf({ ...editingWf, actions: nextActions });
   }
 
-  // Un modèle s'ouvre en brouillon dans l'éditeur : rien n'est écrit ni mis en
-  // ligne tant que l'administrateur n'a pas enregistré.
   function addTemplate(template: WorkflowRule) {
     setTemplatePickerOpen(false);
     setEditingWf({
       ...template,
       id: `wf_${Date.now()}`,
       enabled: false,
+      scope: 'scoped',
+      bot_ids: defaultTargetBotIds(),
       execution_count: 0,
       last_executed_at: null
     });
   }
 
   function openVisualTemplate(vTmpl: VisualWorkflow) {
-    const newWf: VisualWorkflow = {
+    setTemplatePickerOpen(false);
+    openVisualEditor({
       ...vTmpl,
       id: `vwf_${Date.now()}`,
+      enabled: false,
+      scope: 'scoped',
+      bot_ids: defaultTargetBotIds(),
       execution_count: 0,
       last_executed_at: null
-    };
-    setTemplatePickerOpen(false);
-    setActiveVisualWf(newWf);
+    });
   }
 
   function openWithAiPrompt(promptText: string) {
     const clean = promptText.trim();
     if (!clean) return;
-    setInitialAiPrompt(clean);
-    setActiveVisualWf(createBlankDraftVisual());
+    openVisualEditor(createBlankDraftVisual('scoped', defaultTargetBotIds()), clean);
     setAiQuickPrompt('');
   }
 
-  // Le bouton « Éditeur visuel » d'une règle ouvre le premier scénario qui lui
-  // correspond (même id ou même nom) : seul celui-là est masqué de la liste.
-  // Tous les autres ont leur propre carte — sinon un homonyme ou un scénario
-  // créé seul devenait introuvable tout en restant exécuté s'il était en ligne.
+  function matchesScopeFilters(item: { scope?: 'global' | 'scoped'; bot_ids?: string[]; bots?: LinkedBotSummary[] }): boolean {
+    const sc = item.scope === 'global' ? 'global' : 'scoped';
+    if (filterScope !== 'all' && sc !== filterScope) return false;
+    if (filterBotId !== 'all') {
+      return sc === 'global' || (item.bot_ids ?? []).includes(filterBotId);
+    }
+    if (filterBrandId !== 'all') {
+      return sc === 'global' || (item.bots ?? []).some((b) => b.brand_id === filterBrandId);
+    }
+    return true;
+  }
+
+  const visibleBotsForFilter =
+    filterBrandId === 'all'
+      ? brands.flatMap((b) => b.bots.map((bt) => ({ ...bt, brandName: b.name })))
+      : (brands.find((b) => b.id === filterBrandId)?.bots ?? []).map((bt) => ({
+          ...bt,
+          brandName: brands.find((b) => b.id === filterBrandId)?.name ?? ''
+        }));
+
+  const filteredVisual = visualWorkflows.filter(matchesScopeFilters);
+  const filteredLinear = workflows.filter(matchesScopeFilters);
+
   const linkedVisualIds = new Set(
-    workflows
-      .map((wf) => linkedVisualOf(wf, visualWorkflows)?.id)
+    filteredLinear
+      .map((wf) => linkedVisualOf(wf, filteredVisual)?.id)
       .filter((id): id is string => Boolean(id))
   );
-  const standaloneVisual = visualWorkflows.filter((v) => !linkedVisualIds.has(v.id));
+  const standaloneVisual = filteredVisual.filter((v) => !linkedVisualIds.has(v.id));
 
   // ── VUE DU STUDIO VISUEL PLEIN ÉCRAN ──────────────────────────────────────
   if (activeVisualWf) {
+    const resolvedBots = visualBotIds
+      .map((id) => {
+        for (const b of brands) {
+          const bt = b.bots.find((x) => x.id === id);
+          if (bt) {
+            return {
+              id: bt.id,
+              name: bt.name,
+              display_name: bt.display_name,
+              brand_id: b.id,
+              brand_name: b.name,
+              brand_color: b.primary_color
+            };
+          }
+        }
+        return null;
+      })
+      .filter((x): x is LinkedBotSummary => Boolean(x));
+
     return (
-      <FlowCanvas
-        workflow={activeVisualWf}
-        initialAiPrompt={initialAiPrompt}
-        onSave={handleSaveVisualWf}
-        onClose={() => {
-          setInitialAiPrompt(undefined);
-          setActiveVisualWf(null);
-        }}
-      />
+      <div className="space-y-3">
+        <div className="rounded-xl border border-mist-200 bg-white px-4 py-2.5 shadow-card">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-semibold text-ink">Bots associés :</span>
+              <ResourceScopeBadges scope={visualScope} bots={resolvedBots} />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={() => setVisualScopeDrawerOpen((v) => !v)}
+            >
+              <Icon name="agent" className="h-3.5 w-3.5" />
+              {visualScopeDrawerOpen ? 'Masquer la portée' : 'Choisir les bots'}
+            </Button>
+          </div>
+          {visualScopeDrawerOpen && (
+            <div className="mt-3 border-t border-mist-200 pt-3">
+              <BotScopeSelector
+                scope={visualScope}
+                botIds={visualBotIds}
+                brands={brands}
+                resourceLabel="ce scénario"
+                onChange={({ scope, botIds }) => {
+                  setVisualScope(scope);
+                  setVisualBotIds(botIds);
+                }}
+              />
+            </div>
+          )}
+        </div>
+
+        <FlowCanvas
+          workflow={activeVisualWf}
+          initialAiPrompt={initialAiPrompt}
+          onSave={handleSaveVisualWf}
+          onClose={() => {
+            setInitialAiPrompt(undefined);
+            setActiveVisualWf(null);
+            setVisualScopeDrawerOpen(false);
+          }}
+        />
+      </div>
     );
   }
-
 
   // ── VUE ÉDITEUR CLASSIQUE ──────────────────────────────────────────────────
   if (editingWf) {
@@ -454,7 +643,7 @@ export function WorkflowsPanel() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <SectionHeader
             title={editingWf.name || 'Éditer le workflow'}
-            description="Définissez les conditions et les actions automatisées."
+            description="Définissez les conditions, la portée multi-bots et les actions automatisées."
           />
           <div className="flex items-center gap-2">
             <Button type="button" size="sm" onClick={() => setEditingWf(null)}>
@@ -486,6 +675,16 @@ export function WorkflowsPanel() {
               />
             </Field>
           </div>
+
+          {/* Portée multi-bots */}
+          <BotScopeSelector
+            scope={editingWf.scope === 'global' ? 'global' : 'scoped'}
+            botIds={editingWf.bot_ids ?? []}
+            brands={brands}
+            disabled={busy}
+            resourceLabel="ce workflow"
+            onChange={({ scope, botIds }) => setEditingWf({ ...editingWf, scope, bot_ids: botIds })}
+          />
 
           {/* Déclencheur */}
           <div className="space-y-2.5 rounded-lg border border-mist-200 bg-mist-50 p-3">
@@ -697,22 +896,17 @@ export function WorkflowsPanel() {
   // ── VUE LISTE DES WORKFLOWS ────────────────────────────────────────────────
   return (
     <div className="mx-auto max-w-5xl animate-fade-in space-y-4">
-      {/* Barre d'actions — le titre de page est porté par la coquille */}
       <div className="flex flex-col gap-3 border-b border-mist-200 pb-3.5 sm:flex-row sm:items-center sm:justify-between">
         <p className="text-ui text-ink-500">
-          Automatisez vos réponses et le routage sans coder : décrivez votre besoin ou partez d’un modèle prêt à l’emploi.
+          Automatisez vos réponses et le routage par assistant sans coder : un workflow partagé reste maintenu en un seul exemplaire.
         </p>
 
         <div className="flex flex-wrap items-center gap-2">
-          {/* Action principale : créer un nouveau scénario en brouillon */}
           <Button
             type="button"
             variant="primary"
             size="sm"
-            onClick={() => {
-              setInitialAiPrompt(undefined);
-              setActiveVisualWf(createBlankDraftVisual());
-            }}
+            onClick={() => openVisualEditor(createBlankDraftVisual('scoped', defaultTargetBotIds()))}
           >
             <Icon name="plus" className="h-3.5 w-3.5" />
             Nouveau scénario
@@ -723,7 +917,6 @@ export function WorkflowsPanel() {
             Modèles prêts à l’emploi
           </Button>
 
-          {/* Menu secondaire discret pour les options avancées (formulaire, import/export JSON) */}
           <div className="relative">
             <Button
               type="button"
@@ -783,7 +976,7 @@ export function WorkflowsPanel() {
         </div>
       </div>
 
-      {/* ── BANDEAU ASSISTANT IA (CRÉATION EN FRANÇAIS NATUREL) ────────────── */}
+      {/* ── BANDEAU ASSISTANT IA ─────────────────────────────────────────────── */}
       <Card className="border-lagoon-200/80 bg-gradient-to-br from-white via-white to-lagoon-50/60 p-4">
         <form
           onSubmit={(e) => {
@@ -802,7 +995,7 @@ export function WorkflowsPanel() {
                 <Badge tone="info">Créé en brouillon</Badge>
               </div>
               <p className="mt-0.5 text-xs text-ink-500">
-                L’assistant IA construit le scénario complet pour vous, prêt à être testé avant publication.
+                L’assistant IA construit le scénario complet pour vous, prêt à être affecté aux bots de votre choix avant publication.
               </p>
             </div>
           </div>
@@ -837,6 +1030,68 @@ export function WorkflowsPanel() {
           </div>
         </form>
       </Card>
+
+      {/* Filtres multi-marques / multi-bots */}
+      {!loading && brands.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-mist-200 bg-white px-3.5 py-2.5 shadow-card">
+          <span className="text-2xs font-semibold uppercase tracking-wider text-ink-400">Périmètre :</span>
+          <select
+            aria-label="Filtrer par marque"
+            value={filterBrandId}
+            onChange={(e) => {
+              setFilterBrandId(e.target.value);
+              setFilterBotId('all');
+            }}
+            className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+          >
+            <option value="all">Toutes les marques ({brands.length})</option>
+            {brands.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrer par assistant"
+            value={filterBotId}
+            onChange={(e) => setFilterBotId(e.target.value)}
+            className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+          >
+            <option value="all">Tous les assistants</option>
+            {visibleBotsForFilter.map((bt) => (
+              <option key={bt.id} value={bt.id}>
+                {filterBrandId === 'all' ? `${bt.brandName} · ${bt.display_name || bt.name}` : bt.display_name || bt.name}
+              </option>
+            ))}
+          </select>
+
+          <select
+            aria-label="Filtrer par type de partage"
+            value={filterScope}
+            onChange={(e) => setFilterScope(e.target.value as 'all' | 'global' | 'scoped')}
+            className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+          >
+            <option value="all">Tous les partages</option>
+            <option value="global">Partagés globalement</option>
+            <option value="scoped">Spécifiques à des bots</option>
+          </select>
+
+          {(filterBrandId !== 'all' || filterBotId !== 'all' || filterScope !== 'all') && (
+            <button
+              type="button"
+              onClick={() => {
+                setFilterBrandId('all');
+                setFilterBotId('all');
+                setFilterScope('all');
+              }}
+              className="ml-auto text-2xs font-medium text-lagoon-700 hover:underline"
+            >
+              Tout afficher
+            </button>
+          )}
+        </div>
+      )}
 
       <FormNotice kind={notice?.kind ?? 'ok'} text={notice?.text ?? null} />
 
@@ -908,11 +1163,11 @@ export function WorkflowsPanel() {
         </div>
       )}
 
-      {!loading && !loadFailed && workflows.length === 0 && standaloneVisual.length === 0 && (
+      {!loading && !loadFailed && filteredLinear.length === 0 && standaloneVisual.length === 0 && (
         <EmptyState
           icon={<Icon name="workflow" className="h-5 w-5" />}
-          title="Aucun workflow actif"
-          description="Créez votre premier scénario ou choisissez un modèle prêt à l'emploi."
+          title="Aucun workflow dans ce périmètre"
+          description="Créez votre premier scénario ou ajustez les filtres marque/assistant."
           action={
             <Button type="button" variant="primary" size="sm" onClick={() => setTemplatePickerOpen(true)}>
               <Icon name="sparkles" className="h-3.5 w-3.5" />
@@ -922,7 +1177,7 @@ export function WorkflowsPanel() {
         />
       )}
 
-      {/* ── SCÉNARIOS VISUELS (non rattachés à une règle) ─────────────────── */}
+      {/* ── SCÉNARIOS VISUELS ───────────────────────────────────────────────── */}
       {!loading && standaloneVisual.length > 0 && (
         <div className="space-y-2">
           {standaloneVisual.map((v) => (
@@ -939,6 +1194,7 @@ export function WorkflowsPanel() {
                     />
                     <h3 className="truncate text-ui font-semibold text-ink">{v.name}</h3>
                     <Badge tone="info">Visuel · {v.nodes.length} blocs</Badge>
+                    <ResourceScopeBadges scope={v.scope} bots={v.bots} compact />
                     <span className="text-2xs tabular-nums text-ink-500">
                       · {v.execution_count ?? 0} {(v.execution_count ?? 0) > 1 ? 'déclenchements' : 'déclenchement'}
                     </span>
@@ -946,14 +1202,7 @@ export function WorkflowsPanel() {
                   {v.description && <p className="truncate text-2xs text-ink-500">{v.description}</p>}
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
-                  <Button
-                    type="button"
-                    size="sm"
-                    onClick={() => {
-                      setInitialAiPrompt(undefined);
-                      setActiveVisualWf(v);
-                    }}
-                  >
+                  <Button type="button" size="sm" onClick={() => openVisualEditor(v)}>
                     <Icon name="workflow" className="h-3.5 w-3.5" />
                     Ouvrir
                   </Button>
@@ -961,7 +1210,7 @@ export function WorkflowsPanel() {
                     type="button"
                     aria-pressed={v.enabled}
                     disabled={busy}
-                    onClick={() => toggleVisualWorkflow(v.id)}
+                    onClick={() => toggleEnabled(v.id, v.enabled)}
                     className={cn(
                       'h-8 rounded-lg px-2.5 text-xs font-medium transition-colors',
                       v.enabled
@@ -971,7 +1220,7 @@ export function WorkflowsPanel() {
                   >
                     {v.enabled ? 'En ligne' : 'Brouillon'}
                   </button>
-                  <IconButton label="Supprimer" onClick={() => removeVisualWorkflow(v)} className="hover:text-coral-600">
+                  <IconButton label="Supprimer" onClick={() => deleteWorkflowById(v.id, v.name)} className="hover:text-coral-600">
                     <Icon name="trash" />
                   </IconButton>
                 </div>
@@ -981,10 +1230,10 @@ export function WorkflowsPanel() {
         </div>
       )}
 
-      {/* ── LISTE DES WORKFLOWS ───────────────────────────────────────────── */}
-      {!loading && workflows.length > 0 && (
+      {/* ── LISTE DES RÈGLES LINÉAIRES ──────────────────────────────────────── */}
+      {!loading && filteredLinear.length > 0 && (
         <div className="space-y-2">
-          {workflows.map((wf) => (
+          {filteredLinear.map((wf) => (
             <Card key={wf.id} className="p-3 transition-colors hover:border-mist-400">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1 space-y-1">
@@ -997,6 +1246,7 @@ export function WorkflowsPanel() {
                       )}
                     />
                     <h3 className="truncate text-ui font-semibold text-ink">{wf.name}</h3>
+                    <ResourceScopeBadges scope={wf.scope} bots={wf.bots} compact />
                     <span className="text-2xs tabular-nums text-ink-500">
                       · {wf.execution_count} {wf.execution_count > 1 ? 'déclenchements' : 'déclenchement'}
                     </span>
@@ -1006,19 +1256,16 @@ export function WorkflowsPanel() {
                   {wf.description && <p className="truncate text-2xs text-ink-500">{wf.description}</p>}
                 </div>
 
-                {/* Boutons d'actions compacts */}
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
                   <Button
                     type="button"
                     size="sm"
                     onClick={() => {
-                      setInitialAiPrompt(undefined);
                       const exactMatch = linkedVisualOf(wf, visualWorkflows);
                       if (exactMatch) {
-                        setActiveVisualWf(exactMatch);
+                        openVisualEditor(exactMatch);
                         return;
                       }
-                      // Convertit la règle linéaire en arbre visuel dédié pour ce workflow
                       const triggerId = `node_trig_${wf.id}`;
                       const nodes: VisualWorkflow['nodes'] = [
                         {
@@ -1060,13 +1307,15 @@ export function WorkflowsPanel() {
                         });
                         prevId = nodeId;
                       });
-                      setActiveVisualWf({
-                        id: `vwf_${wf.id}`,
-                        name: wf.name,
+                      openVisualEditor({
+                        id: `vwf_from_${wf.id}`,
+                        name: `${wf.name} (Visuel)`,
                         description: wf.description,
-                        enabled: wf.enabled,
-                        execution_count: wf.execution_count,
-                        last_executed_at: wf.last_executed_at ?? null,
+                        enabled: false,
+                        scope: wf.scope ?? 'scoped',
+                        bot_ids: wf.bot_ids ?? defaultTargetBotIds(),
+                        execution_count: 0,
+                        last_executed_at: null,
                         nodes,
                         edges
                       });
@@ -1095,7 +1344,7 @@ export function WorkflowsPanel() {
                     type="button"
                     aria-pressed={wf.enabled}
                     disabled={busy}
-                    onClick={() => toggleWorkflow(wf.id)}
+                    onClick={() => toggleEnabled(wf.id, wf.enabled)}
                     className={cn(
                       'h-8 rounded-lg px-2.5 text-xs font-medium transition-colors',
                       wf.enabled
@@ -1108,7 +1357,7 @@ export function WorkflowsPanel() {
 
                   <IconButton
                     label="Supprimer"
-                    onClick={() => removeWorkflow(wf.id)}
+                    onClick={() => deleteWorkflowById(wf.id, wf.name)}
                     className="hover:text-coral-600"
                   >
                     <Icon name="trash" />

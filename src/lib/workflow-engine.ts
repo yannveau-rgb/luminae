@@ -1,15 +1,16 @@
-/** Moteur d'évaluation et d'exécution des workflows intelligents Luminae. */
+/** Moteur d'évaluation et d'exécution des workflows intelligents Luminae (cloisonné par bot). */
 
 import { supabaseAdmin } from '@/lib/supabase/admin';
-import { type WorkflowRule, WORKFLOW_TEMPLATES } from './workflow-types';
+import type { WorkflowRule } from './workflow-types';
 import { type VisualWorkflow, type FlowNode, conditionEdge } from './visual-workflow';
 import { classifyConversationIntent } from './intent-classifier';
 import { teamAvailability } from './business-hours';
 import { safeFetch } from './ssrf';
-import type { Json } from './supabase/database.types';
 
 interface WorkflowContext {
   conversationId: string;
+  botId: string;
+  brandId: string;
   visitorMessage: string;
   sourceUrl?: string | null;
   isOffline?: boolean;
@@ -25,24 +26,49 @@ interface WorkflowExecutionResult {
   resolved?: boolean;
 }
 
-/**
- * Charge les règles de workflow depuis bot_settings ou utilise les modèles par défaut.
- */
-export async function getActiveWorkflows(): Promise<WorkflowRule[]> {
-  try {
-    const db = supabaseAdmin();
-    const { data: row } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-    const store = (row?.suggestions && typeof row.suggestions === 'object' && !Array.isArray(row.suggestions))
-      ? (row.suggestions as Record<string, unknown>)
-      : {};
+interface ScopedWorkflowRow {
+  id: string;
+  kind: 'linear' | 'visual';
+  name: string;
+  description: string;
+  enabled: boolean;
+  scope: 'global' | 'scoped';
+  definition: Record<string, unknown>;
+}
 
-    if (Array.isArray(store.workflows) && store.workflows.length > 0) {
-      return store.workflows as WorkflowRule[];
-    }
-  } catch (err) {
-    console.warn('[workflow-engine] Impossible de charger les workflows:', err);
+/**
+ * Charge uniquement les workflows actifs autorisés pour ce bot :
+ * - `scope = 'global'` (disponibles pour tous les bots), ou
+ * - explicitement associés à `botId` dans `public.workflow_bots`.
+ */
+export async function getActiveWorkflowsForBot(botId: string): Promise<ScopedWorkflowRow[]> {
+  if (!botId) return [];
+  const db = supabaseAdmin();
+  const [{ data: globalWfs }, { data: links }] = await Promise.all([
+    db
+      .from('workflows')
+      .select('id, kind, name, description, enabled, scope, definition')
+      .eq('enabled', true)
+      .eq('scope', 'global'),
+    db.from('workflow_bots').select('workflow_id').eq('bot_id', botId)
+  ]);
+
+  const linkedIds = (links ?? []).map((l) => l.workflow_id);
+  let scopedWfs: any[] = [];
+  if (linkedIds.length > 0) {
+    const { data } = await db
+      .from('workflows')
+      .select('id, kind, name, description, enabled, scope, definition')
+      .eq('enabled', true)
+      .in('id', linkedIds);
+    scopedWfs = data ?? [];
   }
-  return WORKFLOW_TEMPLATES;
+
+  const byId = new Map<string, ScopedWorkflowRow>();
+  for (const row of [...(globalWfs ?? []), ...scopedWfs]) {
+    byId.set(row.id, row as unknown as ScopedWorkflowRow);
+  }
+  return Array.from(byId.values());
 }
 
 /**
@@ -56,10 +82,11 @@ function traverseVisualFlow(
   sourceUrl: string,
   result: WorkflowExecutionResult,
   webhookUrls: string[]
-) {
+): number {
   const visited = new Set<string>();
   let currentId: string | null | undefined = startNodeId;
   let steps = 0;
+  let actionsCount = 0;
 
   while (currentId && steps < 12 && !visited.has(currentId)) {
     visited.add(currentId);
@@ -69,27 +96,36 @@ function traverseVisualFlow(
 
     if (node.type === 'message' && node.data.message) {
       result.botReplies.push(node.data.message);
+      actionsCount++;
     } else if (node.type === 'buttons') {
       const opts = (node.data.options ?? []).map((o) => `• ${o.label}`).join('\n');
       const prompt = [node.data.question, opts].filter(Boolean).join('\n');
-      if (prompt) result.botReplies.push(prompt);
-      // On s'arrête sur le nœud de choix en attendant la réponse du visiteur
+      if (prompt) {
+        result.botReplies.push(prompt);
+        actionsCount++;
+      }
       break;
     } else if (node.type === 'action') {
       const actType = node.data.actionType;
       const payload = node.data.actionPayload ?? '';
       if (actType === 'add_tag' && payload) {
         result.tags.push(payload);
+        actionsCount++;
       } else if (actType === 'add_internal_note' && payload) {
         result.internalNotes.push(payload);
+        actionsCount++;
       } else if (actType === 'assign_agent') {
         result.assignedAgentId = payload || '__auto__';
+        actionsCount++;
       } else if (actType === 'suggest_call') {
         result.suggestCall = true;
+        actionsCount++;
       } else if (actType === 'send_webhook' && payload) {
         webhookUrls.push(payload);
+        actionsCount++;
       } else if (actType === 'resolve_conversation') {
         result.resolved = true;
+        actionsCount++;
       }
     } else if (node.type === 'condition') {
       let condPass = true;
@@ -108,10 +144,20 @@ function traverseVisualFlow(
     const nextEdge = vwf.edges.find((e) => e.source === node.id);
     currentId = nextEdge?.target ?? null;
   }
+
+  return actionsCount;
+}
+
+function determineOutcome(result: WorkflowExecutionResult, hadWebhooks: boolean): 'resolved' | 'escalated' | 'replied' | 'webhook' | 'tagged' {
+  if (result.resolved) return 'resolved';
+  if (result.assignedAgentId) return 'escalated';
+  if (result.botReplies.length > 0) return 'replied';
+  if (hadWebhooks) return 'webhook';
+  return 'tagged';
 }
 
 /**
- * Évalue et exécute les workflows correspondants au contexte d'un message visiteur.
+ * Évalue et exécute uniquement les workflows autorisés pour `ctx.botId`.
  */
 export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowExecutionResult> {
   const result: WorkflowExecutionResult = {
@@ -122,25 +168,20 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
     suggestCall: false
   };
 
-  const db = supabaseAdmin();
-  const { data: row } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-  const store = (row?.suggestions && typeof row.suggestions === 'object' && !Array.isArray(row.suggestions))
-    ? { ...(row.suggestions as Record<string, unknown>) }
-    : {};
+  if (!ctx.botId || !ctx.brandId) {
+    return result;
+  }
 
-  // Ne pas injecter automatiquement les templates de démonstration au runtime :
-  // seuls les workflows explicitement enregistrés et activés par l'admin s'exécutent.
-  const workflows: WorkflowRule[] = Array.isArray(store.workflows)
-    ? (store.workflows as WorkflowRule[])
-    : [];
-  const visualWorkflows: VisualWorkflow[] = Array.isArray(store.visualWorkflows)
-    ? (store.visualWorkflows as VisualWorkflow[])
-    : [];
+  const scopedRows = await getActiveWorkflowsForBot(ctx.botId);
+  if (scopedRows.length === 0) return result;
+
+  const visualRows = scopedRows.filter((r) => r.kind === 'visual');
+  const linearRows = scopedRows.filter((r) => r.kind === 'linear');
 
   let isOffline = ctx.isOffline;
   if (isOffline === undefined) {
     try {
-      const avail = await teamAvailability();
+      const avail = await teamAvailability(ctx.brandId);
       isOffline = !avail.open || avail.availableAgents.length === 0;
     } catch {
       isOffline = false;
@@ -151,27 +192,47 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
   const normUrl = (ctx.sourceUrl || '').toLowerCase();
   const detectedIntent = classifyConversationIntent(ctx.visitorMessage, ctx.sourceUrl);
   const webhookUrls: string[] = [];
-  let storeUpdated = false;
   const nowIso = new Date().toISOString();
+  const db = supabaseAdmin();
+  const executionsToLog: Array<{
+    workflowId: string;
+    name: string;
+    kind: 'linear' | 'visual';
+    triggerType: string | null;
+    outcome: 'resolved' | 'escalated' | 'replied' | 'webhook' | 'tagged';
+    actionsCount: number;
+  }> = [];
 
-  // 1) Évaluation des workflows visuels (Studio FlowCanvas) :
-  //    a) Vérifier si le message correspond au clic d'un bouton de choix d'un workflow visuel actif
-  //    b) Sinon vérifier le nœud trigger d'entrée
-  const enabledVisual = visualWorkflows.filter((vwf) => vwf.enabled);
+  // 1) Évaluation des workflows visuels (Studio FlowCanvas) du périmètre du bot
   let matchedVisual = false;
 
-  for (const vwf of enabledVisual) {
-    // a) Clic sur une option de nœud 'buttons'
+  for (const row of visualRows) {
+    const vwf = row.definition as unknown as VisualWorkflow;
+    if (!vwf || !Array.isArray(vwf.nodes)) continue;
+
     for (const node of vwf.nodes) {
-      if (node.type === 'buttons' && Array.isArray(node.data.options)) {
+      if (node.type === 'buttons' && Array.isArray(node.data?.options)) {
         const matchedOpt = node.data.options.find(
           (opt) => opt.targetNodeId && opt.label.toLowerCase().trim() === normMsg
         );
         if (matchedOpt?.targetNodeId) {
-          traverseVisualFlow(vwf, matchedOpt.targetNodeId, Boolean(isOffline), normUrl, result, webhookUrls);
-          vwf.execution_count = (vwf.execution_count || 0) + 1;
-          vwf.last_executed_at = nowIso;
-          storeUpdated = true;
+          const prevWebhooks = webhookUrls.length;
+          const actionsCount = traverseVisualFlow(
+            vwf,
+            matchedOpt.targetNodeId,
+            Boolean(isOffline),
+            normUrl,
+            result,
+            webhookUrls
+          );
+          executionsToLog.push({
+            workflowId: row.id,
+            name: row.name,
+            kind: 'visual',
+            triggerType: 'button_click',
+            outcome: determineOutcome(result, webhookUrls.length > prevWebhooks),
+            actionsCount
+          });
           matchedVisual = true;
           break;
         }
@@ -181,7 +242,9 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
   }
 
   if (!matchedVisual) {
-    for (const vwf of enabledVisual) {
+    for (const row of visualRows) {
+      const vwf = row.definition as unknown as VisualWorkflow;
+      if (!vwf || !Array.isArray(vwf.nodes) || !Array.isArray(vwf.edges)) continue;
       const triggerNode = vwf.nodes.find((n) => n.type === 'trigger');
       if (!triggerNode) continue;
       const tType = triggerNode.data.triggerType;
@@ -189,9 +252,6 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
       const kws = triggerNode.data.keywords ?? [];
 
       let trigMatch = false;
-      // `general_inquiry` est le repli par défaut de `classifyConversationIntent` :
-      // ne jamais le déclencher sans correspondance explicite sur les mots-clés
-      // (sinon un ancien workflow CSAT déjà enregistré en base capture toutes les questions).
       if (tType === 'intent_detected' && tVal && tVal !== 'general_inquiry' && detectedIntent.id === tVal) {
         trigMatch = true;
       } else if (tType === 'after_hours' && isOffline) {
@@ -211,10 +271,23 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
       if (trigMatch) {
         const firstEdge = vwf.edges.find((e) => e.source === triggerNode.id);
         if (firstEdge?.target) {
-          traverseVisualFlow(vwf, firstEdge.target, Boolean(isOffline), normUrl, result, webhookUrls);
-          vwf.execution_count = (vwf.execution_count || 0) + 1;
-          vwf.last_executed_at = nowIso;
-          storeUpdated = true;
+          const prevWebhooks = webhookUrls.length;
+          const actionsCount = traverseVisualFlow(
+            vwf,
+            firstEdge.target,
+            Boolean(isOffline),
+            normUrl,
+            result,
+            webhookUrls
+          );
+          executionsToLog.push({
+            workflowId: row.id,
+            name: row.name,
+            kind: 'visual',
+            triggerType: tType ?? null,
+            outcome: determineOutcome(result, webhookUrls.length > prevWebhooks),
+            actionsCount
+          });
           matchedVisual = true;
           break;
         }
@@ -222,11 +295,12 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
     }
   }
 
-  // 2) Évaluation des règles linéaires rapides
-  const enabledWorkflows = workflows.filter((w) => w.enabled);
-  for (const wf of enabledWorkflows) {
-    let matched = false;
+  // 2) Évaluation des règles linéaires rapides du périmètre du bot
+  for (const row of linearRows) {
+    const wf = row.definition as unknown as WorkflowRule;
+    if (!wf || !Array.isArray(wf.actions)) continue;
 
+    let matched = false;
     if (wf.trigger === 'message_received') {
       matched = true;
     } else if (wf.trigger === 'intent_detected') {
@@ -234,9 +308,7 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
         matched = true;
       }
     } else if (wf.trigger === 'after_hours') {
-      if (isOffline) {
-        matched = true;
-      }
+      if (isOffline) matched = true;
     } else if (wf.trigger === 'page_visited') {
       if (wf.trigger_value && normUrl.includes(wf.trigger_value.toLowerCase().trim())) {
         matched = true;
@@ -246,57 +318,69 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
     if (matched && wf.conditions) {
       if (wf.conditions.keywords && wf.conditions.keywords.length > 0) {
         const hasKw = wf.conditions.keywords.some((kw) => normMsg.includes(kw.toLowerCase().trim()));
-        if (!hasKw && wf.trigger !== 'intent_detected') {
-          matched = false;
-        }
+        if (!hasKw && wf.trigger !== 'intent_detected') matched = false;
       }
-
       if (matched && wf.conditions.url_contains) {
-        if (!normUrl.includes(wf.conditions.url_contains.toLowerCase().trim())) {
-          matched = false;
-        }
+        if (!normUrl.includes(wf.conditions.url_contains.toLowerCase().trim())) matched = false;
       }
-
       if (matched && wf.conditions.is_offline !== undefined) {
-        if (wf.conditions.is_offline !== isOffline) {
-          matched = false;
-        }
+        if (wf.conditions.is_offline !== isOffline) matched = false;
       }
     }
 
     if (matched) {
-      result.matchedRules.push(wf);
-      wf.execution_count = (wf.execution_count || 0) + 1;
-      wf.last_executed_at = nowIso;
-      storeUpdated = true;
+      result.matchedRules.push({ ...wf, id: row.id, name: row.name });
+      const prevWebhooks = webhookUrls.length;
+      let actionsCount = 0;
 
       for (const act of wf.actions) {
         if (act.type === 'send_message' && act.payload && !matchedVisual) {
           result.botReplies.push(act.payload);
+          actionsCount++;
         } else if (act.type === 'add_internal_note' && act.payload) {
           result.internalNotes.push(act.payload);
+          actionsCount++;
         } else if (act.type === 'add_tag' && act.payload) {
           result.tags.push(act.payload);
+          actionsCount++;
         } else if (act.type === 'suggest_call') {
           result.suggestCall = true;
+          actionsCount++;
         } else if (act.type === 'assign_agent' && act.payload) {
           result.assignedAgentId = act.payload;
+          actionsCount++;
         } else if (act.type === 'send_webhook' && act.payload) {
           webhookUrls.push(act.payload);
+          actionsCount++;
         }
       }
+
+      executionsToLog.push({
+        workflowId: row.id,
+        name: row.name,
+        kind: 'linear',
+        triggerType: wf.trigger,
+        outcome: determineOutcome(result, webhookUrls.length > prevWebhooks),
+        actionsCount
+      });
     }
   }
 
-  // Persister les compteurs d'exécution mis à jour sans bloquer en cas d'erreur
-  if (storeUpdated) {
-    store.workflows = workflows;
-    store.visualWorkflows = visualWorkflows;
+  // Enregistrement atomique de chaque exécution (journalisation + compteur) sans race condition
+  for (const exec of executionsToLog) {
     await db
-      .from('bot_settings')
-      .update({ suggestions: store as unknown as Json })
-      .eq('id', 1)
-      .then(() => {}, () => {});
+      .rpc('record_workflow_execution', {
+        p_workflow_id: exec.workflowId,
+        p_workflow_name: exec.name,
+        p_workflow_kind: exec.kind,
+        p_bot_id: ctx.botId,
+        p_brand_id: ctx.brandId,
+        p_conversation_id: ctx.conversationId,
+        p_trigger_type: exec.triggerType,
+        p_outcome: exec.outcome,
+        p_actions_count: exec.actionsCount
+      })
+      .then(() => {}, (err) => console.warn('[workflow-engine] log execution:', err));
   }
 
   // Exécuter les webhooks d'action via safeFetch (anti-SSRF)
@@ -307,6 +391,8 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
       body: JSON.stringify({
         event: 'workflow.action',
         conversationId: ctx.conversationId,
+        botId: ctx.botId,
+        brandId: ctx.brandId,
         visitorMessage: ctx.visitorMessage,
         sourceUrl: ctx.sourceUrl,
         timestamp: nowIso
@@ -317,4 +403,3 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
 
   return result;
 }
-

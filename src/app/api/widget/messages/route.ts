@@ -7,10 +7,12 @@ import { notifyAgents } from '@/lib/notify';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
+import { getBotWithBrand } from '@/lib/multi-brand';
 import { extractAnonymousAuthUserId, loadVisitorMessages } from '@/lib/widget-messages';
 import { signAttachments } from '@/lib/storage';
 import type { Database } from '@/lib/supabase/database.types';
-import type { Attachment, BotSettings, Conversation, VisitorContext } from '@/lib/types';
+import type { Attachment, Conversation, VisitorContext } from '@/lib/types';
 
 type ConvRow = Database['public']['Tables']['conversations']['Row'];
 
@@ -18,15 +20,17 @@ export const maxDuration = 60;
 
 /**
  * POST /api/widget/messages
- * Message du visiteur : crée la conversation si besoin, insère le message,
- * puis lance le moteur bot (statut « bot ») ou notifie les agents.
+ * Message du visiteur : vérifie le contexte signé du bot (`X-Luminae-Context`),
+ * crée la conversation rattachée à `(brand_id, bot_id, site_id)`, insère le message,
+ * exécute les workflows autorisés pour ce bot puis lance le moteur bot cloisonné.
  */
 export async function POST(req: Request) {
   try {
     const authUserId = await extractAnonymousAuthUserId(req);
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, content, context, attachments } = body as {
+    const { token, contextToken, conversationId, content, context, attachments } = body as {
       token?: string;
+      contextToken?: string;
       conversationId?: string;
       content?: string;
       context?: VisitorContext;
@@ -57,21 +61,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
     }
 
-    // Quota AVANT tout travail : cette route déclenche un embedding puis une
-    // complétion Mistral. C'est le point le plus coûteux de la surface publique.
+    // Quota AVANT tout travail coûteux.
     const limited = await enforce(WIDGET_RULES.message, req, token);
     if (limited) return limited;
 
-    const db = supabaseAdmin();
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId: isUuid(conversationId) ? conversationId : null
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
 
-    // Mode Incident avec pause des nouveaux messages : bloque proprement avant
-    // toute création de conversation ou appel IA Mistral lors d'une panne massive.
-    const { data: settingsInc } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-    const incStore =
-      settingsInc?.suggestions && typeof settingsInc.suggestions === 'object' && !Array.isArray(settingsInc.suggestions)
-        ? (settingsInc.suggestions as Record<string, unknown>)
-        : null;
-    const inc = incStore?.incident && typeof incStore.incident === 'object' ? (incStore.incident as Record<string, unknown>) : null;
+    const { ctx } = auth;
+    const bundle = await getBotWithBrand(ctx.botId);
+    if (!bundle || bundle.bot.status !== 'active' || bundle.brand.status !== 'active') {
+      return NextResponse.json({ error: 'Cet assistant est temporairement indisponible.' }, { status: 403 });
+    }
+
+    const inc = bundle.bot.incident_config;
     if (inc?.enabled && inc?.pause_new_messages) {
       const incMsg =
         typeof inc.message === 'string' && inc.message.trim()
@@ -79,48 +89,41 @@ export async function POST(req: Request) {
           : 'Incident en cours : la messagerie est momentanément suspendue pendant le rétablissement du service.';
       return NextResponse.json({ error: incMsg, incident: true }, { status: 503 });
     }
-    // Pas d'auth_user_id dans l'upsert : il écraserait un rattachement existant.
-    // On ne le pose que s'il est vide (voir plus bas).
-    const visitorPayload: Record<string, any> = { token, last_seen_at: new Date().toISOString() };
 
-    let { data: visitor } = await db
+    const db = supabaseAdmin();
+    await db
       .from('visitors')
-      .upsert(visitorPayload, { onConflict: 'token' })
-      .select('*')
-      .single();
-    if (!visitor) {
-      const { data: existing } = await db.from('visitors').select('*').eq('token', token).maybeSingle();
-      visitor = existing;
-    }
-    if (visitor && authUserId && !visitor.auth_user_id) {
-      await db.from('visitors').update({ auth_user_id: authUserId }).eq('id', visitor.id).is('auth_user_id', null);
-      visitor.auth_user_id = authUserId;
-    }
-    if (!visitor) return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 500 });
+      .update({
+        last_seen_at: new Date().toISOString(),
+        ...(authUserId && !ctx.visitor.auth_user_id ? { auth_user_id: authUserId } : {})
+      })
+      .eq('id', ctx.visitorId);
 
-    // Résoudre la conversation : existante et non résolue, sinon nouvelle.
+    // Résoudre la conversation sur CE bot uniquement : existante et non résolue, sinon nouvelle.
     let conv: ConvRow | null = null;
     if (isUuid(conversationId)) {
       const { data } = await db
         .from('conversations')
         .select('*')
         .eq('id', conversationId)
-        .eq('visitor_id', visitor.id)
+        .eq('visitor_id', ctx.visitorId)
+        .eq('bot_id', ctx.botId)
         .maybeSingle();
       if (data && data.status !== 'resolved') conv = data;
     }
+
     if (!conv) {
       const safeContextUrl = parseHttpUrl(context?.url)?.toString() ?? null;
       const base = {
-        visitor_id: visitor.id,
+        visitor_id: ctx.visitorId,
+        brand_id: ctx.brandId,
+        bot_id: ctx.botId,
+        site_id: ctx.siteId,
         source_url: safeContextUrl,
         os: context?.os ?? null,
         browser: context?.browser ?? null,
         device_type: context?.device_type ?? null
       };
-      // Le client peut fournir l'id de la conversation pour s'abonner au canal
-      // Realtime AVANT l'envoi (évite de rater la 1re réponse du bot). On l'utilise
-      // seulement s'il est libre ; en cas de collision on laisse la base générer l'id.
       const desiredId = isUuid(conversationId) ? conversationId : undefined;
       let created: ConvRow | null = null;
       if (desiredId) {
@@ -133,11 +136,14 @@ export async function POST(req: Request) {
       }
       if (!created) return NextResponse.json({ error: 'La conversation n’a pas pu être créée.' }, { status: 500 });
       conv = created;
-      await broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id });
+      await broadcast('inbox:all', 'inbox:update', {
+        conversation_id: conv.id,
+        brand_id: ctx.brandId,
+        bot_id: ctx.botId
+      });
     } else if (context?.url && parseHttpUrl(context.url)) {
       const validatedNewUrl = parseHttpUrl(context.url)!.toString();
       if (conv.source_url !== validatedNewUrl) {
-        // Le visiteur a navigué vers une nouvelle page depuis son dernier message
         await db.from('conversations').update({ source_url: validatedNewUrl, updated_at: new Date().toISOString() }).eq('id', conv.id);
         conv.source_url = validatedNewUrl;
 
@@ -159,7 +165,6 @@ export async function POST(req: Request) {
       }
     }
 
-    // Insérer le message visiteur.
     const { data: msg, error: msgErr } = await db
       .from('messages')
       .insert({ conversation_id: conv.id, sender: 'visitor', content: text })
@@ -167,7 +172,6 @@ export async function POST(req: Request) {
       .single();
     if (msgErr) throw new Error(msgErr.message);
 
-    // Si la conversation était en snooze, la réponse du correspondant la réveille immédiatement.
     if ((conv as any).snoozed_until) {
       await db
         .from('conversations')
@@ -176,7 +180,6 @@ export async function POST(req: Request) {
       (conv as any).snoozed_until = null;
     }
 
-    // Rattacher les pièces jointes préalablement téléversées pour cette conversation.
     let signedMsgAttachments: (Attachment & { url: string | null })[] = [];
     const safePrefix = `conversations/${conv.id}/`;
     const validAtts = pendingAttachments.filter((a) => a.storage_path.startsWith(safePrefix));
@@ -200,27 +203,26 @@ export async function POST(req: Request) {
 
     await broadcast(`conv:${conv.id}`, 'message:new', { ...msg, attachments: signedMsgAttachments });
     await broadcast(`conv:${conv.id}`, 'conversation:update', { id: conv.id, status: conv.status });
+    await broadcast('inbox:all', 'inbox:update', {
+      conversation_id: conv.id,
+      brand_id: ctx.brandId,
+      bot_id: ctx.botId
+    });
 
-    // Tout message du visiteur rafraîchit la boîte de réception. L'ancienne
-    // version ne le faisait que pour les conversations déjà escaladées : le
-    // compteur de non-lus (migration 0012) et le dernier message ne bougeaient
-    // donc pas en direct pendant la phase bot.
-    await broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id });
-
-    // Exécution des workflows intelligents (tagging, notes internes, auto-réponses, assignation)
+    // Workflows intelligents cloisonnés par bot
     let workflowAnswered = false;
     let wfSuggestCall = false;
     try {
       const wfResult = await evaluateWorkflows({
         conversationId: conv.id,
+        botId: ctx.botId,
+        brandId: ctx.brandId,
         visitorMessage: text,
-        sourceUrl: conv.source_url,
+        sourceUrl: conv.source_url
       });
 
       wfSuggestCall = Boolean(wfResult.suggestCall);
 
-      // 1-2. Notes internes et tags : un seul insert, puis diffusion `note:new`
-      // sur le canal isolé `conv:internal:${conv.id}` (SEC-C01).
       const noteContents = [
         ...wfResult.internalNotes,
         ...wfResult.tags.map((tag) => `🏷️ Tag automatique : ${tag}`)
@@ -229,10 +231,10 @@ export async function POST(req: Request) {
         const { data: notes } = await db
           .from('messages')
           .insert(
-            noteContents.map((content) => ({
+            noteContents.map((noteText) => ({
               conversation_id: conv.id,
               sender: 'system' as const,
-              content,
+              content: noteText,
               internal_note: true
             }))
           )
@@ -240,7 +242,6 @@ export async function POST(req: Request) {
         for (const n of notes ?? []) await broadcast(`conv:internal:${conv.id}`, 'note:new', n);
       }
 
-      // 3. Réponses automatiques du workflow (linéaire ou Studio visuel)
       if (wfResult.botReplies.length > 0 && conv.status === 'bot') {
         const { data: botMsgs } = await db
           .from('messages')
@@ -258,7 +259,6 @@ export async function POST(req: Request) {
         workflowAnswered = true;
       }
 
-      // 4. Assignation automatique d'un agent ou escalade si configuré dans le workflow
       if (wfResult.assignedAgentId) {
         if (isUuid(wfResult.assignedAgentId)) {
           await db.from('conversations').update({
@@ -277,10 +277,7 @@ export async function POST(req: Request) {
           conv.status = 'assigned';
           conv.assigned_agent_id = wfResult.assignedAgentId;
         } else if (conv.status === 'bot') {
-          // Délègue à escalateConversation() pour bénéficier des horaires, du routage,
-          // des alertes Slack/Webhooks et du résumé IA proactif.
-          const { data: botSettingsRow } = await db.from('bot_settings').select('*').eq('id', 1).maybeSingle();
-          await escalateConversation(conv as unknown as Conversation, botSettingsRow as BotSettings, 'explicit');
+          await escalateConversation(conv as unknown as Conversation, bundle.normalizedSettings, 'explicit');
           const { data: postEsc } = await db
             .from('conversations')
             .select('status, assigned_agent_id')
@@ -307,9 +304,6 @@ export async function POST(req: Request) {
     }
 
     if (conv.status === 'bot' && !workflowAnswered) {
-      // Le moteur bot répond (ou escalade). Réponse et statut arrivent au widget
-      // via Realtime (il est déjà abonné grâce à l'id fourni). Une panne du bot ne
-      // doit PAS renvoyer 500 : le message visiteur est déjà enregistré et diffusé.
       try {
         await runBotPipeline(conv.id, text);
       } catch (botErr) {
@@ -317,17 +311,16 @@ export async function POST(req: Request) {
         await broadcast(`conv:${conv.id}`, 'typing', { from: 'bot', on: false });
       }
     } else if (conv.status !== 'bot' && conv.status !== 'resolved') {
-      // Déjà escaladée : notifier l'agent assigné ou toute l'équipe.
       await notifyAgents({
         type: 'new_message',
         title: 'Nouveau message du visiteur',
         body: text.slice(0, 140),
         conversationId: conv.id,
+        brandId: ctx.brandId,
         onlyAgentId: conv.status === 'assigned' ? conv.assigned_agent_id ?? undefined : undefined
       });
     }
 
-    // Statut à jour (l'escalade a pu passer la conversation en « waiting »).
     const [{ data: fresh }, latestMsgs] = await Promise.all([
       db.from('conversations').select('id, status').eq('id', conv.id).single(),
       loadVisitorMessages(conv.id)

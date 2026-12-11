@@ -21,8 +21,9 @@ const PROVIDER_ICON: Record<AiProviderId, IconName> = {
   disabled: 'shield'
 };
 
-export function AiProviderPanel() {
+export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
   const [loading, setLoading] = useState(true);
+  const [hasOverride, setHasOverride] = useState(false);
   const [provider, setProvider] = useState<AiProviderId>('mistral');
   const [model, setModel] = useState(AI_PROVIDER_PRESETS.mistral.defaultModel);
   const [baseUrl, setBaseUrl] = useState(AI_PROVIDER_PRESETS.mistral.defaultBaseUrl);
@@ -47,15 +48,18 @@ export function AiProviderPanel() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     (async () => {
       try {
-        const res = await fetch('/api/admin/ai-provider', { cache: 'no-store' });
+        const qs = botId ? `?botId=${encodeURIComponent(botId)}` : '';
+        const res = await fetch(`/api/admin/ai-provider${qs}`, { cache: 'no-store' });
         if (!res.ok || cancelled) return;
         const j = await res.json().catch(() => ({}));
         if (cancelled) return;
         const p: AiProviderId = AI_PROVIDER_IDS.includes(j.provider) ? j.provider : 'mistral';
         setProvider(p);
         setSavedProvider(p);
+        setHasOverride(Boolean(j.has_override));
         setModel(j.model || AI_PROVIDER_PRESETS[p].defaultModel);
         setBaseUrl(j.base_url || AI_PROVIDER_PRESETS[p].defaultBaseUrl);
         setDisableMistral(Boolean(j.disable_mistral));
@@ -69,7 +73,7 @@ export function AiProviderPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [botId]);
 
   function selectProvider(next: AiProviderId) {
     const nextPreset = AI_PROVIDER_PRESETS[next];
@@ -89,6 +93,7 @@ export function AiProviderPanel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(botId ? { botId } : {}),
           provider,
           model,
           base_url: baseUrl,
@@ -116,7 +121,7 @@ export function AiProviderPanel() {
     }
   }
 
-  async function saveConfig(clearKey = false) {
+  async function saveConfig(clearKey = false, useOrgDefault = false) {
     setSaving(true);
     setNotice(null);
     try {
@@ -124,6 +129,8 @@ export function AiProviderPanel() {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(botId ? { botId } : {}),
+          ...(useOrgDefault ? { use_org_default: true } : {}),
           provider,
           model,
           base_url: baseUrl,
@@ -137,14 +144,16 @@ export function AiProviderPanel() {
       if (!res.ok) {
         setNotice({ kind: 'error', text: j.error || 'Échec de l’enregistrement.' });
       } else {
+        setHasOverride(Boolean(j.has_override));
         setHasSavedKey(Boolean(j.has_api_key));
         setMaskedKey(j.api_key_masked || '');
         setSavedProvider(AI_PROVIDER_IDS.includes(j.provider) ? j.provider : provider);
         setApiKeyInput('');
         setNotice({
           kind: 'ok',
-          text:
-            provider === 'disabled'
+          text: useOrgDefault
+            ? 'Cet assistant utilise désormais le moteur IA par défaut de l’organisation.'
+            : provider === 'disabled'
               ? 'Moteur IA désactivé : seules vos règles et le transfert conseiller sont actifs.'
               : `Moteur IA mis à jour : ${preset.shortLabel}${j.model ? ` (${j.model})` : ''}.`
         });
@@ -163,11 +172,22 @@ export function AiProviderPanel() {
   return (
     <div className="max-w-4xl space-y-4">
       <Card className="space-y-3 p-5">
-        <div>
-          <h3 className="text-sm font-semibold text-ink">Fournisseur IA</h3>
-          <p className="mt-0.5 text-xs text-ink-500">
-            Gardez Mistral par défaut, branchez votre propre clé API, ou désactivez l’IA.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Fournisseur IA</h3>
+            <p className="mt-0.5 text-xs text-ink-500">
+              {botId
+                ? hasOverride
+                  ? 'Cet assistant utilise une configuration IA dédiée.'
+                  : 'Hérite actuellement du moteur IA par défaut de l’organisation.'
+                : 'Gardez Mistral par défaut, branchez votre propre clé API, ou désactivez l’IA.'}
+            </p>
+          </div>
+          {botId && hasOverride && (
+            <Button size="sm" variant="ghost" onClick={() => saveConfig(false, true)} disabled={saving}>
+              Revenir au réglage global
+            </Button>
+          )}
         </div>
 
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">

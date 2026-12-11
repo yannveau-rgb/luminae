@@ -19,6 +19,8 @@ import {
   sanitizeCustomMetadata,
   type ProfileConfig
 } from '@/lib/profiles';
+import { getBotWithBrand, getDefaultBot } from '@/lib/multi-brand';
+import { isUuid } from '@/lib/utils';
 import type { BotSettings, Message } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -38,6 +40,7 @@ export const maxDuration = 30;
  */
 
 interface TestBody {
+  botId?: unknown;
   question?: unknown;
   draft?: unknown;
   history?: unknown;
@@ -103,18 +106,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Posez une question (500 caractères maximum).' }, { status: 400 });
     }
 
-    const db = supabaseAdmin();
-    const { data: row, error } = await db.from('bot_settings').select('*').eq('id', 1).maybeSingle();
-    if (error || !row) {
+    const reqBotId = typeof body.botId === 'string' && isUuid(body.botId) ? body.botId : null;
+    const bundle = reqBotId ? await getBotWithBrand(reqBotId) : await getDefaultBot();
+    if (!bundle) {
       return NextResponse.json(
-        { error: 'Réglages de l’agent introuvables : le jeu de données initial n’a pas été exécuté.' },
+        { error: 'Réglages de l’assistant introuvables.' },
         { status: 404 }
       );
     }
 
-    const savedSettings = normalizeBotSettings(row as unknown as Record<string, unknown>);
-
-    const used = body.draft ? 'draft' : 'saved';
+    const savedSettings = bundle.normalizedSettings;
     const settings = body.draft ? applyDraft(savedSettings, body.draft) : savedSettings;
 
     // Historique de test optionnel, borné aux 8 derniers échanges.
@@ -127,7 +128,7 @@ export async function POST(req: Request) {
 
     const startedAt = Date.now();
     const profileKey = normalizeProfileKey(body.profileKey);
-    const savedProfiles = resolveProfilesMap((row as Record<string, unknown>).suggestions);
+    const savedProfiles = resolveProfilesMap({ profiles: bundle.bot.profiles_config });
     const activeProfile: ProfileConfig =
       body.draftProfile && typeof body.draftProfile === 'object'
         ? { ...savedProfiles[profileKey], ...(body.draftProfile as Partial<ProfileConfig>), key: profileKey }
@@ -149,7 +150,9 @@ export async function POST(req: Request) {
 
     const base = {
       used: body.draft || body.draftProfile ? 'draft' : 'saved',
-      settingsUpdatedAt: (row as { updated_at?: string }).updated_at ?? null,
+      settingsUpdatedAt: bundle.bot.updated_at ?? null,
+      botId: bundle.bot.id,
+      brandId: bundle.brand.id,
       model: CHAT_MODEL,
       historyLength: history.length,
       profile: { key: profileKey, label: profileMeta.label, emoji: profileMeta.emoji }
@@ -223,7 +226,7 @@ export async function POST(req: Request) {
       });
     }
 
-    const aiProviderCfg = await getActiveAiProviderConfig();
+    const aiProviderCfg = await getActiveAiProviderConfig(bundle.bot.id);
     if (aiProviderCfg.provider === 'disabled') {
       return NextResponse.json({
         ...base,
@@ -250,7 +253,7 @@ export async function POST(req: Request) {
 
     // 1) Demande explicite d'un humain — même règle que le moteur.
     if (wantsHumanAgent(question)) {
-      const availability = await teamAvailability().catch(() => null);
+      const availability = await teamAvailability(bundle.brand.id).catch(() => null);
       return NextResponse.json({
         ...base,
         ok: true,
@@ -288,7 +291,7 @@ export async function POST(req: Request) {
       });
     }
 
-    // 3) RAG cloisonné par profil — mêmes paramètres que la production.
+    // 3) RAG cloisonné par bot et par profil — mêmes paramètres que la production.
     let articles;
     try {
       articles = await retrieveContext(
@@ -300,11 +303,11 @@ export async function POST(req: Request) {
           device_type: deviceCtx.device
         },
         settings,
-        activeProfile.allowedAudiences
+        { botId: bundle.bot.id, allowedAudiences: activeProfile.allowedAudiences }
       );
     } catch (err) {
       console.error('[agent-test] RAG indisponible', err);
-      const availability = await teamAvailability().catch(() => null);
+      const availability = await teamAvailability(bundle.brand.id).catch(() => null);
       return NextResponse.json({
         ...base,
         ok: true,
@@ -329,7 +332,7 @@ export async function POST(req: Request) {
     }));
 
     if (articles.length === 0) {
-      const availability = await teamAvailability().catch(() => null);
+      const availability = await teamAvailability(bundle.brand.id).catch(() => null);
       return NextResponse.json({
         ...base,
         ok: true,
@@ -362,7 +365,7 @@ export async function POST(req: Request) {
           visitorName,
           customContext
         }),
-        { temperature: 0.35, maxTokens: 600 }
+        { temperature: 0.35, maxTokens: 600, botId: bundle.bot.id }
       );
     } catch (err) {
       console.error('[agent-test] complétion indisponible', err);
@@ -379,7 +382,7 @@ export async function POST(req: Request) {
     }
 
     if (!answer || answer.includes(NO_ANSWER)) {
-      const availability = await teamAvailability().catch(() => null);
+      const availability = await teamAvailability(bundle.brand.id).catch(() => null);
       return NextResponse.json({
         ...base,
         ok: true,

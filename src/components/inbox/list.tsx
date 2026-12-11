@@ -30,6 +30,11 @@ export type FilterSegment = 'all' | 'mine' | 'waiting' | 'bot' | 'resolved';
 
 export interface ListItem {
   id: string;
+  brand_id?: string | null;
+  brand_name?: string | null;
+  brand_color?: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
   ticket_number?: number | null;
   status: ConversationStatus;
   priority?: ConversationPriority;
@@ -402,6 +407,18 @@ export function ConversationRow({
 
             <span className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
               <StatusBadge status={item.status} />
+              {(item.brand_name || item.bot_name) && (
+                <span className="inline-flex h-5 max-w-[165px] items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[10px] font-medium text-ink-600">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: item.brand_color || '#0B7A6E' }}
+                    aria-hidden
+                  />
+                  <span className="truncate">
+                    {[item.brand_name, item.bot_name].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+              )}
               {item.visitor_profile && normalizeProfileKey(item.visitor_profile) !== 'visiteur' && (
                 <span
                   className={cn(

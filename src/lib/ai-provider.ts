@@ -203,27 +203,83 @@ export function normalizeAiProviderConfig(raw: unknown): AiProviderConfig {
   };
 }
 
-let cachedConfig: { value: AiProviderConfig; expiresAt: number } | null = null;
+const cachedByKey = new Map<string, { value: AiProviderConfig; expiresAt: number }>();
 
-export function invalidateAiProviderCache(): void {
-  cachedConfig = null;
+export function invalidateAiProviderCache(botId?: string): void {
+  if (botId) {
+    cachedByKey.delete(botId);
+  } else {
+    cachedByKey.clear();
+  }
 }
 
-/** Charge la configuration IA active depuis `bot_settings.suggestions.ai_provider` (cache 15s). */
-export async function getActiveAiProviderConfig(): Promise<AiProviderConfig> {
+/**
+ * Charge la configuration IA active :
+ *  - si `botId` est fourni et possède une surcharge (`bots.ai_provider_override`), utilise celle-ci ;
+ *  - sinon utilise le moteur par défaut de l'organisation (`organizations.settings.ai_provider`),
+ *    avec repli sur `bot_settings` si l'organisation n'est pas encore initialisée.
+ */
+export async function getActiveAiProviderConfig(botId?: string): Promise<AiProviderConfig> {
+  const cacheKey = botId || '__org__';
   const now = Date.now();
-  if (cachedConfig && cachedConfig.expiresAt > now) {
-    return cachedConfig.value;
+  const hit = cachedByKey.get(cacheKey);
+  if (hit && hit.expiresAt > now) {
+    return hit.value;
   }
   try {
     const db = supabaseAdmin();
+    if (botId) {
+      const { data: botRow } = await db
+        .from('bots')
+        .select('ai_provider_override, organization_id')
+        .eq('id', botId)
+        .maybeSingle();
+      if (botRow?.ai_provider_override && typeof botRow.ai_provider_override === 'object') {
+        const cfg = normalizeAiProviderConfig(botRow.ai_provider_override);
+        cachedByKey.set(cacheKey, { value: cfg, expiresAt: now + 15_000 });
+        return cfg;
+      }
+      if (botRow?.organization_id) {
+        const { data: orgRow } = await db
+          .from('organizations')
+          .select('settings')
+          .eq('id', botRow.organization_id)
+          .maybeSingle();
+        const orgStore =
+          orgRow?.settings && typeof orgRow.settings === 'object' && !Array.isArray(orgRow.settings)
+            ? (orgRow.settings as Record<string, unknown>)
+            : {};
+        if (orgStore.ai_provider) {
+          const cfg = normalizeAiProviderConfig(orgStore.ai_provider);
+          cachedByKey.set(cacheKey, { value: cfg, expiresAt: now + 15_000 });
+          return cfg;
+        }
+      }
+    }
+
+    const { data: org } = await db
+      .from('organizations')
+      .select('settings')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    const orgSettings =
+      org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : null;
+    if (orgSettings?.ai_provider) {
+      const cfg = normalizeAiProviderConfig(orgSettings.ai_provider);
+      cachedByKey.set(cacheKey, { value: cfg, expiresAt: now + 15_000 });
+      return cfg;
+    }
+
     const { data } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
     const store =
       data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
         ? (data.suggestions as Record<string, unknown>)
         : {};
     const cfg = normalizeAiProviderConfig(store.ai_provider);
-    cachedConfig = { value: cfg, expiresAt: now + 15_000 };
+    cachedByKey.set(cacheKey, { value: cfg, expiresAt: now + 15_000 });
     return cfg;
   } catch {
     return { ...DEFAULT_AI_PROVIDER };

@@ -4,20 +4,16 @@ import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { safeFetch } from '@/lib/ssrf';
 import { enforce } from '@/lib/rate-limit';
-import { escapeIlikePattern } from '@/lib/utils';
+import { escapeIlikePattern, isUuid } from '@/lib/utils';
+import { isOriginAllowed } from '@/lib/widget-context-pure';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 15;
 
 /**
  * POST /api/admin/verify-install
- * Vérifie de façon rigoureuse et non factice la réalité de l'installation du widget :
- * 1. Authentification stricte requise (administrateur uniquement, SEC-1)
- * 2. Limitation de débit pour éviter les abus de sonde
- * 3. Tente de contacter l'URL fournie par le client avec protection anti-SSRF stricte (safeFetch)
- * 4. Vérifie la présence de la balise <script ... embed.js ...>
- * 5. Vérifie si le domaine hôte est couvert par WIDGET_ALLOWED_ORIGINS ou les réglages
- * 6. Contrôle si des sessions récentes ont été enregistrées pour cette URL (avec motif ILIKE échappé)
+ * Vérifie la réalité de l'installation du widget sur une URL cible (et si `siteId` est
+ * fourni, vérifie la présence de sa `public_key` et l'autorisation dans `brand_sites.allowed_origins`).
  */
 export async function POST(req: Request) {
   if (origineEtrangere(req)) {
@@ -34,12 +30,12 @@ export async function POST(req: Request) {
       return NextResponse.json({ success: false, error: 'Accès réservé aux administrateurs.' }, { status: 403 });
     }
 
-    // Quota : 15 vérifications / 5 min par administrateur
     const rateLimitBlocked = await enforce({ action: 'verify_install', limit: 15, windowSeconds: 300 }, req, agent.id);
     if (rateLimitBlocked) return rateLimitBlocked;
 
     const body = await req.json().catch(() => ({}));
     const siteUrl = (body.url ?? '').toString().trim();
+    const siteId = typeof body.siteId === 'string' && isUuid(body.siteId) ? body.siteId : null;
 
     if (!siteUrl || !/^https?:\/\//i.test(siteUrl)) {
       return NextResponse.json({
@@ -61,38 +57,29 @@ export async function POST(req: Request) {
     const targetHost = parsedTarget.hostname.toLowerCase();
     const db = supabaseAdmin();
 
-    // 1. Contrôle des domaines autorisés
-    const envOrigins = (process.env.WIDGET_ALLOWED_ORIGINS || '')
-      .split(',')
-      .map((d) => d.trim().toLowerCase())
-      .filter(Boolean);
+    const siteRow = siteId
+      ? (await db.from('brand_sites').select('*').eq('id', siteId).maybeSingle()).data
+      : null;
 
-    const { data: sRow } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-    const store = (sRow?.suggestions && typeof sRow.suggestions === 'object' && !Array.isArray(sRow.suggestions))
-      ? (sRow.suggestions as Record<string, unknown>)
-      : {};
-    const securitySettings = (store.security ?? {}) as Record<string, unknown>;
-    const customAllowed = (typeof securitySettings.allowed_domains === 'string' ? securitySettings.allowed_domains : '')
-      .split(',')
-      .map((d) => d.trim().toLowerCase())
-      .filter(Boolean);
+    const isDomainAllowed = siteRow
+      ? isOriginAllowed(parsedTarget.origin, siteRow.allowed_origins ?? [])
+      : true;
 
-    const isWildcard = envOrigins.includes('*') || customAllowed.includes('*') || (envOrigins.length === 0 && customAllowed.length === 0);
-    const isDomainAllowed = isWildcard || envOrigins.includes(targetHost) || customAllowed.includes(targetHost);
-
-    // 2. Recherche si des visites récentes portent cette URL (motif ILIKE échappé contre injection SQL)
     const escapedHost = escapeIlikePattern(targetHost);
-    const { data: recentSessions } = await db
+    let sessionQuery = db
       .from('conversations')
       .select('id, created_at, source_url')
       .ilike('source_url', `%${escapedHost}%`)
       .order('created_at', { ascending: false })
       .limit(1);
-
+    if (siteRow) {
+      sessionQuery = sessionQuery.eq('bot_id', siteRow.bot_id);
+    }
+    const { data: recentSessions } = await sessionQuery;
     const hasTrafficRecord = (recentSessions ?? []).length > 0;
 
-    // 3. Scan HTTP en direct du site web client avec protection anti-SSRF (safeFetch)
     let htmlFoundScript = false;
+    let htmlFoundKey = false;
     let fetchError: string | null = null;
     let httpStatus = 0;
 
@@ -114,13 +101,16 @@ export async function POST(req: Request) {
           html.includes('luminae-frame') ||
           html.includes('data-luminae-src') ||
           html.includes('luminae-launcher');
+        htmlFoundKey = siteRow ? html.includes(siteRow.public_key) : true;
       }
     } catch (err: unknown) {
       fetchError = err instanceof Error ? err.message : 'Impossible de joindre le site en toute sécurité';
     }
 
-    // Diagnostic final
-    const verified = htmlFoundScript || hasTrafficRecord;
+    const verified = (htmlFoundScript && htmlFoundKey) || hasTrafficRecord;
+    if (verified && siteRow) {
+      await db.from('brand_sites').update({ verified_at: new Date().toISOString() }).eq('id', siteRow.id);
+    }
 
     return NextResponse.json({
       success: true,
@@ -129,12 +119,15 @@ export async function POST(req: Request) {
       targetHost,
       httpStatus,
       htmlFoundScript,
+      htmlFoundKey,
       hasTrafficRecord,
       isDomainAllowed,
       fetchError,
       message: verified
         ? '🎉 Le widget Luminae a été détecté et validé avec succès sur votre site !'
-        : 'Le script Luminae n’a pas pu être détecté sur cette page. Vérifiez son placement avant la balise </body>.'
+        : htmlFoundScript && !htmlFoundKey
+          ? 'Le script embed.js est présent, mais la clé data-luminae-key de ce site n’a pas été détectée.'
+          : 'Le script Luminae n’a pas pu être détecté sur cette page. Vérifiez son placement avant la balise </body>.'
     });
   } catch (err: unknown) {
     console.error('[verify-install]', err);

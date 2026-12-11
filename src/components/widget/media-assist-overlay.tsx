@@ -12,6 +12,7 @@
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
 import { cn } from '@/lib/utils';
+import { widgetFetch } from '@/lib/widget-client';
 
 type PermState = 'granted' | 'denied' | 'prompt' | 'unknown';
 
@@ -144,7 +145,7 @@ export function MediaAssistOverlay({
   const notifyDeclined = useCallback(
     (kind: 'media' | 'speed') => {
       if (!conversationId) return;
-      fetch('/api/widget/media-report', {
+      widgetFetch('/api/widget/media-report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: tokenRef.current, conversationId, declined: kind })
@@ -176,7 +177,7 @@ export function MediaAssistOverlay({
     if (!conversationId || !speedResult || sendingSpeed) return;
     setSendingSpeed(true);
     try {
-      const rep = await fetch('/api/widget/media-report', {
+      const rep = await widgetFetch('/api/widget/media-report', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -378,7 +379,7 @@ export function MediaAssistOverlay({
         const camIdx = Math.max(0, camList.findIndex((c) => c.deviceId === selectedCam));
         const activeMicLabel = override?.activeMic ?? micLabels[micIdx] ?? '';
         const activeCamLabel = override?.activeCam ?? camLabels[camIdx] ?? '';
-        const res = await fetch('/api/widget/media-report', {
+        const res = await widgetFetch('/api/widget/media-report', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

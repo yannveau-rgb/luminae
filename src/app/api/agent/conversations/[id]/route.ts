@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertBrandAccess, AuthError, requireAgent } from '@/lib/auth';
+import { getBotWithBrand } from '@/lib/multi-brand';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { origineEtrangere } from '@/lib/csrf';
@@ -47,7 +48,7 @@ async function maybeSummarize(conv: Conversation, forceRefresh = false): Promise
   try {
     const summary = await chatCompletion(
       buildSummaryMessages(msgs as Pick<Message, 'sender' | 'content' | 'internal_note'>[], context),
-      { temperature: 0.2, maxTokens: 240 }
+      { temperature: 0.2, maxTokens: 240, botId: (conv as any).bot_id }
     );
     return summary?.trim() || null;
   } catch (err) {
@@ -63,13 +64,16 @@ async function maybeSummarize(conv: Conversation, forceRefresh = false): Promise
  */
 export async function GET(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    await requireAgent();
+    const agent = await requireAgent();
     const db = supabaseAdmin();
 
     const { data: conv } = await db.from('conversations').select('*').eq('id', (await params).id).maybeSingle();
     if (!conv) {
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
+    await assertBrandAccess(agent, conv.brand_id);
+
+    const botBundle = await getBotWithBrand(conv.bot_id).catch(() => null);
 
     // Colonnes de contact ajoutées par la migration 0017. Repli sur les champs
     // historiques si elle n'est pas encore appliquée : la fiche visiteur reste
@@ -184,6 +188,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
 
     return NextResponse.json({
       conversation: conv,
+      brand: botBundle ? { id: botBundle.brand.id, name: botBundle.brand.name, primary_color: botBundle.brand.primary_color } : null,
+      bot: botBundle ? { id: botBundle.bot.id, name: botBundle.bot.name, display_name: botBundle.bot.display_name } : null,
       visitor,
       messages,
       feedback,
@@ -236,6 +242,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (!conv) {
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
+    await assertBrandAccess(agent, conv.brand_id);
 
     const now = new Date().toISOString();
     const actorName = agent.full_name || agent.email;
@@ -288,12 +295,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         .eq('internal_note', false)
         .is('deleted_at', null)
         .order('created_at', { ascending: true });
+      const botBundle = await getBotWithBrand(conv.bot_id).catch(() => null);
       const result = await sendTranscriptEmail({
         to: vis.email,
         visitorName: vis.display_name,
         ticketNumber: conv.ticket_number,
         conversationId: conv.id,
-        messages: pubMsgs ?? []
+        messages: pubMsgs ?? [],
+        brandName: botBundle?.brand.name
       });
       if (!result.sent) {
         return NextResponse.json(
@@ -316,14 +325,20 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       }
       const targetRes = await db
         .from('conversations')
-        .select('id, visitor_id, ticket_number, merged_into_id')
+        .select('id, brand_id, visitor_id, ticket_number, merged_into_id')
         .eq('id', target_conversation_id)
         .maybeSingle();
       const target = targetRes.error
-        ? (await db.from('conversations').select('id, visitor_id').eq('id', target_conversation_id).maybeSingle()).data
+        ? (await db.from('conversations').select('id, brand_id, visitor_id').eq('id', target_conversation_id).maybeSingle()).data
         : targetRes.data;
       if (!target) {
         return NextResponse.json({ error: 'Conversation cible introuvable.' }, { status: 404 });
+      }
+      if (target.brand_id !== conv.brand_id) {
+        return NextResponse.json(
+          { error: 'Fusion impossible entre deux marques distinctes.' },
+          { status: 403 }
+        );
       }
       if (target.visitor_id !== conv.visitor_id || ('merged_into_id' in target && target.merged_into_id)) {
         return NextResponse.json(
@@ -447,7 +462,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
               },
               { role: 'user', content: asData(joined) }
             ],
-            { temperature: 0, maxTokens: 30 }
+            { temperature: 0, maxTokens: 30, botId: conv.bot_id }
           );
           const parsed = sanitizeTags(aiRaw.split(/[,;\n]+/));
           if (parsed.length > 0) autoTags = parsed.slice(0, 3);
@@ -491,12 +506,14 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
           .eq('internal_note', false)
           .is('deleted_at', null)
           .order('created_at', { ascending: true });
+        const botBundle = await getBotWithBrand(fresh.bot_id).catch(() => null);
         sendTranscriptEmail({
           to: vis.email,
           visitorName: vis.display_name,
           ticketNumber: fresh.ticket_number,
           conversationId: fresh.id,
-          messages: pubMsgs ?? []
+          messages: pubMsgs ?? [],
+          brandName: botBundle?.brand.name
         }).catch(() => {});
       }
     }
@@ -522,7 +539,8 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
         title: 'Conversation assignée',
         body: `${agent.full_name ?? 'Un agent'} vous a assigné une conversation.`,
         conversationId: fresh.id,
-        onlyAgentId: fresh.assigned_agent_id
+        onlyAgentId: fresh.assigned_agent_id,
+        brandId: fresh.brand_id
       });
     }
 

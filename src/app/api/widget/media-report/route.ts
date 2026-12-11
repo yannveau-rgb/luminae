@@ -3,6 +3,7 @@ import { broadcast } from '@/lib/broadcast';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
 
 function cleanList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -21,8 +22,9 @@ function cleanList(raw: unknown): string[] {
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, report, speedTest, declined } = body as {
+    const { token, contextToken, conversationId, report, speedTest, declined } = body as {
       token?: string;
+      contextToken?: string;
       conversationId?: string;
       /** Le visiteur a refusé un test : seule une note interne est créée. */
       declined?: 'media' | 'speed' | 'diagnostic';
@@ -54,15 +56,21 @@ export async function POST(req: Request) {
     const limited = await enforce(WIDGET_RULES.diagnostic, req, token);
     if (limited) return limited;
 
-    const db = supabaseAdmin();
-    const [{ data: visitor }, { data: conv }] = await Promise.all([
-      db.from('visitors').select('id').eq('token', token).maybeSingle(),
-      db.from('conversations').select('id, visitor_id').eq('id', conversationId).maybeSingle()
-    ]);
-
-    if (!visitor || !conv || conv.visitor_id !== visitor.id) {
-      return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId,
+      requireExistingConversation: true
+    });
+    if (!auth.ok || !auth.conversation) {
+      return NextResponse.json(
+        { error: auth.ok ? 'Conversation introuvable.' : auth.error },
+        { status: auth.ok ? 404 : auth.status }
+      );
     }
+    const db = supabaseAdmin();
+    const conv = auth.conversation;
 
     const lines: string[] = [];
 

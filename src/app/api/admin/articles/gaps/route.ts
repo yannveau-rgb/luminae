@@ -7,6 +7,7 @@ import { lexicalOverlapScore } from '@/lib/rag-hybrid';
 import { classifyConversationIntent } from '@/lib/intent-classifier';
 import { chatCompletion } from '@/lib/mistral';
 import { asData } from '@/lib/ai-prompts';
+import { isUuid } from '@/lib/utils';
 
 export const maxDuration = 60;
 
@@ -24,11 +25,10 @@ export interface KnowledgeGapItem {
 }
 
 /**
- * GET /api/admin/articles/gaps
- * Identifie automatiquement les « Knowledge Gaps » (questions visiteurs ayant provoqué
- * une escalade vers un agent ou un vote 👎 et peu couvertes par la base actuelle).
+ * GET /api/admin/articles/gaps?brandId=&botId=
+ * Identifie les « Knowledge Gaps » (escalades / votes négatifs) filtrés par marque ou bot.
  */
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await requireAdmin();
   } catch (err) {
@@ -39,30 +39,55 @@ export async function GET() {
   }
 
   const db = supabaseAdmin();
+  const { searchParams } = new URL(req.url);
+  const brandId = searchParams.get('brandId');
+  const botId = searchParams.get('botId');
+  const filterBot = botId && isUuid(botId) ? botId : null;
+  const filterBrand = !filterBot && brandId && isUuid(brandId) ? brandId : null;
 
-  const [{ data: articles }, { data: escalatedConvs }, { data: downVotes }] = await Promise.all([
-    db.from('articles').select('id, title, content, category, tags').limit(300),
-    db
-      .from('conversations')
-      .select('id, escalated_at, created_at')
-      .not('escalated_at', 'is', null)
-      .order('escalated_at', { ascending: false })
-      .limit(60),
+  let targetBotIds: string[] = [];
+  if (filterBot) {
+    targetBotIds = [filterBot];
+  } else if (filterBrand) {
+    const { data: brandBots } = await db.from('bots').select('id').eq('brand_id', filterBrand);
+    targetBotIds = (brandBots ?? []).map((b) => b.id);
+  }
+
+  let convQuery = db
+    .from('conversations')
+    .select('id, escalated_at, created_at')
+    .not('escalated_at', 'is', null)
+    .order('escalated_at', { ascending: false })
+    .limit(60);
+  if (filterBot) convQuery = convQuery.eq('bot_id', filterBot);
+  else if (filterBrand) convQuery = convQuery.eq('brand_id', filterBrand);
+
+  const [{ data: rawArticles }, { data: articleLinks }, { data: escalatedConvs }, { data: downVotes }] = await Promise.all([
+    db.from('articles').select('id, title, content, category, tags, scope').limit(300),
+    targetBotIds.length > 0
+      ? db.from('article_bots').select('article_id').in('bot_id', targetBotIds)
+      : Promise.resolve({ data: null as Array<{ article_id: string }> | null }),
+    convQuery,
     db
       .from('message_feedback')
       .select('message_id, created_at')
       .eq('value', 'down')
       .order('created_at', { ascending: false })
-      .limit(40)
+      .limit(60)
   ]);
 
-  const kbList = (articles ?? []) as Array<{
+  const allowedArticleIds = articleLinks ? new Set(articleLinks.map((l) => l.article_id)) : null;
+  const kbList = ((rawArticles ?? []) as Array<{
     id: string;
     title: string;
     content: string;
     category: string;
     tags: string[];
-  }>;
+    scope?: string;
+  }>).filter((art) => {
+    if (!filterBot && !filterBrand) return true;
+    return art.scope === 'global' || (allowedArticleIds ? allowedArticleIds.has(art.id) : false);
+  });
 
   const convIds = (escalatedConvs ?? []).map((c: any) => c.id);
   let visitorMessages: Array<{ conversation_id: string; content: string; created_at: string }> = [];
@@ -80,7 +105,6 @@ export async function GET() {
     visitorMessages = (msgs ?? []) as any[];
   }
 
-  // Récupération des questions précédant un vote négatif (👎)
   const downConvSet = new Set<string>();
   const downMsgIds = (downVotes ?? []).map((d: any) => d.message_id).filter(Boolean);
   if (downMsgIds.length > 0) {
@@ -89,8 +113,15 @@ export async function GET() {
       .select('conversation_id, created_at')
       .in('id', downMsgIds)
       .is('deleted_at', null)
-      .limit(40);
-    const fbConvIds = Array.from(new Set((botMsgs ?? []).map((m: any) => m.conversation_id)));
+      .limit(60);
+    let fbConvIds = Array.from(new Set((botMsgs ?? []).map((m: any) => m.conversation_id)));
+    if (fbConvIds.length > 0 && (filterBot || filterBrand)) {
+      let scopeCheck = db.from('conversations').select('id').in('id', fbConvIds);
+      if (filterBot) scopeCheck = scopeCheck.eq('bot_id', filterBot);
+      else if (filterBrand) scopeCheck = scopeCheck.eq('brand_id', filterBrand);
+      const { data: allowedConvs } = await scopeCheck;
+      fbConvIds = (allowedConvs ?? []).map((c) => c.id);
+    }
     for (const cid of fbConvIds) downConvSet.add(cid);
     if (fbConvIds.length > 0) {
       const { data: fbVisitorMsgs } = await db
@@ -112,17 +143,14 @@ export async function GET() {
 
   for (const msg of visitorMessages) {
     const raw = (msg.content ?? '').trim();
-    // Ignore les messages trop courts ("bonjour", "humain", "merci")
     if (raw.length < 18 || raw.length > 350) continue;
 
-    // Évalue la couverture actuelle dans la base de connaissances
     let maxCoverage = 0;
     for (const art of kbList) {
       const score = lexicalOverlapScore(raw, art);
       if (score > maxCoverage) maxCoverage = score;
     }
 
-    // Si déjà bien couvert (>= 0.45), ce n'est pas une lacune documentaire
     if (maxCoverage >= 0.45) continue;
 
     const normKey = raw
@@ -188,6 +216,7 @@ export async function POST(req: NextRequest) {
     typeof body?.suggestedCategory === 'string' && body.suggestedCategory.trim()
       ? body.suggestedCategory.trim().slice(0, 80)
       : 'Support & FAQ';
+  const botId = typeof body?.botId === 'string' && isUuid(body.botId) ? body.botId : undefined;
 
   if (!question) {
     return NextResponse.json({ error: 'Question manquante' }, { status: 400 });
@@ -211,7 +240,7 @@ export async function POST(req: NextRequest) {
           content: `Catégorie pressentie : ${suggestedCategory}\nQuestion récurrente non résolue :\n${asData(question)}`
         }
       ],
-      { temperature: 0.3, maxTokens: 900 }
+      { temperature: 0.3, maxTokens: 900, botId }
     );
 
     const match = rawJson.match(/\{[\s\S]*\}/);
@@ -238,7 +267,6 @@ export async function POST(req: NextRequest) {
   } catch {
     return NextResponse.json(
       {
-        // Le client distingue ainsi un vrai brouillon IA d'un simple gabarit à compléter.
         fallback: true,
         draft: {
           title: question,

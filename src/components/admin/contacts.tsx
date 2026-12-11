@@ -26,6 +26,11 @@ interface ContactConv {
 
 interface ContactItem {
   id: string;
+  brand_id?: string | null;
+  brand_name?: string | null;
+  brand_color?: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
   display_name: string | null;
   email: string | null;
   profile: ProfileKey;
@@ -40,6 +45,10 @@ interface ContactItem {
 
 export function ContactsPanel() {
   const [contacts, setContacts] = useState<ContactItem[]>([]);
+  const [brands, setBrands] = useState<Array<{ id: string; name: string; primary_color: string }>>([]);
+  const [bots, setBots] = useState<Array<{ id: string; brand_id: string; name: string; display_name: string }>>([]);
+  const [brandFilter, setBrandFilter] = useState<string>('all');
+  const [botFilter, setBotFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [profileFilter, setProfileFilter] = useState<string>('all');
@@ -58,15 +67,19 @@ export function ContactsPanel() {
       const params = new URLSearchParams();
       if (query.trim()) params.set('q', query.trim());
       if (profileFilter !== 'all') params.set('profile', profileFilter);
+      if (botFilter !== 'all') params.set('botId', botFilter);
+      else if (brandFilter !== 'all') params.set('brandId', brandFilter);
       const res = await fetch(`/api/admin/contacts?${params.toString()}`, { cache: 'no-store' });
       if (res.ok) {
         const j = await res.json();
         setContacts(j.contacts ?? []);
+        if (Array.isArray(j.brands)) setBrands(j.brands);
+        if (Array.isArray(j.bots)) setBots(j.bots);
       }
     } finally {
       setLoading(false);
     }
-  }, [query, profileFilter]);
+  }, [query, profileFilter, brandFilter, botFilter]);
 
   useEffect(() => {
     const t = setTimeout(load, 180);
@@ -151,6 +164,39 @@ export function ContactsPanel() {
               );
             })}
           </div>
+          {brands.length > 0 && (
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                aria-label="Filtrer les contacts par marque"
+                value={brandFilter}
+                onChange={(e) => {
+                  setBrandFilter(e.target.value);
+                  setBotFilter('all');
+                }}
+                className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              >
+                <option value="all">Toutes les marques</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filtrer les contacts par assistant"
+                value={botFilter}
+                onChange={(e) => setBotFilter(e.target.value)}
+                className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              >
+                <option value="all">Tous les bots</option>
+                {(brandFilter === 'all' ? bots : bots.filter((bt) => bt.brand_id === brandFilter)).map((bt) => (
+                  <option key={bt.id} value={bt.id}>
+                    {bt.display_name || bt.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {loading ? (
@@ -193,6 +239,15 @@ export function ContactsPanel() {
                       <td className="px-3 py-2.5">
                         <p className="font-semibold text-ink">{c.display_name || 'Visiteur anonyme'}</p>
                         <p className="text-[11px] text-ink-500">{c.email || 'Aucun e-mail'}</p>
+                        {(c.brand_name || c.bot_name) && (
+                          <span className="mt-1 inline-flex items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 py-0.5 text-[10px] font-medium text-ink-600">
+                            <span
+                              className="h-1.5 w-1.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: c.brand_color || '#0B7A6E' }}
+                            />
+                            <span>{[c.brand_name, c.bot_name].filter(Boolean).join(' · ')}</span>
+                          </span>
+                        )}
                       </td>
                       <td className="px-3 py-2.5">
                         <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold', meta.badgeClass)}>

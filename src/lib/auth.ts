@@ -8,7 +8,7 @@ import { supabaseAdmin } from './supabase/admin';
  * /inbox dès qu'une session existe — d'où une boucle de redirection infinie
  * pour un compte authentifié sans ligne dans `agents`.
  */
-export type AuthErrorCode = 'no_session' | 'no_agent' | 'not_admin';
+export type AuthErrorCode = 'no_session' | 'no_agent' | 'not_admin' | 'forbidden_brand' | 'not_found';
 
 export class AuthError extends Error {
   status: number;
@@ -73,4 +73,57 @@ export async function requireAgent(requiredRole?: 'admin'): Promise<Agent> {
 export async function requireAdmin(): Promise<Agent> {
   return requireAgent('admin');
 }
+
+/**
+ * Retourne la liste des marques accessibles pour un agent, ou `null` si l'accès est global.
+ * Les administrateurs et les agents avec `brand_access_scope = 'all'` accèdent à toutes les marques.
+ */
+export async function getAllowedBrandIds(agent: Agent): Promise<string[] | null> {
+  if (agent.role === 'admin') return null;
+  if ((agent.brand_access_scope ?? 'all') !== 'restricted') return null;
+
+  const db = supabaseAdmin();
+  const { data } = await db
+    .from('agent_brands')
+    .select('brand_id')
+    .eq('agent_id', agent.id);
+  return (data ?? []).map((r) => r.brand_id);
+}
+
+/**
+ * Vérifie qu'un agent a le droit d'accéder à la marque donnée (lève AuthError 403 sinon).
+ */
+export async function assertBrandAccess(agent: Agent, brandId: string | null | undefined): Promise<void> {
+  if (agent.role === 'admin') return;
+  if ((agent.brand_access_scope ?? 'all') !== 'restricted') return;
+  if (!brandId) {
+    throw new AuthError('Marque introuvable pour cette ressource.', 403, 'not_admin');
+  }
+  const db = supabaseAdmin();
+  const { data } = await db
+    .from('agent_brands')
+    .select('brand_id')
+    .eq('agent_id', agent.id)
+    .eq('brand_id', brandId)
+    .maybeSingle();
+  if (!data) {
+    throw new AuthError('Vous n’avez pas accès aux conversations de cette marque.', 403, 'forbidden_brand');
+  }
+}
+
+/** Vérifie l'existence d'une conversation et les droits d'accès de l'agent sur sa marque. */
+export async function assertConversationAccess(agent: Agent, conversationId: string): Promise<{ id: string; brand_id: string; bot_id: string }> {
+  const db = supabaseAdmin();
+  const { data: conv } = await db
+    .from('conversations')
+    .select('id, brand_id, bot_id')
+    .eq('id', conversationId)
+    .maybeSingle();
+  if (!conv) {
+    throw new AuthError('Conversation introuvable.', 404, 'not_found');
+  }
+  await assertBrandAccess(agent, conv.brand_id);
+  return conv;
+}
+
 

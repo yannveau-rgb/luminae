@@ -6,28 +6,17 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { fetchAll } from '@/lib/supabase/fetch-all';
 import { classifyConversationIntent } from '@/lib/intent-classifier';
 import { summarizeBotVotes, summarizeCsat } from '@/lib/support-metrics';
+import { isUuid } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 const WINDOW_DAYS = 30;
-
-/**
- * En dessous de ce volume, une « synthèse stratégique » ne peut que broder :
- * on ne sollicite pas Mistral et l'interface l'explique.
- */
 const MIN_CONVERSATIONS = 5;
 
 /**
- * GET /api/admin/stats/ai-briefing
- * Synthèse rédigée par Mistral à partir des SEULS indicateurs calculés ici.
- *
- * Règle : aucune valeur de secours. L'ancienne version renvoyait, en cas
- * d'échec de Mistral, un briefing écrit à l'avance (« 92 % », « 98 % »,
- * « satisfaction élevée ») présenté comme une analyse réelle, et prenait 96 %
- * de satisfaction par défaut sans aucun vote. Désormais :
- *  - volume insuffisant → `briefing: null` + `reason: 'insufficient_data'` ;
- *  - échec de l'IA → 503 avec un message d'erreur, sans contenu inventé.
+ * GET /api/admin/stats/ai-briefing?brandId=&botId=
+ * Synthèse rédigée par Mistral à partir des SEULS indicateurs mesurés dans le périmètre choisi.
  */
 export async function GET(req: Request) {
   let admin;
@@ -40,24 +29,51 @@ export async function GET(req: Request) {
   const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
   if (limited) return limited;
 
+  const { searchParams } = new URL(req.url);
+  const rawBrandId = searchParams.get('brandId');
+  const rawBotId = searchParams.get('botId');
+  const filterBot = rawBotId && isUuid(rawBotId) ? rawBotId : null;
+  const filterBrand = !filterBot && rawBrandId && isUuid(rawBrandId) ? rawBrandId : null;
+
   const db = supabaseAdmin();
   const from = new Date(Date.now() - WINDOW_DAYS * 86400000).toISOString();
 
-  // Comptes exacts côté base, lectures paginées : pas de plafond silencieux.
+  let scopedConvsQ = db.from('conversations').select('id, escalated_at').gte('created_at', from);
+  if (filterBot) scopedConvsQ = scopedConvsQ.eq('bot_id', filterBot);
+  else if (filterBrand) scopedConvsQ = scopedConvsQ.eq('brand_id', filterBrand);
+
+  const convRows = await fetchAll<{ id: string; escalated_at: string | null }>((a, b) => {
+    let q = db.from('conversations').select('id, escalated_at').gte('created_at', from).order('id').range(a, b);
+    if (filterBot) q = q.eq('bot_id', filterBot);
+    else if (filterBrand) q = q.eq('brand_id', filterBrand);
+    return q;
+  }).catch(() => null);
+  void scopedConvsQ;
+
+  if (!convRows) {
+    return NextResponse.json({ error: 'Lecture des indicateurs impossible.' }, { status: 500 });
+  }
+
+  const total = convRows.length;
+  const escalated = convRows.filter((c) => Boolean(c.escalated_at)).length;
+  const scopedConvIds = new Set(convRows.map((c) => c.id));
+
+  if (total < MIN_CONVERSATIONS) {
+    return NextResponse.json({
+      briefing: null,
+      reason: 'insufficient_data',
+      total,
+      minimum: MIN_CONVERSATIONS,
+      generatedAt: new Date().toISOString()
+    });
+  }
+
   let feedbackValues: string[];
   let firstMsgs: { conversation_id: string; content: string | null; created_at: string }[];
-  const [totalRes, escalatedRes] = await Promise.all([
-    db.from('conversations').select('id', { count: 'exact', head: true }).gte('created_at', from),
-    db
-      .from('conversations')
-      .select('id', { count: 'exact', head: true })
-      .gte('created_at', from)
-      .not('escalated_at', 'is', null)
-  ]);
   try {
     const [fb, msgs] = await Promise.all([
-      fetchAll<{ id: string; value: string }>((a, b) =>
-        db.from('message_feedback').select('id, value').gte('created_at', from).order('id').range(a, b)
+      fetchAll<{ id: string; message_id: string; value: string }>((a, b) =>
+        db.from('message_feedback').select('id, message_id, value').gte('created_at', from).order('id').range(a, b)
       ),
       fetchAll<{ id: string; conversation_id: string; content: string | null; created_at: string }>((a, b) =>
         db
@@ -70,35 +86,30 @@ export async function GET(req: Request) {
           .range(a, b)
       )
     ]);
-    feedbackValues = fb.map((f) => f.value);
-    firstMsgs = msgs.sort((x, y) => x.created_at.localeCompare(y.created_at));
+
+    const scopedMsgs =
+      filterBot || filterBrand ? msgs.filter((m) => scopedConvIds.has(m.conversation_id)) : msgs;
+    const allowedMsgIds = new Set(scopedMsgs.map((m) => m.id));
+    if (filterBot || filterBrand) {
+      // Inclure les messages bot pour les feedbacks
+      const botMsgs = await fetchAll<{ id: string; conversation_id: string }>((a, b) =>
+        db.from('messages').select('id, conversation_id').eq('sender', 'bot').is('deleted_at', null).gte('created_at', from).order('id').range(a, b)
+      );
+      for (const bm of botMsgs) {
+        if (scopedConvIds.has(bm.conversation_id)) allowedMsgIds.add(bm.id);
+      }
+    }
+
+    feedbackValues = (filterBot || filterBrand ? fb.filter((f) => allowedMsgIds.has(f.message_id)) : fb).map((f) => f.value);
+    firstMsgs = scopedMsgs.sort((x, y) => x.created_at.localeCompare(y.created_at));
   } catch (err) {
     console.error('[ai-briefing] lecture', err);
     return NextResponse.json({ error: 'Lecture des indicateurs impossible.' }, { status: 500 });
   }
 
-  const firstError = totalRes.error ?? escalatedRes.error;
-  if (firstError) {
-    console.error('[ai-briefing] lecture', firstError);
-    return NextResponse.json({ error: 'Lecture des indicateurs impossible.' }, { status: 500 });
-  }
-
-  const total = totalRes.count ?? 0;
-  const escalated = escalatedRes.count ?? 0;
   const csat = summarizeCsat(feedbackValues);
   const votes = summarizeBotVotes(feedbackValues);
 
-  if (total < MIN_CONVERSATIONS) {
-    return NextResponse.json({
-      briefing: null,
-      reason: 'insufficient_data',
-      total,
-      minimum: MIN_CONVERSATIONS,
-      generatedAt: new Date().toISOString()
-    });
-  }
-
-  // Motifs réels : intention du premier message de chaque conversation.
   const seen = new Set<string>();
   const motives = new Map<string, number>();
   for (const m of firstMsgs) {
@@ -152,7 +163,7 @@ Réponds en JSON strict, sans backticks :
         { role: 'system', content: systemPrompt },
         { role: 'user', content: 'Rédige la synthèse en t’en tenant strictement aux faits fournis.' }
       ],
-      { temperature: 0.2, maxTokens: 900 }
+      { temperature: 0.2, maxTokens: 900, botId: filterBot ?? undefined }
     );
     const parsed = JSON.parse(raw.replace(/```json/gi, '').replace(/```/g, '').trim());
     const asList = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
@@ -162,7 +173,6 @@ Réponds en JSON strict, sans backticks :
         period: `${WINDOW_DAYS} derniers jours`,
         headline: typeof parsed.headline === 'string' ? parsed.headline : '',
         highlights: asList(parsed.highlights),
-        // Les motifs affichés viennent de nos données, pas du texte de l'IA.
         topMotives: topMotives.map(([l, n]) => `${l} (${n})`),
         recommendedActions: asList(parsed.recommendedActions),
         executiveNarrative: typeof parsed.executiveNarrative === 'string' ? parsed.executiveNarrative : ''

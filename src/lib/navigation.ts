@@ -8,8 +8,10 @@ import type { IconName } from '@/components/icons';
 
 export type AdminTabKey =
   | 'overview'
+  | 'brands'
   | 'bot'
   | 'kb'
+  | 'workflows'
   | 'canned'
   | 'contacts'
   | 'install'
@@ -18,7 +20,6 @@ export type AdminTabKey =
   | 'stats'
   | 'security'
   // Anciennes clés encore acceptées en deep-link (redirigées vers les hubs unifiés)
-  | 'workflows'
   | 'agent-test'
   | 'prechat'
   | 'triggers'
@@ -45,6 +46,7 @@ export interface NavItem {
 export const WIDE_TABS = new Set<NavKey>([
   'overview',
   'inbox',
+  'brands',
   'bot',
   'kb',
   'integrations',
@@ -97,19 +99,31 @@ export const NAV_GROUPS: NavGroup[] = [
   },
   {
     id: 'agent',
-    label: 'Agent IA',
+    label: 'Marques & Assistants',
     items: [
+      {
+        key: 'brands',
+        label: 'Marques & Sites',
+        description: 'Gérer vos marques, domaines autorisés, clés d’intégration et assistants associés.',
+        icon: 'globe'
+      },
       {
         key: 'bot',
         label: 'Studio Lumi',
-        description: 'Profils, règles contextuelles, test en direct, identité et choix du moteur IA.',
+        description: 'Configuration complète par assistant : identité, consignes, profils, test et moteur IA.',
         icon: 'agent'
       },
       {
         key: 'kb',
         label: 'Base de connaissances',
-        description: 'Articles cloisonnés par profil utilisés par l’IA et publiés sur /aide.',
+        description: 'Articles dynamiques (dédiés, partagés ou globaux) utilisés par l’IA et /aide.',
         icon: 'knowledge'
+      },
+      {
+        key: 'workflows',
+        label: 'Workflows',
+        description: 'Scénarios visuels et règles automatiques dédiés, partagés ou globaux.',
+        icon: 'workflow'
       }
     ]
   },
@@ -179,7 +193,6 @@ export const LEGACY_TAB_ALIASES: Record<string, AdminTabKey> = {
   absences: 'team',
   prechat: 'install',
   triggers: 'install',
-  workflows: 'bot',
   'agent-test': 'bot'
 };
 

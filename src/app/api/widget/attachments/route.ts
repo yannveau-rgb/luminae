@@ -1,9 +1,9 @@
 import { NextResponse } from 'next/server';
-import { supabaseAdmin } from '@/lib/supabase/admin';
 import { ALLOWED_MIME, uploadAttachment } from '@/lib/storage';
 import { verifierSignature } from '@/lib/file-signature';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
 
 export const maxDuration = 60;
 
@@ -11,9 +11,8 @@ export const maxDuration = 60;
 const VISITOR_MAX_ATTACHMENT_BYTES = 5 * 1024 * 1024;
 
 /**
- * POST /api/widget/attachments  (multipart/form-data : file, token, conversationId)
- * Téléverse une pièce jointe envoyée par un visiteur dans le bucket privé
- * (vérification MIME + signature binaire + quota fail-closed) et renvoie son descripteur.
+ * POST /api/widget/attachments
+ * Téléverse une pièce jointe envoyée par un visiteur dans le bucket privé.
  */
 export async function POST(req: Request) {
   try {
@@ -21,6 +20,7 @@ export async function POST(req: Request) {
     const file = form.get('file');
     const token = (form.get('token') ?? '').toString().trim();
     const conversationId = (form.get('conversationId') ?? '').toString().trim();
+    const contextToken = (form.get('contextToken') ?? '').toString().trim();
 
     if (!isUuid(token) || !isUuid(conversationId)) {
       return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
@@ -28,6 +28,16 @@ export async function POST(req: Request) {
 
     const limited = await enforce(WIDGET_RULES.attachment, req, token);
     if (limited) return limited;
+
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken: contextToken || null,
+      conversationId
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
 
     if (!(file instanceof File)) {
       return NextResponse.json({ error: 'Aucun fichier.' }, { status: 400 });
@@ -40,26 +50,6 @@ export async function POST(req: Request) {
     }
     if (!file.type || !ALLOWED_MIME.has(file.type)) {
       return NextResponse.json({ error: 'Type de fichier non autorisé.' }, { status: 415 });
-    }
-
-    const db = supabaseAdmin();
-    const { data: visitor } = await db
-      .from('visitors')
-      .upsert({ token, last_seen_at: new Date().toISOString() }, { onConflict: 'token' })
-      .select('id')
-      .single();
-    if (!visitor) {
-      return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 404 });
-    }
-
-    // Contrôle IDOR : si la conversation existe déjà, elle doit appartenir à ce visiteur.
-    const { data: conv } = await db
-      .from('conversations')
-      .select('id, visitor_id')
-      .eq('id', conversationId)
-      .maybeSingle();
-    if (conv && conv.visitor_id !== visitor.id) {
-      return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
 
     const bytes = new Uint8Array(await file.arrayBuffer());

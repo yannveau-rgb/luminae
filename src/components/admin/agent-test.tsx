@@ -63,7 +63,15 @@ const REASON_LABEL: Record<NonNullable<TestResponse['reason']>, string> = {
  * `draft` : réglages non enregistrés du Studio, transmis en direct (null quand
  * l'écran correspond à la configuration enregistrée).
  */
-export function AgentTestPanel({ draft, onEdit }: { draft: Record<string, unknown> | null; onEdit: () => void }) {
+export function AgentTestPanel({
+  draft,
+  botId,
+  onEdit
+}: {
+  draft: Record<string, unknown> | null;
+  botId?: string | null;
+  onEdit: () => void;
+}) {
   const [useDraft, setUseDraft] = useState(true);
   const [question, setQuestion] = useState('');
   const [turns, setTurns] = useState<Turn[]>([]);
@@ -98,6 +106,7 @@ export function AgentTestPanel({ draft, onEdit }: { draft: Record<string, unknow
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(botId ? { botId } : {}),
           question: q,
           history,
           ...(useDraft && draft ? { draft } : {})

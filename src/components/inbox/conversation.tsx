@@ -55,6 +55,8 @@ function texteVersHtml(text: string): string {
 export function ConversationView({ conversationId, agent }: { conversationId: string; agent: Agent }) {
   const supabase = supabaseBrowser();
   const [conv, setConv] = useState<Conversation | null>(null);
+  const [brandInfo, setBrandInfo] = useState<{ id: string; name: string; primary_color: string } | null>(null);
+  const [botInfo, setBotInfo] = useState<{ id: string; name: string; display_name: string } | null>(null);
   const [visitor, setVisitor] = useState<Visitor | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [feedback, setFeedback] = useState<Record<string, string>>({});
@@ -305,6 +307,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       }
       return j.conversation;
     });
+    if (j.brand !== undefined) setBrandInfo(j.brand);
+    if (j.bot !== undefined) setBotInfo(j.bot);
     setVisitor((prev) => {
       if (prev && j.visitor && JSON.stringify(prev) === JSON.stringify(j.visitor)) {
         return prev;
@@ -1107,7 +1111,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           title: articleDraft.title,
           content: articleDraft.content,
           category: articleDraft.category,
-          tags: articleDraft.tags.split(',').map((t) => t.trim()).filter(Boolean)
+          tags: articleDraft.tags.split(',').map((t) => t.trim()).filter(Boolean),
+          ...(conv?.bot_id ? { bot_id: conv.bot_id } : {})
         })
       });
       const j = await res.json().catch(() => ({}));
@@ -1359,6 +1364,18 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               </div>
               <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 <StatusBadge status={conv.status} />
+                {(brandInfo || botInfo) && (
+                  <span className="inline-flex h-5 max-w-[190px] shrink-0 items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[10px] font-medium text-ink-600">
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: brandInfo?.primary_color || '#0B7A6E' }}
+                      aria-hidden
+                    />
+                    <span className="truncate">
+                      {[brandInfo?.name, botInfo?.display_name || botInfo?.name].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                )}
                 {peersViewing.length > 0 && (
                   <span
                     className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600"
@@ -1982,6 +1999,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               <Composer
                 ref={composerRef}
                 conversationId={conversationId}
+                botId={conv?.bot_id ?? null}
                 visitorName={visitor?.display_name ?? 'Visiteur'}
                 visitorEmail={visitor?.email ?? null}
                 visitorCompany={(visitor as any)?.company ?? null}

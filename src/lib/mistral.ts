@@ -137,9 +137,9 @@ function splitAnthropicMessages(messages: ChatMessage[]): {
 /** Génération de texte (multi-fournisseur). Retourne le contenu de la réponse. */
 export async function chatCompletion(
   messages: ChatMessage[],
-  opts: { temperature?: number; maxTokens?: number; overrideConfig?: AiProviderConfig } = {}
+  opts: { temperature?: number; maxTokens?: number; overrideConfig?: AiProviderConfig; botId?: string } = {}
 ): Promise<string> {
-  const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig());
+  const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig(opts.botId));
   const creds = resolveChatCredentials(cfg);
   if (creds.provider === 'custom') {
     const check = await validateSafeUrl(creds.baseUrl, { allowHttp: false });
@@ -216,10 +216,11 @@ export async function chatCompletionStream(
     temperature?: number;
     maxTokens?: number;
     overrideConfig?: AiProviderConfig;
+    botId?: string;
     onProgress?: (partialText: string, delta: string) => void | Promise<void>;
   } = {}
 ): Promise<string> {
-  const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig());
+  const cfg = opts.overrideConfig ?? (await getActiveAiProviderConfig(opts.botId));
   const creds = resolveChatCredentials(cfg);
   if (creds.provider === 'custom') {
     const check = await validateSafeUrl(creds.baseUrl, { allowHttp: false });

@@ -40,6 +40,11 @@ import {
 
 export interface InboxItem {
   id: string;
+  brand_id?: string | null;
+  brand_name?: string | null;
+  brand_color?: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
   ticket_number?: number | null;
   status: ConversationStatus;
   priority?: ConversationPriority;
@@ -172,6 +177,10 @@ export function InboxShell({
   const [loadError, setLoadError] = useState(false);
   const [inboxRealtimeOk, setInboxRealtimeOk] = useState(false);
   const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all');
+  const [brandFilter, setBrandFilter] = useState<string>('all');
+  const [botFilter, setBotFilter] = useState<string>('all');
+  const [inboxBrands, setInboxBrands] = useState<Array<{ id: string; name: string; primary_color: string }>>([]);
+  const [inboxBots, setInboxBots] = useState<Array<{ id: string; brand_id: string; name: string; display_name: string }>>([]);
   const [quickView, setQuickView] = useState<'all' | 'urgent' | 'email' | 'snoozed'>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [savedViews, setSavedViews] = useState<
@@ -320,6 +329,8 @@ export function InboxShell({
       const r = await fetch(`/api/agent/inbox${wantResolved ? '?resolved=1' : ''}`, { cache: 'no-store' });
       if (!r.ok) return null;
       const j = await r.json();
+      if (Array.isArray(j.brands)) setInboxBrands(j.brands);
+      if (Array.isArray(j.bots)) setInboxBots(j.bots);
       return (j.conversations ?? []) as InboxItem[];
     };
     try {
@@ -543,6 +554,12 @@ export function InboxShell({
       list = list.filter((c) => normalizeProfileKey(c.visitor_profile) === profileFilter);
     }
 
+    if (botFilter !== 'all') {
+      list = list.filter((c) => c.bot_id === botFilter);
+    } else if (brandFilter !== 'all') {
+      list = list.filter((c) => c.brand_id === brandFilter);
+    }
+
     if (quickView === 'urgent') {
       list = list.filter((c) => c.priority === 'urgent');
     } else if (quickView === 'email') {
@@ -557,7 +574,7 @@ export function InboxShell({
     }
 
     return list;
-  }, [items, tab, segment, searchQuery, agent.id, profileFilter, quickView]);
+  }, [items, tab, segment, searchQuery, agent.id, profileFilter, brandFilter, botFilter, quickView]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -851,6 +868,40 @@ export function InboxShell({
                 />
                 {tab === 'open' && <SegmentFilters segment={segment} counts={counts} onChange={setSegment} />}
 
+                {(inboxBrands.length > 1 || inboxBots.length > 1) && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      aria-label="Filtrer par marque"
+                      value={brandFilter}
+                      onChange={(e) => {
+                        setBrandFilter(e.target.value);
+                        setBotFilter('all');
+                      }}
+                      className="h-7 min-w-0 rounded-lg border border-mist-300/80 bg-mist-50 px-2 text-[11px] font-medium text-ink outline-none focus:border-lagoon-500"
+                    >
+                      <option value="all">Toutes marques</option>
+                      {inboxBrands.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filtrer par assistant"
+                      value={botFilter}
+                      onChange={(e) => setBotFilter(e.target.value)}
+                      className="h-7 min-w-0 rounded-lg border border-mist-300/80 bg-mist-50 px-2 text-[11px] font-medium text-ink outline-none focus:border-lagoon-500"
+                    >
+                      <option value="all">Tous bots</option>
+                      {(brandFilter === 'all' ? inboxBots : inboxBots.filter((bt) => bt.brand_id === brandFilter)).map((bt) => (
+                        <option key={bt.id} value={bt.id}>
+                          {bt.display_name || bt.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
                 {/* Résumé discret si un filtre secondaire est actif alors que le tiroir est replié */}
                 {!filtersOpen && (profileFilter !== 'all' || quickView !== 'all') && (
                   <div className="flex flex-wrap items-center gap-1">
@@ -1018,6 +1069,8 @@ export function InboxShell({
                     onReset={() => {
                       setSearchQuery('');
                       setProfileFilter('all');
+                      setBrandFilter('all');
+                      setBotFilter('all');
                       setQuickView('all');
                       if (tab === 'open') setSegment('all');
                     }}

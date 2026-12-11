@@ -157,16 +157,35 @@ const DEFAULT_RUNTIME_SECURITY: RuntimeSecuritySettings = {
 
 let cachedSecuritySettings: { expiresAt: number; value: RuntimeSecuritySettings } | null = null;
 
+export function invalidateSecuritySettingsCache(): void {
+  cachedSecuritySettings = null;
+}
+
 export async function getRuntimeSecuritySettings(): Promise<RuntimeSecuritySettings> {
   if (cachedSecuritySettings && cachedSecuritySettings.expiresAt > Date.now()) {
     return cachedSecuritySettings.value;
   }
   try {
-    const { data } = await supabaseAdmin().from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-    const store =
-      data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
-        ? (data.suggestions as Record<string, unknown>)
-        : {};
+    const db = supabaseAdmin();
+    const { data: org } = await db
+      .from('organizations')
+      .select('settings')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    const orgStore =
+      org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : null;
+
+    let store: Record<string, unknown> = orgStore ?? {};
+    if (!orgStore?.security) {
+      const { data } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
+      store =
+        data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
+          ? (data.suggestions as Record<string, unknown>)
+          : {};
+    }
     const sec =
       store.security && typeof store.security === 'object' && !Array.isArray(store.security)
         ? (store.security as Record<string, unknown>)

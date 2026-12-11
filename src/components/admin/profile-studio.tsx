@@ -87,7 +87,13 @@ const SUGGESTED_CUSTOM_KEYS = [
   'session_id'
 ];
 
-export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
+export function ProfileStudio({
+  botId,
+  onDirtyChange
+}: {
+  botId?: string | null;
+  onDirtyChange?: (dirty: boolean) => void;
+} = {}) {
   const [profiles, setProfiles] = useState<ProfilesMap>(DEFAULT_PROFILES);
   const [dirty, setDirty] = useState(false);
   const [activeKey, setActiveKey] = useState<ProfileKey>('candidat');
@@ -122,11 +128,14 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     (async () => {
       try {
+        const botQs = botId ? `&botId=${encodeURIComponent(botId)}` : '';
+        const artQs = botId ? `?botId=${encodeURIComponent(botId)}` : '';
         const [profRes, artRes] = await Promise.all([
-          fetch('/api/admin/advanced-settings?section=profiles', { cache: 'no-store' }),
-          fetch('/api/admin/articles', { cache: 'no-store' })
+          fetch(`/api/admin/advanced-settings?section=profiles${botQs}`, { cache: 'no-store' }),
+          fetch(`/api/admin/articles${artQs}`, { cache: 'no-store' })
         ]);
         if (cancelled) return;
         if (profRes.ok) {
@@ -149,7 +158,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [botId]);
 
   const matchingArticlesCount = useMemo(() => {
     return profile.allowedAudiences.reduce((acc, k) => acc + (articlesByAudience[k] ?? 0), 0);
@@ -292,7 +301,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
       const res = await fetch('/api/admin/advanced-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ section: 'profiles', data: profiles })
+        body: JSON.stringify({ section: 'profiles', data: profiles, ...(botId ? { botId } : {}) })
       });
       if (res.ok) {
         setDirty(false);
@@ -346,6 +355,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(botId ? { botId } : {}),
           question: q,
           profileKey: activeKey,
           draftProfile: profile,

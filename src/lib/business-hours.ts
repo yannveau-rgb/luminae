@@ -90,37 +90,51 @@ export function isAgentAbsent(absences: AgentAbsence[], at: Date = new Date()): 
 /**
  * Un agent est « disponible » si :
  *  - il n'est pas en absence déclarée,
- *  - l'équipe est dans ses horaires d'ouverture.
- * (Utilisé pour savoir si une escalade peut être traitée immédiatement.)
+ *  - l'équipe (ou la marque) est dans ses horaires d'ouverture,
+ *  - si `brandId` est fourni, l'agent a accès à cette marque (`admin`, `all`, ou `agent_brands`).
  */
-export async function teamAvailability(): Promise<{
+export async function teamAvailability(brandId?: string): Promise<{
   open: boolean;
-  availableAgents: string[]; // ids des agents disponibles (en ligne et non absents)
+  availableAgents: string[]; // ids des agents disponibles (en ligne, non absents et autorisés sur la marque)
   waitPhrase: string;
 }> {
   const db = supabaseAdmin();
-  const [{ data: hoursRow }, agentsRes, { data: absences }] = await Promise.all([
+  const [{ data: hoursRow }, { data: brandRow }, agentsRes, { data: absences }, { data: agentBrands }] = await Promise.all([
     db.from('business_hours').select('*').eq('id', 1).maybeSingle(),
-    db.from('agents').select('id, is_online').in('role', ['admin', 'agent']),
-    db.from('agent_absences').select('*')
+    brandId ? db.from('brands').select('business_hours, timezone').eq('id', brandId).maybeSingle() : Promise.resolve({ data: null }),
+    db.from('agents').select('id, role, is_online, brand_access_scope').in('role', ['admin', 'agent']),
+    db.from('agent_absences').select('*'),
+    brandId ? db.from('agent_brands').select('agent_id').eq('brand_id', brandId) : Promise.resolve({ data: [] })
   ]);
 
-  let agents: Array<{ id: string; is_online?: boolean | null }> = (agentsRes.data as any) ?? [];
+  let agents: Array<{ id: string; role?: string; is_online?: boolean | null; brand_access_scope?: string | null }> =
+    (agentsRes.data as any) ?? [];
   if (agentsRes.error) {
-    const fallback = await db.from('agents').select('id').in('role', ['admin', 'agent']);
+    const fallback = await db.from('agents').select('id, role').in('role', ['admin', 'agent']);
     agents = (fallback.data as any) ?? [];
   }
 
-  const hours: BusinessHours = (hoursRow as unknown as BusinessHours | null) ?? {
-    timezone: 'Europe/Paris',
-    weekly: {},
-    holidays: []
-  };
+  const brandHours = (brandRow as { business_hours?: BusinessHours | null; timezone?: string | null } | null)?.business_hours;
+  const hours: BusinessHours = (brandHours && typeof brandHours === 'object' && brandHours.weekly)
+    ? brandHours
+    : ((hoursRow as unknown as BusinessHours | null) ?? {
+        timezone: (brandRow as { timezone?: string | null } | null)?.timezone || 'Europe/Paris',
+        weekly: {},
+        holidays: []
+      });
+
+  const allowedSet = new Set((agentBrands ?? []).map((r: { agent_id: string }) => r.agent_id));
   const open = isOpenNow(hours);
   const agentAbsences = (absences ?? []) as AgentAbsence[];
   const availableAgents = open
     ? agents
         .filter((a) => a.is_online !== false)
+        .filter((a) => {
+          if (!brandId) return true;
+          if (a.role === 'admin') return true;
+          if ((a.brand_access_scope ?? 'all') !== 'restricted') return true;
+          return allowedSet.has(a.id);
+        })
         .map((a) => a.id as string)
         .filter((id) => !isAgentAbsent(agentAbsences.filter((ab) => ab.agent_id === id)))
     : [];

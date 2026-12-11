@@ -25,6 +25,7 @@ import { playVisitorMessageSound } from '@/lib/browser-notify';
 import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 import { useVisitorCall, VisitorCallOverlay } from '@/components/widget/call-overlay';
 import { MediaAssistOverlay } from '@/components/widget/media-assist-overlay';
+import { setWidgetContextToken, widgetFetch } from '@/lib/widget-client';
 
 interface UiAttachment {
   id: string;
@@ -58,12 +59,22 @@ function uuid(): string {
   });
 }
 
-function getVisitorToken(): string {
+function getSiteKeyFromUrl(): string {
+  if (typeof window === 'undefined') return '';
   try {
-    let t = localStorage.getItem(TOKEN_KEY);
+    return (new URLSearchParams(window.location.search).get('key') ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function getVisitorToken(siteKey?: string): string {
+  const storageKey = siteKey ? `${TOKEN_KEY}:${siteKey}` : TOKEN_KEY;
+  try {
+    let t = localStorage.getItem(storageKey);
     if (!t) {
       t = uuid();
-      localStorage.setItem(TOKEN_KEY, t);
+      localStorage.setItem(storageKey, t);
     }
     return t;
   } catch {
@@ -127,6 +138,7 @@ interface PrechatConfig {
 
 export default function WidgetPage() {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isEmbedded, setIsEmbedded] = useState(false);
   const [settings, setSettings] = useState<WidgetSettings | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -229,7 +241,9 @@ export default function WidgetPage() {
   const micStreamRef = useRef<MediaStream | null>(null);
   const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const tokenRef = useRef<string>(getVisitorToken());
+  const initialSiteKey = getSiteKeyFromUrl();
+  const siteKeyRef = useRef<string>(initialSiteKey);
+  const tokenRef = useRef<string>(getVisitorToken(initialSiteKey));
   const accessTokenRef = useRef<string | null>(null);
   const parentOriginRef = useRef<string | null>(null);
   // En mode embarqué (?embed=1), le widget démarre fermé : on n'envoie pas d'accusé de lecture tant qu'il n'est pas réellement ouvert.
@@ -272,7 +286,7 @@ export default function WidgetPage() {
     cobrowsePendingRef.current = null;
     if (!pending || !isCobrowsingRef.current) return;
     lastCobrowseSyncRef.current = Date.now();
-    fetch('/api/widget/cobrowse', {
+    widgetFetch('/api/widget/cobrowse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -308,7 +322,7 @@ export default function WidgetPage() {
     resetCobrowseSync();
     postToParent({ type: 'luminae:cobrowse_stop' });
     if (!conversationId) return;
-    fetch('/api/widget/cobrowse', {
+    widgetFetch('/api/widget/cobrowse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: tokenRef.current, conversationId, action: 'stop' }),
@@ -320,7 +334,7 @@ export default function WidgetPage() {
   async function rejectCobrowse() {
     setCobrowseBusy(true);
     try {
-      await fetch('/api/widget/cobrowse', {
+      await widgetFetch('/api/widget/cobrowse', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -338,7 +352,7 @@ export default function WidgetPage() {
   function declineDiag() {
     setDiagModalOpen(false);
     if (!conversationId) return;
-    fetch('/api/widget/media-report', {
+    widgetFetch('/api/widget/media-report', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ token: tokenRef.current, conversationId, declined: 'diagnostic' })
@@ -407,7 +421,7 @@ export default function WidgetPage() {
       const fd = new FormData();
       fd.append('token', tokenRef.current);
       fd.append('audio', blob, `dictee.${ext}`);
-      const res = await fetch('/api/widget/transcribe', { method: 'POST', body: fd });
+      const res = await widgetFetch('/api/widget/transcribe', { method: 'POST', body: fd });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setDictationError(j.error ?? 'La transcription a échoué.');
@@ -521,13 +535,19 @@ export default function WidgetPage() {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
     try {
-      const res = await fetch('/api/widget/session', {
+      const res = await widgetFetch('/api/widget/session', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ token: tokenRef.current, context: contextRef.current })
+        body: JSON.stringify({
+          token: tokenRef.current,
+          siteKey: siteKeyRef.current || undefined,
+          embedded: typeof window !== 'undefined' && window.self !== window.top,
+          context: contextRef.current
+        })
       });
       if (res.ok) {
         const data = await res.json();
+        if (typeof data.contextToken === 'string') setWidgetContextToken(data.contextToken);
         if (data.telephony) setTelephony(data.telephony);
         if (data.prechat) setPrechat(data.prechat);
         if (data.availability) setAvailability(data.availability);
@@ -576,14 +596,22 @@ export default function WidgetPage() {
       }
 
       try {
-        const res = await fetch('/api/widget/session', {
+        const res = await widgetFetch('/api/widget/session', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ token: tokenRef.current, context: contextRef.current })
+          body: JSON.stringify({
+            token: tokenRef.current,
+            siteKey: siteKeyRef.current || undefined,
+            embedded: typeof window !== 'undefined' && window.self !== window.top,
+            context: contextRef.current
+          })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? 'Session impossible');
         if (cancelled) return;
+        if (typeof data.contextToken === 'string') {
+          setWidgetContextToken(data.contextToken);
+        }
         setSettings(data.settings);
       if (data.settings) {
         postToParent({
@@ -608,8 +636,11 @@ export default function WidgetPage() {
           setStatus(data.conversation.status);
         }
         setPhase('ready');
-      } catch {
-        if (!cancelled) setPhase('error');
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : null);
+          setPhase('error');
+        }
       }
     })();
     return () => {
@@ -637,7 +668,7 @@ export default function WidgetPage() {
           contextRef.current.url = href;
           if (title) contextRef.current.title = title;
           if (conversationId && conversationStarted) {
-            fetch('/api/widget/navigation', {
+            widgetFetch('/api/widget/navigation', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -678,7 +709,7 @@ export default function WidgetPage() {
         setIsCobrowsing(false);
         resetCobrowseSync();
         if (conversationId) {
-          fetch('/api/widget/cobrowse', {
+          widgetFetch('/api/widget/cobrowse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -690,7 +721,7 @@ export default function WidgetPage() {
         }
       } else if (e.data.type === 'luminae:diagnostic_data' && e.data.diagnostic) {
         if (conversationId) {
-          fetch('/api/widget/diagnostic', {
+          widgetFetch('/api/widget/diagnostic', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -707,7 +738,7 @@ export default function WidgetPage() {
         }
       } else if (e.data.type === 'luminae:identify' && e.data.identity && typeof e.data.identity === 'object') {
         const idObj = e.data.identity as Record<string, unknown>;
-        fetch('/api/widget/identify', {
+        widgetFetch('/api/widget/identify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -737,7 +768,7 @@ export default function WidgetPage() {
         const opened = Boolean(e.data.open);
         widgetOpenRef.current = opened;
         if (opened && conversationId && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-          fetch('/api/widget/read', {
+          widgetFetch('/api/widget/read', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ token: tokenRef.current, conversationId })
@@ -785,7 +816,7 @@ export default function WidgetPage() {
             typeof document !== 'undefined' &&
             document.visibilityState === 'visible'
           ) {
-            fetch('/api/widget/read', {
+            widgetFetch('/api/widget/read', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ token: tokenRef.current, conversationId })
@@ -920,7 +951,7 @@ export default function WidgetPage() {
             typeof document !== 'undefined' &&
             document.visibilityState === 'visible'
           ) {
-            fetch('/api/widget/read', {
+            widgetFetch('/api/widget/read', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ token: tokenRef.current, conversationId })
@@ -974,7 +1005,7 @@ export default function WidgetPage() {
       form.append('file', file);
       form.append('token', tokenRef.current);
       form.append('conversationId', conversationId);
-      const res = await fetch('/api/widget/attachments', { method: 'POST', body: form });
+      const res = await widgetFetch('/api/widget/attachments', { method: 'POST', body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.attachment) {
         setActionError(data.error || 'Le fichier n’a pas pu être envoyé.');
@@ -1020,7 +1051,7 @@ export default function WidgetPage() {
     }
 
     try {
-      const res = await fetch('/api/widget/messages', {
+      const res = await widgetFetch('/api/widget/messages', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1074,7 +1105,7 @@ export default function WidgetPage() {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
     try {
-      const res = await fetch('/api/widget/escalate', {
+      const res = await widgetFetch('/api/widget/escalate', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -1131,17 +1162,20 @@ export default function WidgetPage() {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
     try {
-      const res = await fetch('/api/widget/session', {
+      const res = await widgetFetch('/api/widget/session', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           token: tokenRef.current,
+          siteKey: siteKeyRef.current || undefined,
+          embedded: typeof window !== 'undefined' && window.self !== window.top,
           forceNewConversation: true,
           context: contextRef.current
         })
       });
       if (res.ok) {
         const data = await res.json();
+        if (typeof data.contextToken === 'string') setWidgetContextToken(data.contextToken);
         if (data.conversationId) setConversationId(data.conversationId);
       }
     } catch {}
@@ -1153,7 +1187,7 @@ export default function WidgetPage() {
     if (accessTokenRef.current) {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
-    fetch('/api/widget/feedback', {
+    widgetFetch('/api/widget/feedback', {
       method: 'POST',
       headers,
       body: JSON.stringify({ messageId, value, token: tokenRef.current })
@@ -1165,7 +1199,7 @@ export default function WidgetPage() {
     if (!n) return;
     setVisitorName(n);
     setNameDraft('');
-    fetch('/api/widget/identify', {
+    widgetFetch('/api/widget/identify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: n, token: tokenRef.current })
@@ -1178,7 +1212,7 @@ export default function WidgetPage() {
     setPrechatBusy(true);
     setActionError(null);
     try {
-      const res = await fetch('/api/widget/identify', {
+      const res = await widgetFetch('/api/widget/identify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1217,7 +1251,7 @@ export default function WidgetPage() {
     setRgpdBusy(true);
     setActionError(null);
     try {
-      const res = await fetch('/api/widget/erase-request', {
+      const res = await widgetFetch('/api/widget/erase-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1242,7 +1276,7 @@ export default function WidgetPage() {
     setCsatBusy(true);
     setActionError(null);
     try {
-      const res = await fetch('/api/widget/csat', {
+      const res = await widgetFetch('/api/widget/csat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1271,7 +1305,7 @@ export default function WidgetPage() {
       setInput(val);
       if (!conversationId || !conversationStarted) return;
       const ping = (typing: boolean) =>
-        fetch('/api/widget/typing', {
+        widgetFetch('/api/widget/typing', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ conversationId, typing, token: tokenRef.current })
@@ -1327,7 +1361,9 @@ export default function WidgetPage() {
           )}
         >
           <p className="font-display text-sm font-bold text-ink">L’assistant n’a pas pu être chargé.</p>
-          <p className="text-xs text-ink-500">Vérifiez votre connexion Internet puis réessayez.</p>
+          <p className="text-xs text-ink-500">
+            {loadError || 'Vérifiez votre connexion Internet puis réessayez.'}
+          </p>
           <button
             onClick={() => window.location.reload()}
             className="btn-moment btn-moment-primary mt-2 rounded-xl px-5 py-2.5 text-xs font-semibold"
@@ -2308,7 +2344,7 @@ export default function WidgetPage() {
                     postToParent({ type: 'luminae:diagnostic_capture' });
                     setTimeout(() => setDiagBusy(false), 3000);
                   } else if (conversationId) {
-                    await fetch('/api/widget/diagnostic', {
+                    await widgetFetch('/api/widget/diagnostic', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
@@ -2397,7 +2433,7 @@ export default function WidgetPage() {
                     setCobrowseBusy(true);
                     setCobrowseError(null);
                     try {
-                      const res = await fetch('/api/widget/cobrowse', {
+                      const res = await widgetFetch('/api/widget/cobrowse', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({

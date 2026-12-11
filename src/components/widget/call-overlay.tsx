@@ -9,6 +9,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState, type MutableRefObject } from 'react';
+import { widgetFetch } from '@/lib/widget-client';
 import {
   fetchRtcConfig,
   formatCallDuration,
@@ -115,7 +116,7 @@ export function useVisitorCall({
       const cid = convIdRef.current;
       if (!cid) return null;
       try {
-        return await fetch('/api/widget/call', {
+        return await widgetFetch('/api/widget/call', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -137,7 +138,7 @@ export function useVisitorCall({
   const loadRtcConfig = useCallback(
     () =>
       fetchRtcConfig(() =>
-        fetch('/api/widget/turn', {
+        widgetFetch('/api/widget/turn', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ token: tokenRef.current, conversationId: convIdRef.current }),
@@ -643,7 +644,7 @@ export function useVisitorCall({
       const cid = convIdRef.current;
       cleanupLocal();
       if (wasActive && cid) {
-        fetch('/api/widget/call', {
+        widgetFetch('/api/widget/call', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({

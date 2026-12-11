@@ -10,6 +10,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { Icon, type IconName } from '@/components/icons';
 import { Badge, Button, Card, Field, InfoHint, Input, Notice, SaveBar, Section, Select, Skeleton, Switch, Tabs, Textarea } from '@/components/ui';
 import { BotOrb } from '@/components/widget/parts';
@@ -81,6 +82,7 @@ const FIELDS: (keyof AgentSettings)[] = [
   'company_description',
   'brand_vibe',
   'custom_instructions',
+  'operating_guidelines',
   'welcome_message',
   'fallback_message',
   'offline_message',
@@ -115,7 +117,18 @@ export function AgentStudio({
   onNavigate: (tab: string) => void;
   initialMode?: StudioMode;
 }) {
-  void onNavigate;
+  const searchParams = useSearchParams();
+  const urlBotId = searchParams?.get('botId') ?? null;
+  const [botsList, setBotsList] = useState<Array<{
+    id: string;
+    name: string;
+    display_name: string;
+    status: string;
+    is_default: boolean;
+    brand_id: string;
+    brand?: { id: string; name: string; primary_color: string } | null;
+  }>>([]);
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(urlBotId);
   const [studioMode, setStudioMode] = useState<StudioMode>(initialMode);
   const [profilesDirty, setProfilesDirty] = useState(false);
   const inWorkspace = usePageChrome();
@@ -130,20 +143,41 @@ export function AgentStudio({
   const [newSuggestion, setNewSuggestion] = useState('');
   const [advancedOpen, setAdvancedOpen] = useState(false);
 
+  useEffect(() => {
+    if (urlBotId) setSelectedBotId(urlBotId);
+  }, [urlBotId]);
+
+  useEffect(() => {
+    fetch('/api/admin/bots', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (!j?.bots) return;
+        setBotsList(j.bots);
+        setSelectedBotId((prev) => {
+          if (prev && j.bots.some((b: { id: string }) => b.id === prev)) return prev;
+          const def = j.bots.find((b: { is_default: boolean }) => b.is_default) ?? j.bots[0];
+          return def?.id ?? null;
+        });
+      })
+      .catch(() => {});
+  }, []);
+
+  const draftStorageKey = selectedBotId ? `${DRAFT_KEY}:${selectedBotId}` : DRAFT_KEY;
+
   const load = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetch('/api/admin/bot-settings', { cache: 'no-store' });
+      const qs = selectedBotId ? `?botId=${encodeURIComponent(selectedBotId)}` : '';
+      const res = await fetch(`/api/admin/bot-settings${qs}`, { cache: 'no-store' });
       if (!res.ok) throw new Error(res.status === 404 ? 'Réglages introuvables : le jeu de données initial n’a pas été exécuté.' : `HTTP ${res.status}`);
-      const j = (await res.json()) as { settings: AgentSettings };
+      const j = (await res.json()) as { settings: AgentSettings; bot?: { id: string } };
+      if (!selectedBotId && j.bot?.id) setSelectedBotId(j.bot.id);
       setSaved(j.settings);
 
-      // Un brouillon non enregistré (navigation, rechargement) est restauré tel
-      // quel : l'utilisateur ne perd jamais sa saisie.
       let restored: AgentSettings | null = null;
       try {
-        const raw = sessionStorage.getItem(DRAFT_KEY);
+        const raw = sessionStorage.getItem(draftStorageKey);
         if (raw) {
           const parsed = JSON.parse(raw) as AgentSettings;
           if (parsed && typeof parsed === 'object' && fingerprint(parsed) !== fingerprint(j.settings)) {
@@ -167,7 +201,7 @@ export function AgentStudio({
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [selectedBotId, draftStorageKey]);
 
   useEffect(() => {
     load();
@@ -180,12 +214,12 @@ export function AgentStudio({
   useEffect(() => {
     if (!saved || !draft) return;
     try {
-      if (dirty) sessionStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
-      else sessionStorage.removeItem(DRAFT_KEY);
+      if (dirty) sessionStorage.setItem(draftStorageKey, JSON.stringify(draft));
+      else sessionStorage.removeItem(draftStorageKey);
     } catch {
       /* stockage indisponible : la saisie reste en mémoire */
     }
-  }, [draft, dirty, saved]);
+  }, [draft, dirty, saved, draftStorageKey]);
 
   // Quitter la page avec des modifications non enregistrées doit être explicite.
   useEffect(() => {
@@ -247,7 +281,11 @@ export function AgentStudio({
       const res = await fetch('/api/admin/bot-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...draft, suggestions: (draft.suggestions ?? []).filter(Boolean) })
+        body: JSON.stringify({
+          ...draft,
+          ...(selectedBotId ? { botId: selectedBotId } : {}),
+          suggestions: (draft.suggestions ?? []).filter(Boolean)
+        })
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
@@ -257,7 +295,7 @@ export function AgentStudio({
       setSaved(j.settings);
       setDraft({ ...j.settings, suggestions: suggestionList(j.settings.suggestions) });
       try {
-        sessionStorage.removeItem(DRAFT_KEY);
+        sessionStorage.removeItem(draftStorageKey);
       } catch {
         /* ignore */
       }
@@ -276,7 +314,7 @@ export function AgentStudio({
     if (!saved) return;
     setDraft({ ...saved, suggestions: saved.suggestions ?? [] });
     try {
-      sessionStorage.removeItem(DRAFT_KEY);
+      sessionStorage.removeItem(draftStorageKey);
     } catch {
       /* ignore */
     }
@@ -330,20 +368,64 @@ export function AgentStudio({
     setStudioMode(next);
   }
 
+  const activeBotMeta = botsList.find((b) => b.id === selectedBotId) ?? null;
+
   const modeSwitcher = (
-    <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-      <Tabs<StudioMode>
-        value={studioMode}
-        onChange={switchStudioMode}
-        tabs={[
-          { key: 'general', label: dirty ? 'Identité & Ton •' : 'Identité & Ton' },
-          { key: 'test', label: 'Tester' },
-          { key: 'profiles', label: profilesDirty ? 'Profils & Règles •' : 'Profils & Règles' },
-          { key: 'workflows', label: 'Automatisations' },
-          { key: 'coach', label: 'Coach IA' },
-          { key: 'provider', label: 'Moteur IA' }
-        ]}
-      />
+    <div className="mb-4 space-y-3">
+      {botsList.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-mist-300/70 bg-white px-4 py-2.5 shadow-card">
+          <div className="flex min-w-0 items-center gap-2.5">
+            {activeBotMeta?.brand && (
+              <span
+                className="h-3 w-3 shrink-0 rounded-full"
+                style={{ backgroundColor: activeBotMeta.brand.primary_color || '#0B7A6E' }}
+              />
+            )}
+            <label htmlFor="studio-bot-select" className="text-xs font-medium text-ink-600">
+              Assistant configuré :
+            </label>
+            <Select
+              id="studio-bot-select"
+              value={selectedBotId ?? ''}
+              onChange={(e) => {
+                setSelectedBotId(e.target.value || null);
+                setNotice(null);
+              }}
+              className="h-8 min-w-[220px] py-1 text-xs font-medium"
+            >
+              {botsList.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.brand?.name ? `${b.brand.name} — ` : ''}{b.name} ({b.display_name})
+                </option>
+              ))}
+            </Select>
+            {activeBotMeta && (
+              <Badge tone={activeBotMeta.status === 'active' ? 'success' : 'neutral'}>
+                {activeBotMeta.status === 'active' ? 'Actif' : 'Inactif'}
+              </Badge>
+            )}
+          </div>
+          <Button size="sm" variant="ghost" onClick={() => onNavigate('brands')}>
+            <Icon name="globe" className="h-3.5 w-3.5" />
+            Gérer les marques &amp; bots
+          </Button>
+        </div>
+      )}
+
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Tabs<StudioMode>
+          value={studioMode}
+          onChange={switchStudioMode}
+          tabs={[
+            { key: 'general', label: dirty ? 'Identité & Ton •' : 'Identité & Ton' },
+            { key: 'test', label: 'Tester' },
+            { key: 'profiles', label: profilesDirty ? 'Profils & Règles •' : 'Profils & Règles' },
+            { key: 'workflows', label: 'Automatisations' },
+            { key: 'coach', label: 'Coach IA' },
+            { key: 'provider', label: 'Moteur IA' }
+          ]}
+        />
+      </div>
     </div>
   );
 
@@ -352,6 +434,7 @@ export function AgentStudio({
       <div>
         {modeSwitcher}
         <AgentTestPanel
+          botId={selectedBotId}
           draft={dirty ? (draft as unknown as Record<string, unknown>) : null}
           onEdit={() => setStudioMode('general')}
         />
@@ -363,7 +446,7 @@ export function AgentStudio({
     return (
       <div>
         {modeSwitcher}
-        <ProfileStudio onDirtyChange={setProfilesDirty} />
+        <ProfileStudio botId={selectedBotId} onDirtyChange={setProfilesDirty} />
       </div>
     );
   }
@@ -372,7 +455,7 @@ export function AgentStudio({
     return (
       <div>
         {modeSwitcher}
-        <AiCoachPanel />
+        <AiCoachPanel botId={selectedBotId} brandId={activeBotMeta?.brand_id ?? null} />
       </div>
     );
   }
@@ -381,7 +464,7 @@ export function AgentStudio({
     return (
       <div>
         {modeSwitcher}
-        <AiProviderPanel />
+        <AiProviderPanel botId={selectedBotId} />
       </div>
     );
   }
@@ -685,9 +768,9 @@ export function AgentStudio({
               </Field>
 
               <Field
-                label="Consignes importantes"
+                label="Instructions système"
                 htmlFor="custom_instructions"
-                hint="Ce que l’assistant peut promettre, refuser ou transférer."
+                hint="Rôle, périmètre, ce que l’assistant peut promettre, refuser ou transférer."
               >
                 <Textarea
                   id="custom_instructions"
@@ -696,6 +779,21 @@ export function AgentStudio({
                   value={draft.custom_instructions ?? ''}
                   onChange={(e) => set('custom_instructions', e.target.value)}
                   placeholder="Ex. Ne jamais promettre de remboursement sans validation d’un conseiller."
+                />
+              </Field>
+
+              <Field
+                label="Consignes de fonctionnement"
+                htmlFor="operating_guidelines"
+                hint="Procédures internes propres à ce bot (horaires SAV, escalade prioritaire, ton spécifique)."
+              >
+                <Textarea
+                  id="operating_guidelines"
+                  rows={3}
+                  maxLength={2000}
+                  value={draft.operating_guidelines ?? ''}
+                  onChange={(e) => set('operating_guidelines', e.target.value)}
+                  placeholder="Ex. Pour toute panne matérielle, demander le numéro de série avant de transférer."
                 />
               </Field>
             </div>

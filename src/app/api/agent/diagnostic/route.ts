@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertConversationAccess, AuthError, requireAgent } from '@/lib/auth';
 import { broadcast } from '@/lib/broadcast';
 import { formatAgentPublicName } from '@/lib/cobrowse';
 import { origineEtrangere } from '@/lib/csrf';
@@ -22,6 +22,7 @@ export async function POST(req: Request) {
     if (!isUuid(conversationId)) {
       return NextResponse.json({ error: 'ID de conversation invalide.' }, { status: 400 });
     }
+    await assertConversationAccess(agent, conversationId);
 
     await broadcast(`conv:${conversationId}`, 'diagnostic:request', {
       agent_name: formatAgentPublicName(agent.full_name)

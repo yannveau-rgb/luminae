@@ -5,6 +5,8 @@ import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
 import { normalizeAudiences, parseKnowledgeFile, type ParsedArticle } from '@/lib/knowledge-importer';
+import { getDefaultBot, getDefaultOrganization, syncResourceBotLinks } from '@/lib/multi-brand';
+import { isUuid } from '@/lib/utils';
 
 export const maxDuration = 300;
 export const dynamic = 'force-dynamic';
@@ -13,7 +15,8 @@ const MAX_IMPORT_ARTICLES = 100;
 
 /**
  * POST /api/admin/articles/import
- * Importation et conversion automatique d'un document complet (.md, .json, .csv, .txt) en articles RAG.
+ * Importation et conversion automatique d'un document complet (.md, .json, .csv, .txt) en articles RAG
+ * avec portée multi-bots contrôlée et protection stricte du mode `replace`.
  */
 export async function POST(req: Request) {
   if (origineEtrangere(req)) {
@@ -24,12 +27,14 @@ export async function POST(req: Request) {
     const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
     if (limited) return limited;
     const body = await req.json().catch(() => ({}));
-    const { action, rawContent, fileName, mode, articles: directArticles } = body as {
+    const { action, rawContent, fileName, mode, articles: directArticles, scope: rawScope, bot_ids: rawBotIds } = body as {
       action: 'preview' | 'import';
       rawContent?: string;
       fileName?: string;
       mode?: 'append' | 'replace';
       articles?: ParsedArticle[];
+      scope?: unknown;
+      bot_ids?: unknown;
     };
 
     let parsedArticles: ParsedArticle[] = [];
@@ -51,7 +56,6 @@ export async function POST(req: Request) {
       parsedArticles = parsedArticles.slice(0, MAX_IMPORT_ARTICLES);
     }
 
-    // Action 1 : Prévisualisation des articles détectés
     if (action === 'preview') {
       return NextResponse.json({
         success: true,
@@ -63,22 +67,75 @@ export async function POST(req: Request) {
       });
     }
 
-    // Action 2 : Importation en base & Génération des Embeddings Mistral
     const db = supabaseAdmin();
+    const targetScope: 'global' | 'scoped' = rawScope === 'global' ? 'global' : 'scoped';
+    let targetBotIds: string[] = Array.isArray(rawBotIds)
+      ? Array.from(new Set(rawBotIds.filter((x): x is string => typeof x === 'string' && isUuid(x))))
+      : [];
+
+    if (targetScope === 'scoped' && !Array.isArray(rawBotIds)) {
+      const def = await getDefaultBot();
+      targetBotIds = def ? [def.bot.id] : [];
+    }
 
     if (mode === 'replace') {
-      // Suppression de tous les anciens articles pour remplacement intégral
-      const { error: delErr } = await db.from('articles').delete().neq('id', '00000000-0000-0000-0000-000000000000');
-      if (delErr) {
-        // Ne rien insérer : on cumulerait anciens et nouveaux articles au lieu de remplacer.
-        console.error('[import] Erreur lors de la suppression des anciens articles:', delErr.message);
+      // Sécurité multi-marques : on interdit d'effacer toute la base si plusieurs bots ou partage global.
+      if (targetScope !== 'scoped' || targetBotIds.length !== 1) {
         return NextResponse.json(
-          { error: 'La suppression des anciens articles a échoué : rien n’a été importé.' },
-          { status: 500 }
+          {
+            error:
+              'Le mode « Remplacer » exige de cibler un seul assistant spécifique afin de ne jamais supprimer les articles des autres marques.'
+          },
+          { status: 400 }
         );
+      }
+
+      const targetBotId = targetBotIds[0];
+      const { data: botLinks, error: linkErr } = await db
+        .from('article_bots')
+        .select('article_id')
+        .eq('bot_id', targetBotId);
+      if (linkErr) {
+        return NextResponse.json({ error: 'Impossible de lire les articles du bot cible.' }, { status: 500 });
+      }
+
+      const linkedIds = (botLinks ?? []).map((r) => r.article_id);
+      if (linkedIds.length > 0) {
+        // Ne supprimer que les articles `scoped` exclusivement rattachés à cet unique bot.
+        const [{ data: allLinksForThese }, { data: artScopes }] = await Promise.all([
+          db.from('article_bots').select('article_id, bot_id').in('article_id', linkedIds),
+          db.from('articles').select('id, scope').in('id', linkedIds)
+        ]);
+
+        const linkCountByArticle = new Map<string, number>();
+        for (const l of allLinksForThese ?? []) {
+          linkCountByArticle.set(l.article_id, (linkCountByArticle.get(l.article_id) ?? 0) + 1);
+        }
+        const scopedSet = new Set(
+          (artScopes ?? []).filter((a) => a.scope !== 'global').map((a) => a.id)
+        );
+        const exclusiveIds = linkedIds.filter(
+          (aid) => scopedSet.has(aid) && (linkCountByArticle.get(aid) ?? 0) === 1
+        );
+        const sharedIds = linkedIds.filter((aid) => !exclusiveIds.includes(aid));
+
+        if (sharedIds.length > 0) {
+          // Pour les articles mutualisés avec d'autres bots, on retire uniquement le lien vers ce bot.
+          await db.from('article_bots').delete().eq('bot_id', targetBotId).in('article_id', sharedIds);
+        }
+        if (exclusiveIds.length > 0) {
+          const { error: delErr } = await db.from('articles').delete().in('id', exclusiveIds);
+          if (delErr) {
+            return NextResponse.json(
+              { error: 'La suppression des anciens articles du bot a échoué : rien n’a été importé.' },
+              { status: 500 }
+            );
+          }
+        }
       }
     }
 
+    const org = await getDefaultOrganization();
     let indexedCount = 0;
     let failedIndexCount = 0;
     const insertedArticles: { id: string; title: string; category: string }[] = [];
@@ -89,10 +146,8 @@ export async function POST(req: Request) {
       const content = item.content.slice(0, 12000);
       const category = (item.category || 'Général').slice(0, 80);
       const tags = (item.tags || []).slice(0, 10);
-      // Les articles reviennent du client (aperçu) : on re-valide les profils côté serveur.
-      const audiences = normalizeAudiences(item.audiences);
+      const audiences = normalizeAudiences(item.audiences) ?? ['all'];
 
-      // Calcul de l'embedding Mistral
       let embedding: number[] | null = null;
       try {
         embedding = await embedText(`${title}\n\n${content}`);
@@ -104,24 +159,26 @@ export async function POST(req: Request) {
         }
       }
 
-      const basePayload = { title, content, category, tags, embedding, created_by: admin.id };
-      let { data: inserted, error: insErr } = await db
+      const { data: inserted, error: insErr } = await db
         .from('articles')
-        .insert((audiences ? { ...basePayload, audiences } : basePayload) as any)
+        .insert({
+          organization_id: org?.id ?? null,
+          scope: targetScope,
+          title,
+          content,
+          category,
+          tags,
+          audiences,
+          embedding,
+          created_by: admin.id
+        })
         .select('id, title, category')
         .single();
-      // Base antérieure à la migration 0020 (pas de colonne audiences) : on importe sans profils.
-      if (insErr && audiences && /column|audiences|schema cache/i.test(insErr.message)) {
-        ({ data: inserted, error: insErr } = await db
-          .from('articles')
-          .insert(basePayload as any)
-          .select('id, title, category')
-          .single());
-      }
 
-      if (insErr) {
-        errors.push(`Erreur insertion '${title}': ${insErr.message}`);
-      } else if (inserted) {
+      if (insErr || !inserted) {
+        errors.push(`Erreur insertion '${title}': ${insErr?.message ?? 'inconnu'}`);
+      } else {
+        await syncResourceBotLinks('article_bots', 'article_id', inserted.id, targetScope, targetBotIds);
         insertedArticles.push(inserted);
       }
     }

@@ -14,8 +14,9 @@ export function verifyIdentitySignature(params: {
   profile: string;
   issuedAt?: number | null;
   signature?: string | null;
+  secretOverride?: string | null;
 }): { verified: boolean; strictEnforced: boolean } {
-  const secret = (process.env.LUMINAE_IDENTITY_SECRET ?? '').trim();
+  const secret = (params.secretOverride ?? process.env.LUMINAE_IDENTITY_SECRET ?? '').trim();
   if (!secret) {
     return { verified: false, strictEnforced: false };
   }

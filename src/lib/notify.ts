@@ -12,6 +12,8 @@ export async function notifyAgents(params: {
   title: string;
   body?: string;
   conversationId?: string;
+  /** Cibler uniquement les agents autorisés sur cette marque. */
+  brandId?: string;
   /** Ne pas notifier cet agent (ex. l'auteur du message). */
   exceptAgentId?: string;
   /** Cibler un seul agent (ex. conversation déjà assignée). */
@@ -21,28 +23,40 @@ export async function notifyAgents(params: {
 
   let agents: Array<{
     id: string;
+    role?: string;
+    brand_access_scope?: string | null;
     notification_prefs?: Record<string, boolean> | null;
     silent_mode?: boolean | null;
     is_online?: boolean | null;
   }> = [];
 
-  const withPresence = await db
-    .from('agents')
-    .select('id, notification_prefs, silent_mode, is_online');
+  const [withPresence, brandAccessRes] = await Promise.all([
+    db.from('agents').select('id, role, brand_access_scope, notification_prefs, silent_mode, is_online'),
+    params.brandId ? db.from('agent_brands').select('agent_id').eq('brand_id', params.brandId) : Promise.resolve({ data: [] })
+  ]);
 
   if (!withPresence.error && Array.isArray(withPresence.data)) {
     agents = withPresence.data as any;
   } else {
-    const fallback = await db.from('agents').select('id, notification_prefs, silent_mode');
+    const fallback = await db.from('agents').select('id, role, notification_prefs, silent_mode');
     agents = (fallback.data as any) ?? [];
   }
 
   if (agents.length === 0) return;
 
+  const allowedForBrand = new Set((brandAccessRes.data ?? []).map((r: { agent_id: string }) => r.agent_id));
   const rows = [];
   for (const agent of agents) {
     if (params.exceptAgentId && agent.id === params.exceptAgentId) continue;
     if (params.onlyAgentId && agent.id !== params.onlyAgentId) continue;
+    if (
+      params.brandId &&
+      agent.role !== 'admin' &&
+      (agent.brand_access_scope ?? 'all') === 'restricted' &&
+      !allowedForBrand.has(agent.id)
+    ) {
+      continue;
+    }
     if (agent.silent_mode) continue;
 
     const prefs = (agent.notification_prefs ?? {}) as Record<string, boolean>;

@@ -85,7 +85,15 @@ interface VerifyResult {
   targetHost?: string;
 }
 
-export function InstallGuidePanel() {
+export function InstallGuidePanel({
+  siteId = null,
+  siteKey = null,
+  siteDomain = null
+}: {
+  siteId?: string | null;
+  siteKey?: string | null;
+  siteDomain?: string | null;
+} = {}) {
   const [selectedPlatform, setSelectedPlatform] = useState('html');
   const [copied, setCopied] = useState(false);
   const [verifyUrl, setVerifyUrl] = useState('');
@@ -99,9 +107,17 @@ export function InstallGuidePanel() {
     if (typeof window !== 'undefined') setAppUrl(window.location.origin);
   }, []);
 
+  useEffect(() => {
+    if (siteDomain && !verifyUrl) {
+      setVerifyUrl(siteDomain.startsWith('http') ? siteDomain : `https://${siteDomain}`);
+    }
+  }, [siteDomain, verifyUrl]);
+
   const base = appUrl.replace(/\/$/, '');
-  const snippet = `<script src="${base}/embed.js"\n        data-luminae-src="${base}"\n        async></script>`;
-  const nextSnippet = `import Script from 'next/script';\n\n<Script src="${base}/embed.js" data-luminae-src="${base}" strategy="lazyOnload" />`;
+  const keyAttr = siteKey ? `\n        data-luminae-key="${siteKey}"` : '';
+  const nextKeyAttr = siteKey ? ` data-luminae-key="${siteKey}"` : '';
+  const snippet = `<script src="${base}/embed.js"\n        data-luminae-src="${base}"${keyAttr}\n        async></script>`;
+  const nextSnippet = `import Script from 'next/script';\n\n<Script src="${base}/embed.js" data-luminae-src="${base}"${nextKeyAttr} strategy="lazyOnload" />`;
 
   async function copy(text: string) {
     try {
@@ -122,7 +138,7 @@ export function InstallGuidePanel() {
       const res = await fetch('/api/admin/verify-install', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: verifyUrl.trim() })
+        body: JSON.stringify({ url: verifyUrl.trim(), ...(siteId ? { siteId } : {}) })
       });
       const data = (await res.json().catch(() => null)) as VerifyResult | null;
       if (!data) {

@@ -47,7 +47,8 @@ export function botSystemPrompt(
     settings.company_activity ? `Activité : ${settings.company_activity}` : '',
     settings.company_description ? `Description de l'entreprise : ${settings.company_description}` : '',
     settings.brand_vibe ? `Ambiance & Style de marque : ${settings.brand_vibe}` : '',
-    settings.custom_instructions ? `Consignes spécifiques de l'entreprise : ${settings.custom_instructions}` : ''
+    settings.custom_instructions ? `Instructions système : ${settings.custom_instructions}` : '',
+    settings.operating_guidelines ? `Consignes de fonctionnement : ${settings.operating_guidelines}` : ''
   ]
     .filter(Boolean)
     .join('\n');

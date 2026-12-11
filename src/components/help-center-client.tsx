@@ -16,13 +16,23 @@ interface PublicArticle {
 
 export function HelpCenterClient({
   brandName,
+  brandLogoUrl,
+  accentColor = '#0B7A6E',
+  siteKey,
+  brandSlug,
   initialArticles,
   categories
 }: {
   brandName: string;
+  brandLogoUrl?: string | null;
+  accentColor?: string;
+  siteKey?: string | null;
+  brandSlug?: string | null;
   initialArticles: PublicArticle[];
   categories: string[];
 }) {
+  const widgetHref = siteKey ? `/widget?key=${encodeURIComponent(siteKey)}` : '/widget';
+  const aideHref = brandSlug ? `/aide?brand=${encodeURIComponent(brandSlug)}` : siteKey ? `/aide?key=${encodeURIComponent(siteKey)}` : '/aide';
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<string>('');
   const [openId, setOpenId] = useState<string | null>(null);
@@ -54,15 +64,27 @@ export function HelpCenterClient({
       {/* En-tête */}
       <header className="border-b border-mist-200 bg-white/90 backdrop-blur-md">
         <div className="mx-auto flex max-w-4xl items-center justify-between px-4 py-4 sm:px-6">
-          <Link href="/aide" className="flex items-center gap-2 font-display text-base font-bold text-ink">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-lagoon-600 text-xs font-bold text-white">
-              L
-            </span>
+          <Link href={aideHref} className="flex items-center gap-2 font-display text-base font-bold text-ink">
+            {brandLogoUrl ? (
+              <img
+                src={brandLogoUrl}
+                alt={brandName}
+                className="h-8 w-8 rounded-xl border border-mist-200 object-cover"
+              />
+            ) : (
+              <span
+                className="flex h-8 w-8 items-center justify-center rounded-xl text-xs font-bold text-white"
+                style={{ backgroundColor: accentColor || '#0B7A6E' }}
+              >
+                {brandName.slice(0, 1).toUpperCase() || 'L'}
+              </span>
+            )}
             <span>{brandName} · Centre d’aide</span>
           </Link>
           <Link
-            href="/widget"
-            className="inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white shadow-card transition hover:bg-lagoon-500"
+            href={widgetHref}
+            className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold text-white shadow-card transition hover:opacity-90"
+            style={{ backgroundColor: accentColor || '#0B7A6E' }}
           >
             <Icon name="inbox" className="h-3.5 w-3.5" />
             <span>Contacter le support</span>

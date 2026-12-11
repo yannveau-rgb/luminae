@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertBrandAccess, assertConversationAccess, AuthError, requireAgent } from '@/lib/auth';
+import { getBotWithBrand } from '@/lib/multi-brand';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { origineEtrangere } from '@/lib/csrf';
@@ -92,6 +93,7 @@ export async function POST(req: Request) {
     if (!conv) {
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
+    await assertBrandAccess(agent, conv.brand_id);
 
     const { data: msg, error: msgErr } = await db
       .from('messages')
@@ -163,7 +165,8 @@ export async function POST(req: Request) {
               body: text.slice(0, 140),
               conversationId: conv.id,
               onlyAgentId: member.id,
-              exceptAgentId: agent.id
+              exceptAgentId: agent.id,
+              brandId: conv.brand_id
             }).catch(() => {});
           }
         }
@@ -195,6 +198,12 @@ export async function POST(req: Request) {
       if (vis?.email) {
         const lastSeenMs = vis.last_seen_at ? new Date(vis.last_seen_at).getTime() : 0;
         if (Date.now() - lastSeenMs > 2 * 60 * 1000) {
+          const [botBundle, siteRow] = await Promise.all([
+            getBotWithBrand(conv.bot_id).catch(() => null),
+            conv.site_id
+              ? db.from('brand_sites').select('public_key').eq('id', conv.site_id).maybeSingle()
+              : Promise.resolve({ data: null })
+          ]);
           sendReplyNotificationEmail({
             to: vis.email,
             visitorName: vis.display_name,
@@ -202,7 +211,10 @@ export async function POST(req: Request) {
             ticketNumber: fresh.ticket_number,
             conversationId: fresh.id,
             replyText: text,
-            resumeUrl: fresh.source_url
+            resumeUrl: fresh.source_url,
+            brandName: botBundle?.brand.name,
+            brandColor: botBundle?.brand.primary_color,
+            siteKey: siteRow.data?.public_key ?? null
           }).catch(() => {});
         }
       }
@@ -257,6 +269,7 @@ export async function PATCH(req: Request) {
     if (!existing) {
       return NextResponse.json({ error: 'Message introuvable.' }, { status: 404 });
     }
+    await assertConversationAccess(agent, existing.conversation_id);
     // Seuls les messages d'agent sont modifiables : l'auteur, ou un admin (modération).
     if (existing.sender !== 'agent' || (existing.agent_id !== agent.id && agent.role !== 'admin')) {
       return NextResponse.json({ error: 'Vous ne pouvez modifier que vos propres messages.' }, { status: 403 });
@@ -365,6 +378,7 @@ export async function DELETE(req: Request) {
     if (!existing) {
       return NextResponse.json({ error: 'Message introuvable.' }, { status: 404 });
     }
+    await assertConversationAccess(agent, existing.conversation_id);
     if (existing.sender !== 'agent' || (existing.agent_id !== agent.id && agent.role !== 'admin')) {
       return NextResponse.json({ error: 'Vous ne pouvez supprimer que vos propres messages.' }, { status: 403 });
     }

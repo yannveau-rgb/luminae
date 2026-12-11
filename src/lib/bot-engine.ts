@@ -8,6 +8,7 @@ import { buildBotMessages, buildSummaryMessages, NO_ANSWER, smallTalkKind } from
 import { teamAvailability } from './business-hours';
 import { notifyAgents } from './notify';
 import { safeFetch } from './ssrf';
+import { getBotWithBrand, getDefaultBot } from './multi-brand';
 import { createHmac } from 'crypto';
 import {
   COLLECT_FIELD_META,
@@ -22,27 +23,20 @@ import type { BotSettings, Conversation, Message, VisitorContext } from './types
 
 /**
  * Moteur de réponse du bot.
- * Pipeline : intention humaine → small talk → RAG Hybride (seuil) → Mistral SSE Stream → escalade.
+ * Pipeline : intention humaine → small talk → RAG Hybride cloisonné par bot → Mistral SSE Stream → escalade.
  * Appelé après l'insertion du message visiteur.
  */
 export async function runBotPipeline(conversationId: string, visitorText: string): Promise<void> {
   const db = supabaseAdmin();
-  const [{ data: conv }, { data: settings }] = await Promise.all([
-    db.from('conversations').select('*').eq('id', conversationId).maybeSingle(),
-    db.from('bot_settings').select('*').eq('id', 1).maybeSingle()
-  ]);
+  const { data: conv } = await db.from('conversations').select('*').eq('id', conversationId).maybeSingle();
   if (!conv || conv.status !== 'bot') return;
 
-  const rawStore = ((settings?.suggestions as Record<string, unknown>) ?? {}) as Record<string, unknown>;
-  const companyInfo = ((rawStore.company_info ?? rawStore.company ?? {}) as Record<string, string>);
-  const botSettings: BotSettings = {
-    ...(settings as BotSettings),
-    company_name: companyInfo.company_name ?? (settings as Record<string, unknown>)?.company_name as string ?? null,
-    company_activity: companyInfo.company_activity ?? (settings as Record<string, unknown>)?.company_activity as string ?? null,
-    company_description: companyInfo.company_description ?? (settings as Record<string, unknown>)?.company_description as string ?? null,
-    brand_vibe: companyInfo.brand_vibe ?? (settings as Record<string, unknown>)?.brand_vibe as string ?? null,
-    custom_instructions: companyInfo.custom_instructions ?? (settings as Record<string, unknown>)?.custom_instructions as string ?? null
-  };
+  const bundle = conv.bot_id ? await getBotWithBrand(conv.bot_id) : await getDefaultBot();
+  if (!bundle) return;
+
+  const { bot, brand, normalizedSettings: botSettings } = bundle;
+  const brandId = conv.brand_id || brand.id;
+  const botId = conv.bot_id || bot.id;
 
   // 0) Profil visiteur, extraction auto d'infos (e-mail, tél, dossier) & règles rapides
   const { data: visitorRow } = await db
@@ -75,7 +69,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       .update({ custom_context: customContext } as any)
       .eq('id', conversationId);
   }
-  const profilesMap = resolveProfilesMap(rawStore);
+  const profilesMap = resolveProfilesMap({ profiles: bot.profiles_config });
   const profileConfig = profilesMap[profileKey];
   const profileMeta = PROFILE_META[profileKey];
 
@@ -199,7 +193,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
     visitorText,
     context,
     botSettings,
-    profileConfig.allowedAudiences
+    { botId, allowedAudiences: profileConfig.allowedAudiences }
   ).catch((err) => {
     console.error('[bot] RAG indisponible', err);
     aiDown = true;
@@ -263,6 +257,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       {
         temperature: 0.35,
         maxTokens: 600,
+        botId,
         onProgress: async (partialText) => {
           // N'émet pas de flux tant que le début pourrait correspondre au jeton d'abstention [[NO_ANSWER]]
           const trimmed = partialText.trimStart();
@@ -371,14 +366,18 @@ export async function escalateConversation(
   reason: 'explicit' | 'no_match' | 'ai_down'
 ): Promise<void> {
   const db = supabaseAdmin();
-  const { open, availableAgents, waitPhrase } = await teamAvailability();
+  const bundle = conv.bot_id ? await getBotWithBrand(conv.bot_id) : await getDefaultBot();
+  const brandId = conv.brand_id || bundle?.brand.id;
+  const botId = conv.bot_id || bundle?.bot.id;
+  const { open, availableAgents, waitPhrase } = await teamAvailability(brandId);
 
-  const rawStore = (settings?.suggestions && typeof settings.suggestions === 'object' && !Array.isArray(settings.suggestions))
-    ? (settings.suggestions as Record<string, unknown>)
-    : {};
-  const routingConfig = (rawStore.routing as Record<string, unknown> | undefined) ?? null;
-  const webhooksConfig = (rawStore.webhooks as Record<string, unknown> | undefined) ?? null;
-  const slackConfig = (rawStore.slack as Record<string, unknown> | undefined) ?? null;
+  const brandInt = (bundle?.brand.integrations_config ?? {}) as Record<string, unknown>;
+  const routingConfig = (bundle?.bot.routing_config as Record<string, unknown> | null) ?? null;
+  const webhooksConfig =
+    (bundle?.bot.webhooks_config as Record<string, unknown> | null) ??
+    (brandInt.webhooks as Record<string, unknown> | undefined) ??
+    null;
+  const slackConfig = (brandInt.slack as Record<string, unknown> | undefined) ?? null;
 
   const intro =
     reason === 'explicit'
@@ -444,6 +443,7 @@ export async function escalateConversation(
             : 'Conversation en file (hors horaires)',
     body: lastText,
     conversationId: conv.id,
+    brandId,
     onlyAgentId: routedAgentId ?? undefined
   });
 
@@ -458,6 +458,8 @@ export async function escalateConversation(
     const payloadStr = JSON.stringify({
       event: 'conversation.escalated',
       conversationId: conv.id,
+      brandId,
+      botId,
       reason,
       status: nextStatus,
       assignedAgentId: routedAgentId,
@@ -498,11 +500,11 @@ export async function escalateConversation(
 
   // Génération proactive du résumé d'escalade IA pour le conseiller (non bloquant)
   if (!conv.summary) {
-    generateProactiveSummary(conv.id).catch(() => {});
+    generateProactiveSummary(conv.id, botId).catch(() => {});
   }
 }
 
-async function generateProactiveSummary(conversationId: string): Promise<void> {
+async function generateProactiveSummary(conversationId: string, botId?: string): Promise<void> {
   const db = supabaseAdmin();
   const { data: historyDesc } = await db
     .from('messages')
@@ -520,7 +522,8 @@ async function generateProactiveSummary(conversationId: string): Promise<void> {
 
   const summary = await chatCompletion(buildSummaryMessages(visible, null), {
     temperature: 0.25,
-    maxTokens: 160
+    maxTokens: 160,
+    botId
   });
   if (!summary) return;
 

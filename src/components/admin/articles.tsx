@@ -13,6 +13,12 @@ import { Badge, Button, IconButton } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { cn, timeAgo } from '@/lib/utils';
 import type { ParsedArticle } from '@/lib/knowledge-importer';
+import {
+  BotScopeSelector,
+  ResourceScopeBadges,
+  type LinkedBotSummary,
+  type ScopeBrandOption
+} from './bot-scope-selector';
 
 interface ArticleRow {
   id: string;
@@ -20,6 +26,9 @@ interface ArticleRow {
   category: string;
   tags: string[];
   audiences?: string[];
+  scope?: 'global' | 'scoped';
+  bot_ids?: string[];
+  bots?: LinkedBotSummary[];
   created_at: string;
   updated_at: string;
   indexed: boolean;
@@ -31,6 +40,8 @@ interface FormState {
   category: string;
   tags: string;
   audiences: string[];
+  scope: 'global' | 'scoped';
+  botIds: string[];
   content: string;
 }
 
@@ -47,17 +58,34 @@ interface ImportState {
   fileName: string;
   rawContent: string;
   mode: 'append' | 'replace';
+  scope: 'global' | 'scoped';
+  botIds: string[];
   articles: ParsedArticle[];
 }
 
-const EMPTY: FormState = { id: null, title: '', category: '', tags: '', audiences: ['all'], content: '' };
+const EMPTY: FormState = {
+  id: null,
+  title: '',
+  category: '',
+  tags: '',
+  audiences: ['all'],
+  scope: 'scoped',
+  botIds: [],
+  content: ''
+};
 
 
 /** Limite appliquée par le serveur (troncature au-delà). */
 const MAX_CONTENT = 12000;
 
-export function ArticlesPanel() {
+export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) {
   const [articles, setArticles] = useState<ArticleRow[]>([]);
+  const [brands, setBrands] = useState<ScopeBrandOption[]>([]);
+  const [filterBrandId, setFilterBrandId] = useState<string>('all');
+  const [filterBotId, setFilterBotId] = useState<string>(initialBotId ?? 'all');
+  const [filterScope, setFilterScope] = useState<'all' | 'global' | 'scoped'>('all');
+  const [urlScope, setUrlScope] = useState<'global' | 'scoped'>('scoped');
+  const [urlBotIds, setUrlBotIds] = useState<string[]>(initialBotId ? [initialBotId] : []);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error' | 'warn'; text: string } | null>(null);
@@ -102,7 +130,25 @@ export function ArticlesPanel() {
     ])
   ).sort((a, b) => a.localeCompare(b, 'fr'));
 
+  const visibleBotsForFilter =
+    filterBrandId === 'all'
+      ? brands.flatMap((b) => b.bots.map((bt) => ({ ...bt, brandName: b.name })))
+      : (brands.find((b) => b.id === filterBrandId)?.bots ?? []).map((bt) => ({
+          ...bt,
+          brandName: brands.find((b) => b.id === filterBrandId)?.name ?? ''
+        }));
+
   const filteredArticles = articles.filter((a) => {
+    const scope = a.scope === 'global' ? 'global' : 'scoped';
+    if (filterScope !== 'all' && scope !== filterScope) return false;
+    if (filterBotId !== 'all') {
+      const botIds = a.bot_ids ?? [];
+      if (scope !== 'global' && !botIds.includes(filterBotId)) return false;
+    } else if (filterBrandId !== 'all') {
+      const bots = a.bots ?? [];
+      if (scope !== 'global' && !bots.some((b) => b.brand_id === filterBrandId)) return false;
+    }
+
     const cat = (a.category ?? '').trim();
     if (selectedCat === 'unindexed' && a.indexed) return false;
     if (selectedCat === 'uncategorized' && cat !== '') return false;
@@ -226,18 +272,46 @@ export function ArticlesPanel() {
     }
   }
 
+  function defaultTargetBotIds(): string[] {
+    if (filterBotId !== 'all') return [filterBotId];
+    if (filterBrandId !== 'all') {
+      const br = brands.find((b) => b.id === filterBrandId);
+      if (br && br.bots.length > 0) return br.bots.map((bt) => bt.id);
+    }
+    const allBots = brands.flatMap((b) => b.bots);
+    return allBots.length === 1 ? [allBots[0].id] : [];
+  }
+
   function openNewArticle(prefillTheme?: string) {
     const activeTheme =
       prefillTheme ??
       (selectedCat !== 'all' && selectedCat !== 'unindexed' && selectedCat !== 'uncategorized' ? selectedCat : '');
-    setForm({ ...EMPTY, category: activeTheme });
+    setForm({ ...EMPTY, category: activeTheme, scope: 'scoped', botIds: defaultTargetBotIds() });
     setPreviewTab('edit');
     setNotice(null);
   }
 
   const load = useCallback(async () => {
     try {
-      const res = await fetch('/api/admin/articles', { cache: 'no-store' });
+      const [res, brandsRes] = await Promise.all([
+        fetch('/api/admin/articles', { cache: 'no-store' }),
+        fetch('/api/admin/brands', { cache: 'no-store' })
+      ]);
+      if (brandsRes.ok) {
+        const bj = await brandsRes.json().catch(() => ({}));
+        const loadedBrands: ScopeBrandOption[] = (bj.brands ?? []).map((b: any) => ({
+          id: b.id,
+          name: b.name,
+          primary_color: b.primary_color || '#0B7A6E',
+          status: b.status,
+          bots: b.bots ?? []
+        }));
+        setBrands(loadedBrands);
+        if (initialBotId) {
+          const ownerBrand = loadedBrands.find((b) => b.bots.some((bt) => bt.id === initialBotId));
+          if (ownerBrand) setFilterBrandId(ownerBrand.id);
+        }
+      }
       if (res.ok) {
         const j = await res.json();
         setArticles(j.articles ?? []);
@@ -251,7 +325,7 @@ export function ArticlesPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [initialBotId]);
 
   useEffect(() => {
     load();
@@ -262,7 +336,11 @@ export function ArticlesPanel() {
     setGapsBusy(true);
     setGapsError(null);
     try {
-      const res = await fetch('/api/admin/articles/gaps', { cache: 'no-store' });
+      const params = new URLSearchParams();
+      if (filterBotId !== 'all') params.set('botId', filterBotId);
+      else if (filterBrandId !== 'all') params.set('brandId', filterBrandId);
+      const qs = params.toString();
+      const res = await fetch(`/api/admin/articles/gaps${qs ? `?${qs}` : ''}`, { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
         setGaps(data.gaps ?? []);
@@ -284,7 +362,11 @@ export function ArticlesPanel() {
       const res = await fetch('/api/admin/articles/gaps', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ question: gap.question, suggestedCategory: gap.suggestedCategory })
+        body: JSON.stringify({
+          question: gap.question,
+          suggestedCategory: gap.suggestedCategory,
+          botId: filterBotId !== 'all' ? filterBotId : undefined
+        })
       });
       const data = await res.json().catch(() => ({}));
       if (res.ok && data.draft) {
@@ -295,6 +377,8 @@ export function ArticlesPanel() {
           category: data.draft.category || gap.suggestedCategory,
           tags: data.draft.tags || 'faq, support',
           audiences: ['all'],
+          scope: 'scoped',
+          botIds: defaultTargetBotIds(),
           content: data.draft.content || ''
         });
         setPreviewTab('edit');
@@ -329,6 +413,8 @@ export function ArticlesPanel() {
           category: a.category ?? '',
           tags: (a.tags ?? []).join(', '),
           audiences: Array.isArray(a.audiences) && a.audiences.length > 0 ? a.audiences : ['all'],
+          scope: a.scope === 'global' ? 'global' : 'scoped',
+          botIds: Array.isArray(a.bot_ids) ? a.bot_ids : [],
           content: a.content
         });
         setPreviewTab('edit');
@@ -355,6 +441,13 @@ export function ArticlesPanel() {
       });
       return;
     }
+    if (form.scope === 'scoped' && form.botIds.length === 0) {
+      setNotice({
+        kind: 'error',
+        text: 'Sélectionnez au moins un assistant associé (ou passez en partage global) avant d’enregistrer.'
+      });
+      return;
+    }
     setBusy(true);
     setNotice(null);
     const payload = {
@@ -362,6 +455,8 @@ export function ArticlesPanel() {
       category: form.category,
       tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
       audiences: form.audiences.length > 0 ? form.audiences : ['all'],
+      scope: form.scope,
+      bot_ids: form.scope === 'global' ? [] : form.botIds,
       content: form.content
     };
     try {
@@ -580,6 +675,8 @@ export function ArticlesPanel() {
           fileName: file.name,
           rawContent: text,
           mode: 'append',
+          scope: importer?.scope ?? 'scoped',
+          botIds: importer?.botIds?.length ? importer.botIds : defaultTargetBotIds(),
           articles: j.articles
         });
       } else {
@@ -593,10 +690,24 @@ export function ArticlesPanel() {
 
   async function executeImport() {
     if (!importer || importer.articles.length === 0) return;
+    if (importer.scope === 'scoped' && importer.botIds.length === 0) {
+      setNotice({
+        kind: 'error',
+        text: 'Sélectionnez au moins un assistant cible ou choisissez le partage global.'
+      });
+      return;
+    }
+    if (importer.mode === 'replace' && (importer.scope !== 'scoped' || importer.botIds.length !== 1)) {
+      setNotice({
+        kind: 'error',
+        text: 'Le mode « Remplacer » ne peut être utilisé que lorsqu’un seul assistant spécifique est sélectionné.'
+      });
+      return;
+    }
     if (
       importer.mode === 'replace' &&
       !window.confirm(
-        `Remplacer toute la base ? Les ${articles.length} article(s) existant(s) seront supprimés définitivement avant l’import de ${importer.articles.length} nouvel(s) article(s).`
+        `Remplacer uniquement les articles dédiés à l’assistant sélectionné avant d’importer ${importer.articles.length} nouvel(s) article(s) ? (Les articles partagés et des autres marques seront conservés.)`
       )
     ) {
       return;
@@ -610,6 +721,8 @@ export function ArticlesPanel() {
         body: JSON.stringify({
           action: 'import',
           mode: importer.mode,
+          scope: importer.scope,
+          bot_ids: importer.scope === 'global' ? [] : importer.botIds,
           articles: importer.articles
         })
       });
@@ -655,6 +768,10 @@ export function ArticlesPanel() {
 
   async function saveCrawledArticles() {
     if (!urlResults || urlResults.length === 0) return;
+    if (urlScope === 'scoped' && urlBotIds.length === 0) {
+      setNotice({ kind: 'error', text: 'Sélectionnez au moins un assistant ou le partage global.' });
+      return;
+    }
     setUrlBusy(true);
     try {
       const res = await fetch('/api/admin/articles/import', {
@@ -663,6 +780,8 @@ export function ArticlesPanel() {
         body: JSON.stringify({
           action: 'import',
           mode: 'append',
+          scope: urlScope,
+          bot_ids: urlScope === 'global' ? [] : urlBotIds,
           articles: urlResults
         })
       });
@@ -767,6 +886,16 @@ export function ArticlesPanel() {
               />
             </Field>
           </div>
+
+          {/* Portée & bots associés (mutualisation dynamique) */}
+          <BotScopeSelector
+            scope={form.scope}
+            botIds={form.botIds}
+            brands={brands}
+            disabled={busy}
+            resourceLabel="cet article"
+            onChange={({ scope, botIds }) => setForm({ ...form, scope, botIds })}
+          />
 
           {/* Audiences autorisées (Cloisonnement RAG par profil) */}
           <div className="rounded-lg border border-mist-200 bg-mist-50/70 p-3">
@@ -1076,10 +1205,19 @@ export function ArticlesPanel() {
                     onChange={() => setImporter({ ...importer, mode: 'replace' })}
                     className="accent-lagoon-600"
                   />
-                  <span className="font-semibold text-coral-600">Remplacer toute la base</span>
+                  <span className="font-semibold text-coral-600">Remplacer les articles de ce bot</span>
                 </label>
               </div>
             </div>
+
+            <BotScopeSelector
+              scope={importer.scope}
+              botIds={importer.botIds}
+              brands={brands}
+              disabled={busy}
+              resourceLabel="ces articles importés"
+              onChange={({ scope, botIds }) => setImporter({ ...importer, scope, botIds })}
+            />
 
             <div className="max-h-80 space-y-2 overflow-y-auto pr-1">
               {importer.articles.map((art, idx) => (
@@ -1149,6 +1287,7 @@ export function ArticlesPanel() {
             <Badge tone={a.indexed ? 'success' : 'danger'} dot>
               {a.indexed ? 'Indexé' : 'À réindexer'}
             </Badge>
+            <ResourceScopeBadges scope={a.scope} bots={a.bots} compact />
             {a.tags && a.tags.length > 0 && (
               <span className="font-mono text-2xs text-ink-500">#{a.tags.slice(0, 3).join(' #')}</span>
             )}
@@ -1255,6 +1394,7 @@ export function ArticlesPanel() {
                     type="button"
                     onClick={() => {
                       setToolsMenuOpen(false);
+                      setUrlBotIds(defaultTargetBotIds());
                       setUrlModalOpen(true);
                       setUrlResults(null);
                     }}
@@ -1270,7 +1410,15 @@ export function ArticlesPanel() {
                     type="button"
                     onClick={() => {
                       setToolsMenuOpen(false);
-                      setImporter({ stage: 'upload', fileName: '', rawContent: '', mode: 'append', articles: [] });
+                      setImporter({
+                        stage: 'upload',
+                        fileName: '',
+                        rawContent: '',
+                        mode: 'append',
+                        scope: 'scoped',
+                        botIds: defaultTargetBotIds(),
+                        articles: []
+                      });
                       setNotice(null);
                     }}
                     className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
@@ -1487,6 +1635,69 @@ export function ArticlesPanel() {
 
         {/* ── COLONNE ARTICLES ───────────────────────────────────────────── */}
         <div className="min-w-0 flex-1 space-y-3">
+          {/* Filtres multi-marques et multi-bots */}
+          {!loading && brands.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border border-mist-200 bg-white px-3 py-2 shadow-card">
+              <span className="text-2xs font-semibold uppercase tracking-wider text-ink-400">Périmètre :</span>
+              <select
+                aria-label="Filtrer par marque"
+                value={filterBrandId}
+                onChange={(e) => {
+                  const nextBrand = e.target.value;
+                  setFilterBrandId(nextBrand);
+                  setFilterBotId('all');
+                }}
+                className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              >
+                <option value="all">Toutes les marques ({brands.length})</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filtrer par assistant"
+                value={filterBotId}
+                onChange={(e) => setFilterBotId(e.target.value)}
+                className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              >
+                <option value="all">Tous les assistants</option>
+                {visibleBotsForFilter.map((bt) => (
+                  <option key={bt.id} value={bt.id}>
+                    {filterBrandId === 'all' ? `${bt.brandName} · ${bt.display_name || bt.name}` : bt.display_name || bt.name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                aria-label="Filtrer par type de partage"
+                value={filterScope}
+                onChange={(e) => setFilterScope(e.target.value as 'all' | 'global' | 'scoped')}
+                className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              >
+                <option value="all">Tous les partages</option>
+                <option value="global">Partagés globalement</option>
+                <option value="scoped">Spécifiques à des bots</option>
+              </select>
+
+              {(filterBrandId !== 'all' || filterBotId !== 'all' || filterScope !== 'all') && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFilterBrandId('all');
+                    setFilterBotId('all');
+                    setFilterScope('all');
+                  }}
+                  className="ml-auto text-2xs font-medium text-lagoon-700 hover:underline"
+                >
+                  Tout afficher
+                </button>
+              )}
+            </div>
+          )}
+
           {/* Recherche + en-tête du thème actif */}
           {!loading && articles.length > 0 && (
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
@@ -1567,7 +1778,15 @@ export function ArticlesPanel() {
                   <Button
                     size="sm"
                     onClick={() =>
-                      setImporter({ stage: 'upload', fileName: '', rawContent: '', mode: 'append', articles: [] })
+                      setImporter({
+                        stage: 'upload',
+                        fileName: '',
+                        rawContent: '',
+                        mode: 'append',
+                        scope: 'scoped',
+                        botIds: defaultTargetBotIds(),
+                        articles: []
+                      })
                     }
                   >
                     <Icon name="upload" className="h-3.5 w-3.5" />
@@ -1717,6 +1936,18 @@ export function ArticlesPanel() {
                     </div>
                   ))}
                 </div>
+
+                <BotScopeSelector
+                  scope={urlScope}
+                  botIds={urlBotIds}
+                  brands={brands}
+                  disabled={urlBusy}
+                  resourceLabel="ces articles extraits"
+                  onChange={({ scope, botIds }) => {
+                    setUrlScope(scope);
+                    setUrlBotIds(botIds);
+                  }}
+                />
               </div>
             )}
           </div>
