@@ -27,7 +27,7 @@ export async function GET(req: Request) {
     const [{ data: bots, error }, { data: brands }, { data: sites }] = await Promise.all([
       query,
       db.from('brands').select('id, name, slug, primary_color, status'),
-      db.from('brand_sites').select('id, brand_id, bot_id, name, domain, public_key, is_active')
+      db.from('brand_sites').select('id, brand_id, bot_id, name, domain, allowed_origins, path_prefix, public_key, is_active, verified_at')
     ]);
     if (error) throw new Error(error.message);
 

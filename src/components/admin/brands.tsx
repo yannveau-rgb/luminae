@@ -111,14 +111,28 @@ export function BrandsPanel({
 
   const load = useCallback(async () => {
     setLoading(true);
-    const res = await fetch('/api/admin/brands', { cache: 'no-store' });
-    if (res.ok) {
-      const j = await res.json();
-      const list: BrandRow[] = j.brands ?? [];
+    try {
+      const res = await fetch('/api/admin/brands', { cache: 'no-store' });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setNotice({ kind: 'error', text: j?.error ?? 'Impossible de charger les marques.' });
+        return;
+      }
+      const list: BrandRow[] = (j.brands ?? []).map((b: BrandRow) => ({
+        ...b,
+        bots: Array.isArray(b.bots) ? b.bots : [],
+        sites: (Array.isArray(b.sites) ? b.sites : []).map((s) => ({
+          ...s,
+          allowed_origins: Array.isArray(s.allowed_origins) ? s.allowed_origins : []
+        }))
+      }));
       setBrands(list);
       setSelectedId((prev) => (prev && list.some((b) => b.id === prev) ? prev : list[0]?.id ?? null));
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau lors du chargement des marques.' });
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }, []);
 
   useEffect(() => {
@@ -126,6 +140,8 @@ export function BrandsPanel({
   }, [load]);
 
   const selectedBrand = brands.find((b) => b.id === selectedId) ?? null;
+  const brandSitesList = selectedBrand?.sites ?? [];
+  const brandBotsList = selectedBrand?.bots ?? [];
 
   useEffect(() => {
     if (!selectedBrand) return;
@@ -355,7 +371,7 @@ export function BrandsPanel({
   if (loading) return <SkeletonList count={4} />;
 
   const allBots = brands.flatMap((b) =>
-    b.bots.map((bt) => ({ ...bt, brandName: b.name }))
+    (b.bots ?? []).map((bt) => ({ ...bt, brandName: b.name }))
   );
 
   return (
@@ -379,7 +395,7 @@ export function BrandsPanel({
 
           {brands.length === 0 ? (
             <EmptyState
-              icon="globe"
+              icon={<Icon name="globe" className="h-5 w-5" />}
               title="Aucune marque configurée"
               description="Créez votre première marque pour associer des sites web et des assistants."
               action={
@@ -470,8 +486,8 @@ export function BrandsPanel({
               <div className="mt-4 flex flex-wrap gap-1.5 border-b border-mist-200 pb-3">
                 {(
                   [
-                    { key: 'sites', label: `Sites & Intégration (${selectedBrand.sites.length})` },
-                    { key: 'bots', label: `Assistants (${selectedBrand.bots.length})` },
+                    { key: 'sites', label: `Sites & Intégration (${brandSitesList.length})` },
+                    { key: 'bots', label: `Assistants (${brandBotsList.length})` },
                     { key: 'identity', label: 'Identité & Paramètres' }
                   ] as const
                 ).map((t) => (
@@ -502,7 +518,7 @@ export function BrandsPanel({
                     <Button
                       size="sm"
                       variant="primary"
-                      disabled={selectedBrand.bots.length === 0}
+                      disabled={brandBotsList.length === 0}
                       onClick={openNewSiteModal}
                     >
                       <Icon name="plus" className="h-3.5 w-3.5" />
@@ -510,22 +526,23 @@ export function BrandsPanel({
                     </Button>
                   </div>
 
-                  {selectedBrand.bots.length === 0 && (
+                  {brandBotsList.length === 0 && (
                     <Notice kind="warn">
                       Créez d’abord au moins un assistant pour cette marque avant d’associer un site internet.
                     </Notice>
                   )}
 
-                  {selectedBrand.sites.length === 0 ? (
+                  {brandSitesList.length === 0 ? (
                     <EmptyState
-                      icon="code"
+                      icon={<Icon name="code" className="h-5 w-5" />}
                       title="Aucun site associé"
                       description="Ajoutez le domaine de votre site pour générer sa balise d’intégration sécurisée."
                     />
                   ) : (
                     <div className="space-y-3">
-                      {selectedBrand.sites.map((site) => {
-                        const bot = selectedBrand.bots.find((b) => b.id === site.bot_id);
+                      {brandSitesList.map((site) => {
+                        const bot = brandBotsList.find((b) => b.id === site.bot_id);
+                        const origins = Array.isArray(site.allowed_origins) ? site.allowed_origins : [];
                         return (
                           <div
                             key={site.id}
@@ -550,8 +567,8 @@ export function BrandsPanel({
                                 </p>
                                 <p className="text-2xs text-ink-500">
                                   Origines autorisées (CSP) :{' '}
-                                  {site.allowed_origins.length > 0
-                                    ? site.allowed_origins.join(', ')
+                                  {origins.length > 0
+                                    ? origins.join(', ')
                                     : 'Aucune origine configurée (aperçu local uniquement)'}
                                 </p>
                                 <p className="text-2xs text-ink-500">
@@ -606,16 +623,16 @@ export function BrandsPanel({
                     </Button>
                   </div>
 
-                  {selectedBrand.bots.length === 0 ? (
+                  {brandBotsList.length === 0 ? (
                     <EmptyState
-                      icon="agent"
+                      icon={<Icon name="agent" className="h-5 w-5" />}
                       title="Aucun assistant dans cette marque"
                       description="Créez un assistant commercial, support ou SAV indépendant pour cette marque."
                     />
                   ) : (
                     <div className="space-y-2.5">
-                      {selectedBrand.bots.map((bot) => {
-                        const botSites = selectedBrand.sites.filter((s) => s.bot_id === bot.id);
+                      {brandBotsList.map((bot) => {
+                        const botSites = brandSitesList.filter((s) => s.bot_id === bot.id);
                         return (
                           <div
                             key={bot.id}
@@ -729,7 +746,7 @@ export function BrandsPanel({
 
                   <div className="flex flex-wrap items-center justify-between gap-3 border-t border-mist-200 pt-4">
                     <div className="flex items-center gap-2">
-                      {!selectedBrand.bots.some((b) => b.is_default) && (
+                      {!brandBotsList.some((b) => b.is_default) && (
                         <>
                           <Button
                             type="button"
@@ -760,7 +777,7 @@ export function BrandsPanel({
             </Card>
           ) : (
             <EmptyState
-              icon="globe"
+              icon={<Icon name="globe" className="h-5 w-5" />}
               title="Sélectionnez une marque"
               description="Choisissez une marque dans la liste pour configurer ses sites et ses assistants."
             />

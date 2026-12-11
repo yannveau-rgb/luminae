@@ -43,8 +43,8 @@ export async function GET(req: Request) {
 
     const since30 = new Date(Date.now() - 30 * 86400000).toISOString();
     const [{ data: bots }, { data: sites }, { data: recentConvs }] = await Promise.all([
-      db.from('bots').select('id, brand_id, name, display_name, status, accent_color, is_default').neq('status', 'archived'),
-      db.from('brand_sites').select('id, brand_id, bot_id, name, domain, is_active, public_key'),
+      db.from('bots').select('id, brand_id, name, display_name, status, accent_color, is_default, tone').neq('status', 'archived'),
+      db.from('brand_sites').select('id, brand_id, bot_id, name, domain, allowed_origins, path_prefix, is_active, public_key, verified_at'),
       db.from('conversations').select('id, brand_id, bot_id').gte('created_at', since30)
     ]);
 
