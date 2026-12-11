@@ -64,6 +64,7 @@ export function MessageRow({
   m,
   feedback,
   onMakeArticle,
+  onReplyNote,
   canManage = false,
   editing = false,
   editDraft = '',
@@ -77,11 +78,15 @@ export function MessageRow({
   groupedWithNext = false,
   prevIsSystem = false,
   readByVisitor = false,
+  deliveryState,
+  visitorDeliveredAt = null,
+  visitorReadAt = null,
   autoTranslated = null
 }: {
   m: Message;
   feedback?: string;
   onMakeArticle?: (m: Message) => void;
+  onReplyNote?: (m: Message) => void;
   canManage?: boolean;
   editing?: boolean;
   editDraft?: string;
@@ -96,6 +101,10 @@ export function MessageRow({
   prevIsSystem?: boolean;
   /** Confirmation de lecture côté correspondant (visible uniquement côté agent). */
   readByVisitor?: boolean;
+  /** État détaillé d'acheminement (sens unique agent -> correspondant). */
+  deliveryState?: 'sending' | 'sent' | 'delivered' | 'read';
+  visitorDeliveredAt?: string | null;
+  visitorReadAt?: string | null;
   /** Traduction automatique en français (quand le mode Traduction auto est actif). */
   autoTranslated?: { text: string; lang?: string } | null;
 }) {
@@ -422,10 +431,28 @@ export function MessageRow({
               {formatTime(m.created_at)}
             </span>
           </div>
-          <div className="text-ui text-ink">{body}</div>
-          {canManage && !editing && (
-            <div className={cn('mt-1.5 flex justify-end gap-3 text-2xs', HOVER_REVEAL)}>
-              <MessageActions m={m} onStartEdit={onStartEdit} onDelete={onDelete} busy={busy} dark={false} />
+          <div className="text-ui text-ink [&_blockquote]:mb-2 [&_blockquote]:rounded-r-lg [&_blockquote]:border-l-2 [&_blockquote]:border-sun-500 [&_blockquote]:bg-white/80 [&_blockquote]:px-2.5 [&_blockquote]:py-1.5 [&_blockquote]:text-xs [&_blockquote]:text-ink-600">
+            {body}
+          </div>
+          {!editing && (onReplyNote || canManage) && (
+            <div className="mt-2 flex flex-wrap items-center justify-end gap-3 text-2xs">
+              {onReplyNote && (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onReplyNote(m)}
+                  className="inline-flex items-center gap-1 rounded-md border border-sun-300/70 bg-white px-2 py-0.5 font-semibold text-sun-700 transition-colors hover:bg-sun-100 disabled:opacity-40"
+                  title="Répondre en note interne (jamais visible par le correspondant)"
+                >
+                  <Icon name="reply" className="h-3 w-3" />
+                  <span>Répondre</span>
+                </button>
+              )}
+              {canManage && (
+                <span className={cn('inline-flex items-center gap-3', HOVER_REVEAL)}>
+                  <MessageActions m={m} onStartEdit={onStartEdit} onDelete={onDelete} busy={busy} dark={false} />
+                </span>
+              )}
             </div>
           )}
         </div>
@@ -501,35 +528,45 @@ export function MessageRow({
         <div className={cn('mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 px-1 text-2xs text-ink-500', isAgent && 'justify-end')}>
           {isAgent && m.agent_name && <span>{m.agent_name}</span>}
           <span className="tabular-nums">{formatTime(m.created_at)}</span>
-          {isAgent && (
-            <span
-              className={cn(
-                'inline-flex items-center gap-0.5 font-semibold',
-                readByVisitor ? 'text-lagoon-700' : 'text-ink-400'
-              )}
-              title={
-                readByVisitor
-                  ? 'Lu par le correspondant (visible uniquement par vous)'
-                  : m.id.startsWith('tmp-')
-                    ? 'Envoi en cours'
-                    : 'Envoyé au correspondant'
-              }
-            >
-              {m.id.startsWith('tmp-') ? (
-                'Envoi…'
-              ) : readByVisitor ? (
-                <>
-                  <Icon name="check-double" className="h-3 w-3" />
-                  <span>Lu</span>
-                </>
-              ) : (
-                <>
-                  <Icon name="check" className="h-3 w-3" />
-                  <span>Envoyé</span>
-                </>
-              )}
-            </span>
-          )}
+          {isAgent && (() => {
+            const state = deliveryState ?? (m.id.startsWith('tmp-') ? 'sending' : readByVisitor ? 'read' : 'sent');
+            return (
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 font-semibold',
+                  state === 'read' ? 'text-lagoon-700' : state === 'delivered' ? 'text-ink-600' : 'text-ink-400'
+                )}
+                title={
+                  state === 'read'
+                    ? `Lu par le correspondant${visitorReadAt ? ` à ${formatTime(visitorReadAt)}` : ''} (visible uniquement par vous)`
+                    : state === 'delivered'
+                      ? `Reçu sur l’appareil du correspondant${visitorDeliveredAt ? ` à ${formatTime(visitorDeliveredAt)}` : ''} (non encore ouvert)`
+                      : state === 'sending'
+                        ? 'Envoi en cours'
+                        : 'Envoyé au serveur (en attente de réception)'
+                }
+              >
+                {state === 'sending' ? (
+                  'Envoi…'
+                ) : state === 'read' ? (
+                  <>
+                    <Icon name="check-double" className="h-3.5 w-3.5 text-lagoon-600" />
+                    <span>Lu</span>
+                  </>
+                ) : state === 'delivered' ? (
+                  <>
+                    <Icon name="check-double" className="h-3.5 w-3.5 text-ink-500" />
+                    <span>Reçu</span>
+                  </>
+                ) : (
+                  <>
+                    <Icon name="check" className="h-3 w-3" />
+                    <span>Envoyé</span>
+                  </>
+                )}
+              </span>
+            );
+          })()}
           {isAgent && m.edited_at && (
             <span className="italic" title={`Modifié le ${new Date(m.edited_at).toLocaleString('fr-FR')}`}>
               modifié

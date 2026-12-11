@@ -116,6 +116,24 @@ export function SupportDrawerTools({
     }
   }
 
+  async function requestScreenshot() {
+    setBusyAction('screenshot');
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/agent/media-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: conv.id, action: 'request_screenshot' })
+      });
+      const j = await res.json().catch(() => ({}));
+      setFeedback(res.ok ? 'Demande de capture d’écran envoyée au visiteur.' : j.error ?? 'Envoi impossible.');
+    } catch {
+      setFeedback('Erreur réseau.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   async function sendQuickAssist(e: React.FormEvent) {
     e.preventDefault();
     const clean = quickAssistCode.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
@@ -461,6 +479,16 @@ export function SupportDrawerTools({
         >
           <Icon name="globe" className="h-3.5 w-3.5" />
           <span>{busyAction === 'speed_test' ? 'Envoi…' : 'Lancer le test de débit internet'}</span>
+        </button>
+
+        <button
+          type="button"
+          disabled={busyAction === 'screenshot'}
+          onClick={requestScreenshot}
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-3 text-xs font-semibold text-ink-700 transition-colors hover:bg-mist-100 disabled:opacity-50"
+        >
+          <Icon name="camera" className="h-3.5 w-3.5" />
+          <span>{busyAction === 'screenshot' ? 'Envoi…' : 'Demander une capture d’écran'}</span>
         </button>
 
         <form onSubmit={sendQuickAssist} className="space-y-1.5 border-t border-mist-200 pt-2">

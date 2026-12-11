@@ -732,9 +732,26 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
         setCurrentTestError({ nodeId: node.id, message: 'Condition non reliée.' });
       }
     } else if (node.type === 'action') {
+      const actLabel =
+        node.data.actionType === 'trigger_speed_test'
+          ? 'Lancement du test de débit internet + analyse IA au retour'
+          : node.data.actionType === 'trigger_media_test'
+            ? 'Lancement du test Micro & Caméra + analyse IA au retour'
+            : node.data.actionType === 'trigger_technical_diagnostic'
+              ? 'Demande de résumé technique + analyse IA au retour'
+              : `${node.title} (${node.data.actionPayload || ''})`;
       setSimHistory((prev) => [
         ...prev,
-        { sender: 'bot', text: `[Action] : ${node.title} (${node.data.actionPayload || ''})` }
+        {
+          sender: 'bot',
+          text:
+            node.data.actionPayload &&
+            (node.data.actionType === 'trigger_speed_test' ||
+              node.data.actionType === 'trigger_media_test' ||
+              node.data.actionType === 'trigger_technical_diagnostic')
+              ? `${node.data.actionPayload}\n[${actLabel}]`
+              : `[Action] : ${actLabel}`
+        }
       ]);
       const nextEdge = workflow.edges.find((e) => e.source === node.id);
       if (nextEdge) {
@@ -1196,7 +1213,15 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
                     {node.type === 'action' && (
                       <div className="rounded-lg bg-aurora-500/10 p-1 text-2xs text-aurora-300 border border-aurora-500/20 truncate">
-                        <span>{node.data.actionPayload || 'Action'}</span>
+                        <span>
+                          {node.data.actionType === 'trigger_speed_test'
+                            ? 'Test de débit internet'
+                            : node.data.actionType === 'trigger_media_test'
+                              ? 'Test Micro & Caméra'
+                              : node.data.actionType === 'trigger_technical_diagnostic'
+                                ? 'Résumé technique'
+                                : node.data.actionPayload || 'Action'}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1376,6 +1401,17 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                     className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-2xs text-white/80 hover:bg-white/15 transition text-left"
                   >
                     Retours 14 Jours
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSendAiPrompt(
+                        'Je veux un scénario de dépannage : demander s’il s’agit d’une lenteur réseau, d’un souci micro/caméra ou d’un bug sur la page, puis déclencher le test adapté.'
+                      )
+                    }
+                    className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-2xs text-white/80 hover:bg-white/15 transition text-left"
+                  >
+                    Diagnostic débit / micro-caméra
                   </button>
                 </div>
               </div>
@@ -1693,20 +1729,42 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                     <option value="assign_agent">Assigner conseiller</option>
                     <option value="add_internal_note">Note interne</option>
                     <option value="suggest_call">Proposer appel</option>
+                    <option value="trigger_speed_test">Lancer le test de débit internet</option>
+                    <option value="trigger_media_test">Lancer le test Micro &amp; Caméra</option>
+                    <option value="trigger_technical_diagnostic">Demander le résumé technique</option>
                     <option value="send_webhook">Webhook</option>
                     <option value="resolve_conversation">Clôturer</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-2xs font-semibold text-white/80 block mb-1">Valeur</label>
+                  <label className="text-2xs font-semibold text-white/80 block mb-1">
+                    {selectedNode.data.actionType === 'trigger_speed_test' ||
+                    selectedNode.data.actionType === 'trigger_media_test' ||
+                    selectedNode.data.actionType === 'trigger_technical_diagnostic'
+                      ? 'Message d’accompagnement (optionnel)'
+                      : 'Valeur'}
+                  </label>
                   <input
                     type="text"
                     value={selectedNode.data.actionPayload || ''}
                     onChange={(e) => updateSelectedData({ actionPayload: e.target.value })}
-                    placeholder="Nom du tag, texte..."
+                    placeholder={
+                      selectedNode.data.actionType === 'trigger_speed_test' ||
+                      selectedNode.data.actionType === 'trigger_media_test' ||
+                      selectedNode.data.actionType === 'trigger_technical_diagnostic'
+                        ? 'Ex. Je lance un test rapide pour analyser votre situation…'
+                        : 'Nom du tag, texte...'
+                    }
                     className="w-full rounded-lg border border-white/15 bg-ink-800 px-2.5 py-1.5 text-xs text-white"
                   />
+                  {(selectedNode.data.actionType === 'trigger_speed_test' ||
+                    selectedNode.data.actionType === 'trigger_media_test' ||
+                    selectedNode.data.actionType === 'trigger_technical_diagnostic') && (
+                    <p className="mt-1.5 text-[11px] leading-snug text-aurora-300">
+                      Dès que le visiteur envoie le résultat, le bot IA l’analyse automatiquement et poursuit la réponse.
+                    </p>
+                  )}
                 </div>
               </div>
             )}

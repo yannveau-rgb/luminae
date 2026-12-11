@@ -302,6 +302,68 @@ export async function POST(req: Request) {
         workflowAnswered = true;
       }
 
+      if (wfResult.diagnosticsToTrigger.length > 0 && conv.status !== 'resolved') {
+        const actorLabel =
+          bundle.normalizedSettings.bot_name || bundle.bot.display_name || bundle.bot.name || 'Lumi';
+        const diagNotes: string[] = [];
+        const fallbackReplies: string[] = [];
+
+        for (const kind of wfResult.diagnosticsToTrigger) {
+          if (kind === 'speed_test') {
+            await broadcast(`conv:${conv.id}`, 'assist:speed_test', { agent_name: actorLabel });
+            diagNotes.push('Test de débit internet lancé automatiquement par un workflow.');
+            fallbackReplies.push(
+              'Je viens d’ouvrir un test rapide de votre débit internet. Dès que vous m’aurez envoyé le résultat, je l’analyserai pour vous aider.'
+            );
+          } else if (kind === 'media_test') {
+            await broadcast(`conv:${conv.id}`, 'assist:media_test', { agent_name: actorLabel });
+            diagNotes.push('Test Micro & Caméra lancé automatiquement par un workflow.');
+            fallbackReplies.push(
+              'Je viens d’ouvrir le testeur Micro & Caméra. Envoyez-moi le rapport à la fin du test afin que je puisse l’analyser.'
+            );
+          } else if (kind === 'technical_diagnostic') {
+            await broadcast(`conv:${conv.id}`, 'diagnostic:request', { agent_name: actorLabel });
+            diagNotes.push('Résumé technique demandé automatiquement par un workflow.');
+            fallbackReplies.push(
+              'Pouvez-vous accepter l’envoi du résumé technique ? Je vais analyser les erreurs détectées dès réception.'
+            );
+          }
+        }
+
+        if (diagNotes.length > 0) {
+          const { data: insertedDiagNotes } = await db
+            .from('messages')
+            .insert(
+              diagNotes.map((content) => ({
+                conversation_id: conv.id,
+                sender: 'system' as const,
+                content,
+                internal_note: true
+              }))
+            )
+            .select('*');
+          for (const dn of insertedDiagNotes ?? []) {
+            await broadcast(`conv:internal:${conv.id}`, 'note:new', dn);
+          }
+        }
+
+        if (conv.status === 'bot' && wfResult.botReplies.length === 0 && fallbackReplies.length > 0) {
+          const { data: botDiagMsgs } = await db
+            .from('messages')
+            .insert({
+              conversation_id: conv.id,
+              sender: 'bot' as const,
+              content: fallbackReplies[0]
+            })
+            .select('*')
+            .single();
+          if (botDiagMsgs) {
+            await broadcast(`conv:${conv.id}`, 'message:new', botDiagMsgs);
+          }
+          workflowAnswered = true;
+        }
+      }
+
       if (wfResult.assignedAgentId) {
         if (isUuid(wfResult.assignedAgentId)) {
           await db.from('conversations').update({

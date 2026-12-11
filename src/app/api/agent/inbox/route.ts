@@ -70,15 +70,13 @@ export async function GET(req: Request) {
     }
 
     const visitorIds = [...new Set(conversations.map((c) => c.visitor_id))];
-    const agentIds = [...new Set(conversations.map((c) => c.assigned_agent_id).filter(Boolean))] as string[];
     const convIds = conversations.map((c) => c.id);
 
-    const [{ data: visitors }, { data: assignees }, { data: msgs }] = await Promise.all([
+    const [{ data: visitors }, { data: msgs }] = await Promise.all([
       db.from('visitors').select('id, display_name, email, company').in('id', visitorIds),
-      agentIds.length > 0 ? db.from('agents').select('id, full_name').in('id', agentIds) : Promise.resolve({ data: [] }),
       db
         .from('messages')
-        .select('conversation_id, content, content_html, sender, internal_note, created_at')
+        .select('conversation_id, content, content_html, sender, agent_id, internal_note, created_at')
         .in('conversation_id', convIds)
         .is('deleted_at', null)
         .neq('internal_note', true)
@@ -93,7 +91,6 @@ export async function GET(req: Request) {
         { display_name: v.display_name ?? null, email: v.email ?? null, company: v.company ?? null }
       ])
     );
-    const agentName = new Map((assignees ?? []).map((a) => [a.id, a.full_name]));
 
     const lastMessage = new Map<string, (typeof msgs extends (infer T)[] | null ? T : never)>();
     for (const m of msgs ?? []) {
@@ -107,7 +104,7 @@ export async function GET(req: Request) {
         missingConvIds.map((cid) =>
           db
             .from('messages')
-            .select('conversation_id, content, content_html, sender, internal_note, created_at')
+            .select('conversation_id, content, content_html, sender, agent_id, internal_note, created_at')
             .eq('conversation_id', cid)
             .is('deleted_at', null)
             .neq('internal_note', true)
@@ -123,6 +120,18 @@ export async function GET(req: Request) {
         }
       }
     }
+
+    const allAgentIds = [
+      ...new Set([
+        ...(conversations.map((c) => c.assigned_agent_id).filter(Boolean) as string[]),
+        ...(Array.from(lastMessage.values())
+          .map((m) => m.agent_id)
+          .filter(Boolean) as string[])
+      ])
+    ];
+    const { data: agentRows } =
+      allAgentIds.length > 0 ? await db.from('agents').select('id, full_name').in('id', allAgentIds) : { data: [] };
+    const agentName = new Map((agentRows ?? []).map((a) => [a.id, a.full_name]));
 
     const items = conversations.map((c) => {
       const last = lastMessage.get(c.id) ?? null;
@@ -141,6 +150,8 @@ export async function GET(req: Request) {
         last_message: last
           ? {
               sender: last.sender,
+              agent_id: last.agent_id ?? null,
+              agent_name: last.agent_id ? agentName.get(last.agent_id) ?? null : null,
               content: (last.content_html ? htmlToText(last.content_html) : last.content).slice(0, 160),
               created_at: last.created_at
             }

@@ -187,11 +187,37 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       }
     }
 
+    // Extraire les accusés reçu/lu stockés dans `diagnostic._receipts` sans polluer la fiche diagnostic.
+    let visitorReceipts: { delivered_at: string | null; read_at: string | null } = {
+      delivered_at: null,
+      read_at: null
+    };
+    let cleanConv = conv;
+    if (conv.diagnostic && typeof conv.diagnostic === 'object' && !Array.isArray(conv.diagnostic)) {
+      const diagObj = conv.diagnostic as Record<string, unknown>;
+      if (diagObj._receipts && typeof diagObj._receipts === 'object' && !Array.isArray(diagObj._receipts)) {
+        const rec = diagObj._receipts as Record<string, unknown>;
+        visitorReceipts = {
+          delivered_at: typeof rec.delivered_at === 'string' ? rec.delivered_at : null,
+          read_at: typeof rec.read_at === 'string' ? rec.read_at : null
+        };
+      }
+      if ('_receipts' in diagObj) {
+        const rest = { ...diagObj };
+        delete rest._receipts;
+        cleanConv = {
+          ...conv,
+          diagnostic: Object.keys(rest).length > 0 ? (rest as any) : null
+        };
+      }
+    }
+
     return NextResponse.json({
-      conversation: conv,
+      conversation: cleanConv,
       brand: botBundle ? { id: botBundle.brand.id, name: botBundle.brand.name, primary_color: botBundle.brand.primary_color } : null,
       bot: botBundle ? { id: botBundle.bot.id, name: botBundle.bot.name, display_name: botBundle.bot.display_name } : null,
       visitor,
+      visitor_receipts: visitorReceipts,
       messages,
       feedback,
       assigned_agent: assignee,

@@ -98,9 +98,22 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const lastScrollSentRef = useRef<number>(0);
   // Clic à distance désactivé par défaut : le conseiller doit l'activer explicitement.
   const [cobrowseInteractive, setCobrowseInteractive] = useState(false);
-  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
-  /** Horodatage ISO de la dernière lecture confirmée côté correspondant (visible uniquement côté agent). */
+  const [assistMenuOpen, setAssistMenuOpen] = useState(false);
+  const [assignMenuOpen, setAssignMenuOpen] = useState(false);
+  const [quickToolBusy, setQuickToolBusy] = useState<
+    'screenshot' | 'speed_test' | 'media_test' | 'diagnostic' | null
+  >(null);
+  const [quickToolNotice, setQuickToolNotice] = useState<string | null>(null);
+  const quickToolTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Horodatages ISO de réception et lecture côté correspondant (sens unique, visibles uniquement côté agent). */
+  const [visitorDeliveredAt, setVisitorDeliveredAt] = useState<string | null>(null);
   const [visitorReadAt, setVisitorReadAt] = useState<string | null>(null);
+  /** Note interne ciblée pour une réponse en fil (reste strictement en note interne). */
+  const [replyingToNote, setReplyingToNote] = useState<{
+    id: string;
+    author: string;
+    excerpt: string;
+  } | null>(null);
   /** Traduction automatique bidirectionnelle (Correspondant ↔ Français). */
   const [autoTranslateLang, setAutoTranslateLang] = useState<string>('off');
   const [autoTranslations, setAutoTranslations] = useState<Record<string, { text: string; lang?: string }>>({});
@@ -240,6 +253,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
   useEffect(() => {
     setVisibleMsgLimit(40);
+    setVisitorDeliveredAt(null);
+    setVisitorReadAt(null);
+    setReplyingToNote(null);
   }, [conversationId]);
 
   // Raccourcis clavier productivité dans la vue conversation (hors zone éditable)
@@ -362,6 +378,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       setVisitorHistory((prev) =>
         JSON.stringify(prev) === JSON.stringify(j.visitor_history) ? prev : j.visitor_history
       );
+    }
+    if (j.visitor_receipts && typeof j.visitor_receipts === 'object') {
+      const rec = j.visitor_receipts as { delivered_at?: unknown; read_at?: unknown };
+      if (typeof rec.delivered_at === 'string') {
+        setVisitorDeliveredAt((prev) =>
+          !prev || Date.parse(rec.delivered_at as string) > Date.parse(prev) ? (rec.delivered_at as string) : prev
+        );
+      }
+      if (typeof rec.read_at === 'string') {
+        setVisitorReadAt((prev) =>
+          !prev || Date.parse(rec.read_at as string) > Date.parse(prev) ? (rec.read_at as string) : prev
+        );
+      }
     }
     if (j.conversation.unread_count > 0) {
       fetch(`/api/agent/conversations/${conversationId}`, {
@@ -504,10 +533,6 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           setCobrowseStatus('rejected');
           setCobrowseNotice('Le visiteur a refusé le co-écran.');
         })
-        .on('broadcast', { event: 'visitor:read' }, ({ payload }: { payload: any }) => {
-          const at = typeof payload?.at === 'string' ? payload.at : new Date().toISOString();
-          setVisitorReadAt(at);
-        })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
           cobrowseStoppedAtRef.current = Date.now();
           cobrowseStatusRef.current = 'idle';
@@ -610,6 +635,18 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               delete copy[aid];
               return copy;
             });
+          }
+        })
+        .on('broadcast', { event: 'visitor:receipt' }, ({ payload }: { payload: any }) => {
+          if (typeof payload?.delivered_at === 'string') {
+            setVisitorDeliveredAt((prev) =>
+              !prev || Date.parse(payload.delivered_at) > Date.parse(prev) ? payload.delivered_at : prev
+            );
+          }
+          if (typeof payload?.read_at === 'string') {
+            setVisitorReadAt((prev) =>
+              !prev || Date.parse(payload.read_at) > Date.parse(prev) ? payload.read_at : prev
+            );
           }
         })
         // Signal seulement : la charge reçue n'est jamais affichée (voir plus haut).
@@ -833,14 +870,29 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     }
   }
 
+  function handleReplyToNote(m: Message) {
+    const rawText = (m.content || htmlEnTexte(m.content_html || '') || 'Note interne').replace(/\s+/g, ' ').trim();
+    const excerpt = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : rawText;
+    const author = m.agent_name || 'Un collègue';
+    setNoteMode(true);
+    setReplyingToNote({ id: m.id, author, excerpt });
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
   async function send(payload: { contentHtml: string; attachments: PendingAttachment[]; forcePublic?: boolean }): Promise<boolean> {
     if (sending || (!payload.contentHtml && payload.attachments.length === 0)) return false;
-    const isInternal = payload.forcePublic ? false : noteMode;
+    // Une réponse à une note interne reste TOUJOURS en note interne (jamais visible au visiteur).
+    const activeReplyNote = replyingToNote;
+    const isInternal = payload.forcePublic && !activeReplyNote ? false : noteMode || Boolean(activeReplyNote);
     setSending(true);
     setError(null);
 
     // Traduction automatique sortante (français → langue du correspondant) hors note interne
     let outgoingHtml = payload.contentHtml;
+    if (isInternal && activeReplyNote) {
+      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      outgoingHtml = `<blockquote><strong>En réponse à ${esc(activeReplyNote.author)} :</strong> ${esc(activeReplyNote.excerpt)}</blockquote>${outgoingHtml}`;
+    }
     let translationFailed = false;
     const plainSource = payload.contentHtml.replace(/<[^>]*>/g, '').trim();
     if (!isInternal && autoTranslateLang !== 'off' && plainSource.length > 0) {
@@ -898,6 +950,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           conversationId,
           contentHtml: outgoingHtml,
           internalNote: isInternal,
+          ...(isInternal && activeReplyNote ? { replyToNoteId: activeReplyNote.id } : {}),
           attachments: payload.attachments
         })
       });
@@ -920,6 +973,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         });
       }
       if (j.conversation) setConv(j.conversation);
+      if (activeReplyNote) setReplyingToNote(null);
       return true;
     } catch {
       setMessages((ms) => ms.filter((m) => m.id !== tempId));
@@ -1270,39 +1324,74 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     }).catch(() => {});
   }
 
-  const cobrowseButton = (
-    <button
-      type="button"
-      disabled={cobrowseBusy}
-      // Pendant la demande, le bouton l'annule (retire aussi la demande chez le visiteur).
-      onClick={() => (cobrowseStatus === 'active' || cobrowseStatus === 'requested' ? stopCobrowse() : requestCobrowse())}
-      aria-pressed={cobrowseStatus === 'active'}
-      title={
-        cobrowseStatus === 'active'
-          ? 'Arrêter le co-écran'
-          : cobrowseStatus === 'requested'
-            ? 'En attente de l’accord du visiteur — cliquer pour annuler'
-            : 'Proposer au visiteur de partager sa page (avec son accord)'
+  useEffect(() => {
+    if (!assistMenuOpen && !assignMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAssistMenuOpen(false);
+        setAssignMenuOpen(false);
       }
-      className={cn(
-        'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:cursor-default',
-        cobrowseStatus === 'active'
-          ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-          : cobrowseStatus === 'requested'
-            ? 'border-sun-300/70 bg-sun-50 text-sun-700'
-            : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-      )}
-    >
-      {cobrowseStatus === 'requested' ? (
-        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
-      ) : (
-        <Icon name="monitor" className="h-3.5 w-3.5" />
-      )}
-      <span className="hidden 2xl:inline">
-        {cobrowseStatus === 'active' ? 'Co-écran actif' : cobrowseStatus === 'requested' ? 'Annuler la demande' : 'Co-écran'}
-      </span>
-    </button>
-  );
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [assistMenuOpen, assignMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (quickToolTimerRef.current) clearTimeout(quickToolTimerRef.current);
+    };
+  }, []);
+
+  function showQuickToolNotice(text: string) {
+    setQuickToolNotice(text);
+    if (quickToolTimerRef.current) clearTimeout(quickToolTimerRef.current);
+    quickToolTimerRef.current = setTimeout(() => {
+      setQuickToolNotice(null);
+      quickToolTimerRef.current = null;
+    }, 3500);
+  }
+
+  async function triggerQuickAssist(kind: 'screenshot' | 'speed_test' | 'media_test' | 'diagnostic') {
+    setQuickToolBusy(kind);
+    setAssistMenuOpen(false);
+    try {
+      if (kind === 'diagnostic') {
+        const res = await fetch('/api/agent/diagnostic', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId })
+        });
+        const j = await res.json().catch(() => ({}));
+        showQuickToolNotice(
+          res.ok ? 'Demande de résumé technique envoyée au visiteur.' : j.error ?? 'Envoi impossible.'
+        );
+      } else {
+        const action =
+          kind === 'screenshot'
+            ? 'request_screenshot'
+            : kind === 'speed_test'
+              ? 'request_speed_test'
+              : 'request_media_test';
+        const res = await fetch('/api/agent/media-assist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId, action })
+        });
+        const j = await res.json().catch(() => ({}));
+        const okMsg =
+          kind === 'screenshot'
+            ? 'Demande de capture d’écran envoyée au visiteur.'
+            : kind === 'speed_test'
+              ? 'Test de débit internet ouvert chez le visiteur.'
+              : 'Test Micro & Caméra ouvert chez le visiteur.';
+        showQuickToolNotice(res.ok ? okMsg : j.error ?? 'Envoi impossible.');
+      }
+    } catch {
+      showQuickToolNotice('Erreur réseau lors de l’envoi de la demande.');
+    } finally {
+      setQuickToolBusy(null);
+    }
+  }
 
   if (error && !conv) {
     return (
@@ -1459,46 +1548,321 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </div>
           </div>
 
-          {/* Actions : l'action principale (Prendre) est la seule en aplat. */}
-          <div className="flex shrink-0 items-center gap-1">
-            {detectedPhone && (
-              <a
-                href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
-                title={`Appeler ${detectedPhone}`}
-                className="hidden h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-mist-400 hover:bg-mist-50 2xl:flex"
+          {/* Actions en-tête : 3 groupes clairs (Assistance live · Workflow dossier · Contexte) */}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {/* Groupe 1 : Assistance en direct (menu unifié + pilule d'état live si session active) */}
+            {(call.status !== 'idle' || cobrowseStatus === 'active' || cobrowseStatus === 'requested') && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (call.status !== 'idle') call.hangup();
+                  else stopCobrowse();
+                }}
+                title={
+                  call.status !== 'idle'
+                    ? call.mode === 'screen_only'
+                      ? 'Arrêter le partage d’écran'
+                      : 'Raccrocher l’appel'
+                    : cobrowseStatus === 'active'
+                      ? 'Arrêter le co-écran'
+                      : 'Annuler la demande de co-écran'
+                }
+                className={cn(
+                  'hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold shadow-card transition-colors sm:flex',
+                  call.status === 'connected' || cobrowseStatus === 'active'
+                    ? 'border-lagoon-300 bg-lagoon-50 text-lagoon-700 hover:bg-coral-50 hover:border-coral-300 hover:text-coral-600'
+                    : 'border-sun-300 bg-sun-50 text-sun-700 hover:bg-sun-100'
+                )}
               >
-                <Icon name="phone" className="h-3.5 w-3.5" />
-                {detectedPhone}
-              </a>
+                <span className="h-2 w-2 animate-pulse rounded-full bg-current" aria-hidden />
+                <span>
+                  {call.status !== 'idle'
+                    ? call.mode === 'screen_only'
+                      ? call.status === 'connected'
+                        ? 'Écran · Arrêter'
+                        : 'Écran…'
+                      : call.status === 'connected'
+                        ? 'En appel · Fin'
+                        : 'Appel…'
+                    : cobrowseStatus === 'active'
+                      ? 'Co-écran · Fin'
+                      : 'Co-écran…'}
+                </span>
+              </button>
             )}
 
+            <div className="relative">
+              <button
+                type="button"
+                disabled={quickToolBusy !== null}
+                onClick={() => {
+                  setAssignMenuOpen(false);
+                  setAssistMenuOpen((v) => !v);
+                }}
+                aria-expanded={assistMenuOpen}
+                aria-haspopup="menu"
+                title="Outils d’assistance en direct, capture d’écran et diagnostics"
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
+                  assistMenuOpen
+                    ? 'border-lagoon-400 bg-lagoon-50 text-lagoon-700'
+                    : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+                )}
+              >
+                <Icon name="monitor" className="h-3.5 w-3.5 text-lagoon-600" />
+                <span className="hidden md:inline">Assistance</span>
+                <Icon name="chevron-down" className={cn('h-3 w-3 text-ink-400 transition-transform', assistMenuOpen && 'rotate-180')} />
+              </button>
+
+              {assistMenuOpen && (
+                <>
+                  <div className="fixed inset-0 z-40" onClick={() => setAssistMenuOpen(false)} aria-hidden />
+                  <div
+                    role="menu"
+                    aria-label="Outils d’assistance et diagnostics"
+                    className="absolute right-0 top-10 z-50 w-72 animate-pop-in rounded-2xl border border-mist-200 bg-white p-2 shadow-pop"
+                  >
+                    <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                      Assistance en direct
+                    </p>
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={call.busy || (call.status !== 'idle' && call.mode === 'screen_only')}
+                        onClick={() => {
+                          setAssistMenuOpen(false);
+                          if (call.status === 'idle') call.startCall();
+                          else call.hangup();
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50 disabled:opacity-40"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-700">
+                          <Icon name="phone" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">
+                            {call.status !== 'idle' && call.mode === 'audio' ? 'Raccrocher l’appel' : 'Appeler (audio)'}
+                          </span>
+                          <span className="block text-[11px] text-ink-500">Appel vocal + partage d’écran à la demande</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={call.busy || (call.status !== 'idle' && call.mode === 'audio')}
+                        onClick={() => {
+                          setAssistMenuOpen(false);
+                          if (call.status === 'idle') call.startScreenOnly();
+                          else call.hangup();
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50 disabled:opacity-40"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-700">
+                          <Icon name="monitor" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">
+                            {call.status !== 'idle' && call.mode === 'screen_only'
+                              ? 'Arrêter le partage d’écran'
+                              : 'Partage d’écran en direct'}
+                          </span>
+                          <span className="block text-[11px] text-ink-500">Voir l’écran complet sans appel audio</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('screenshot')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-aurora-100/70 text-aurora-600">
+                          <Icon name="camera" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Demander une capture d’écran</span>
+                          <span className="block text-[11px] text-ink-500">Photo instantanée en 1 clic dans le chat</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={cobrowseBusy}
+                        onClick={() => {
+                          setAssistMenuOpen(false);
+                          if (cobrowseStatus === 'active' || cobrowseStatus === 'requested') stopCobrowse();
+                          else requestCobrowse();
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50 disabled:opacity-40"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="compass" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">
+                            {cobrowseStatus === 'active'
+                              ? 'Arrêter le Co-écran'
+                              : cobrowseStatus === 'requested'
+                                ? 'Annuler la demande de Co-écran'
+                                : 'Co-écran (guide sur la page)'}
+                          </span>
+                          <span className="block text-[11px] text-ink-500">Pointeur laser, dessin et navigation guidée</span>
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="my-1.5 h-px bg-mist-200" />
+                    <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                      Diagnostics 1-clic
+                    </p>
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('speed_test')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="gauge" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Test de débit internet</span>
+                          <span className="block text-[11px] text-ink-500">Mesure débit, ping et gigue en direct</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('media_test')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="mic" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Test Micro &amp; Caméra</span>
+                          <span className="block text-[11px] text-ink-500">Vérifie permissions et périphériques</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('diagnostic')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="activity" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Résumé technique</span>
+                          <span className="block text-[11px] text-ink-500">Erreurs console JS, réseau et écran</span>
+                        </span>
+                      </button>
+                    </div>
+
+                    {detectedPhone && (
+                      <>
+                        <div className="my-1.5 h-px bg-mist-200" />
+                        <a
+                          href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-lagoon-700 hover:bg-lagoon-50"
+                        >
+                          <Icon name="phone" className="h-3.5 w-3.5" />
+                          <span>Téléphoner au {detectedPhone}</span>
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <span className="hidden h-5 w-px bg-mist-200 sm:inline-block" aria-hidden />
+
+            {/* Groupe 2 : Gestion du dossier (Prendre · Assigner · Pause · Résoudre) */}
             {canTake && (
               <button
                 type="button"
                 onClick={() => doAction('take')}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
+                title="Prendre la conversation en charge"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-ink-900 px-2.5 text-xs font-medium text-white shadow-card transition-colors hover:bg-ink-800 active:translate-y-px"
               >
                 <Icon name="user" className="h-3.5 w-3.5" />
-                Prendre
+                <span>Prendre</span>
               </button>
             )}
 
             {!resolved ? (
               <>
-                <select
-                  value=""
-                  onChange={(e) => e.target.value && doAction('assign', e.target.value)}
-                  aria-label="Assigner à un conseiller"
-                  title="Assigner à un conseiller"
-                  className="hidden h-8 w-[104px] cursor-pointer truncate rounded-lg border border-mist-300 bg-white px-2 text-xs text-ink-700 shadow-card outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500 sm:block"
-                >
-                  <option value="">Assigner…</option>
-                  {team.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.full_name ?? 'Conseiller'}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative hidden sm:block">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssistMenuOpen(false);
+                      setAssignMenuOpen((v) => !v);
+                    }}
+                    aria-expanded={assignMenuOpen}
+                    aria-haspopup="menu"
+                    title="Assigner la conversation à un conseiller"
+                    className={cn(
+                      'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors',
+                      assignMenuOpen
+                        ? 'border-lagoon-400 bg-lagoon-50 text-lagoon-700'
+                        : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+                    )}
+                  >
+                    <Icon name="user" className="h-3.5 w-3.5 text-ink-500" />
+                    <span className="hidden lg:inline max-w-[92px] truncate">
+                      {assignedName ? assignedName.split(' ')[0] : 'Assigner'}
+                    </span>
+                    <Icon name="chevron-down" className={cn('h-3 w-3 text-ink-400 transition-transform', assignMenuOpen && 'rotate-180')} />
+                  </button>
+
+                  {assignMenuOpen && (
+                    <>
+                      <div className="fixed inset-0 z-40" onClick={() => setAssignMenuOpen(false)} aria-hidden />
+                      <div
+                        role="menu"
+                        aria-label="Choisir un conseiller"
+                        className="absolute right-0 top-10 z-50 w-56 animate-pop-in rounded-2xl border border-mist-200 bg-white p-1.5 shadow-pop"
+                      >
+                        <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                          Assigner à un conseiller
+                        </p>
+                        <div className="max-h-60 space-y-0.5 overflow-y-auto">
+                          {team.map((t) => {
+                            const isCurrent = t.id === conv.assigned_agent_id;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setAssignMenuOpen(false);
+                                  if (!isCurrent) void doAction('assign', t.id);
+                                }}
+                                className={cn(
+                                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                                  isCurrent
+                                    ? 'bg-lagoon-50 font-semibold text-lagoon-700'
+                                    : 'text-ink-700 hover:bg-mist-50'
+                                )}
+                              >
+                                <span className="truncate">{t.full_name ?? 'Conseiller'}</span>
+                                {isCurrent && <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-lagoon-600" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
 
                 <SnoozePopover snoozedUntil={conv.snoozed_until} onSnooze={doSnooze} />
 
@@ -1506,157 +1870,26 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   type="button"
                   onClick={() => doAction('resolve')}
                   title="Marquer la conversation comme résolue"
-                  className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-lagoon-200 hover:bg-lagoon-50 hover:text-lagoon-700"
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-3.5 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
                 >
-                  <Icon name="check" className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Résoudre</span>
+                  <Icon name="check" className="h-4 w-4" strokeWidth={2.2} />
+                  <span>Résoudre</span>
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={() => doAction('reopen')}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50"
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-3 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50"
               >
                 <Icon name="refresh" className="h-3.5 w-3.5" />
-                Rouvrir
+                <span>Rouvrir</span>
               </button>
             )}
 
-            {/* Desktop : boutons directs Appeler, Partage écran et Co-écran */}
-            <div className="hidden items-center gap-1 sm:flex">
-              <button
-                type="button"
-                disabled={call.busy || (call.status !== 'idle' && call.mode === 'screen_only')}
-                onClick={() => (call.status === 'idle' ? call.startCall() : call.hangup())}
-                aria-pressed={call.status !== 'idle' && call.mode === 'audio'}
-                title={
-                  call.status !== 'idle' && call.mode === 'screen_only'
-                    ? 'Partage d’écran en cours (arrêtez-le avant de lancer un appel audio)'
-                    : call.status === 'connected' && call.mode === 'audio'
-                      ? 'Raccrocher'
-                      : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
-                        ? 'Annuler l’appel en cours'
-                        : 'Appeler le visiteur (audio + partage d’écran à la demande)'
-                }
-                className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
-                  call.status === 'connected' && call.mode === 'audio'
-                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
-                      ? 'border-sun-300/70 bg-sun-50 text-sun-700'
-                      : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-                )}
-              >
-                <Icon name="phone" className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">
-                  {call.status === 'connected' && call.mode === 'audio'
-                    ? 'En appel'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
-                      ? 'Appel…'
-                      : 'Appeler'}
-                </span>
-              </button>
+            <span className="h-5 w-px bg-mist-200" aria-hidden />
 
-              <button
-                type="button"
-                disabled={call.busy || (call.status !== 'idle' && call.mode === 'audio')}
-                onClick={() => (call.status === 'idle' ? call.startScreenOnly() : call.hangup())}
-                aria-pressed={call.status !== 'idle' && call.mode === 'screen_only'}
-                title={
-                  call.status !== 'idle' && call.mode === 'screen_only'
-                    ? 'Arrêter le partage d’écran'
-                    : 'Demander au correspondant de partager son écran en direct (sans appel audio)'
-                }
-                className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
-                  call.status === 'connected' && call.mode === 'screen_only'
-                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'screen_only'
-                      ? 'border-sun-300/70 bg-sun-50 text-sun-700'
-                      : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-                )}
-              >
-                <Icon name="monitor" className="h-3.5 w-3.5" />
-                <span className="hidden 2xl:inline">
-                  {call.status === 'connected' && call.mode === 'screen_only'
-                    ? 'Écran partagé'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'screen_only'
-                      ? 'Demande…'
-                      : 'Partage écran'}
-                </span>
-              </button>
-
-              {cobrowseButton}
-            </div>
-
-            {/* Mobile : menu unique « Assistance live » clair et libellé (zéro icône ambiguë) */}
-            <div className="relative sm:hidden">
-              <button
-                type="button"
-                onClick={() => setMobileActionsOpen((v) => !v)}
-                aria-expanded={mobileActionsOpen}
-                aria-label="Outils d’assistance en direct"
-                className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-bold shadow-card transition-colors',
-                  call.status !== 'idle' || cobrowseStatus === 'active'
-                    ? 'border-lagoon-300 bg-lagoon-50 text-lagoon-700'
-                    : 'border-mist-300 bg-white text-ink-700'
-                )}
-              >
-                ⋯
-              </button>
-              {mobileActionsOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setMobileActionsOpen(false)} aria-hidden />
-                  <div className="absolute right-0 top-10 z-50 w-56 animate-pop-in overflow-hidden rounded-xl border border-mist-200 bg-white p-1.5 shadow-pop">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileActionsOpen(false);
-                        if (call.status === 'idle') call.startCall();
-                        else call.hangup();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
-                    >
-                      <Icon name="phone" className="h-3.5 w-3.5 text-ink-500" />
-                      <span>{call.status !== 'idle' && call.mode === 'audio' ? 'Raccrocher l’appel' : 'Appeler (audio)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileActionsOpen(false);
-                        if (call.status === 'idle') call.startScreenOnly();
-                        else call.hangup();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
-                    >
-                      <Icon name="monitor" className="h-3.5 w-3.5 text-ink-500" />
-                      <span>
-                        {call.status !== 'idle' && call.mode === 'screen_only'
-                          ? 'Arrêter partage écran'
-                          : 'Partage d’écran (sans appel)'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileActionsOpen(false);
-                        if (cobrowseStatus === 'active' || cobrowseStatus === 'requested') stopCobrowse();
-                        else requestCobrowse();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
-                    >
-                      <Icon name="compass" className="h-3.5 w-3.5 text-ink-500" />
-                      <span>
-                        {cobrowseStatus === 'active' ? 'Arrêter le Co-écran' : 'Co-écran (miroir de page)'}
-                      </span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-
+            {/* Groupe 3 : Tiroir contexte */}
             <button
               type="button"
               onClick={() => setShowDrawer(!showDrawer)}
@@ -1664,14 +1897,33 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               aria-label="Afficher le contexte du visiteur"
               title="Contexte du visiteur"
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
-                showDrawer ? 'bg-lagoon-50 text-lagoon-700' : 'text-ink-500 hover:bg-mist-100 hover:text-ink'
+                'flex h-8 w-8 items-center justify-center rounded-lg border transition-colors',
+                showDrawer
+                  ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
+                  : 'border-mist-300 bg-white text-ink-500 hover:bg-mist-50 hover:text-ink'
               )}
             >
               <Icon name="panel-right" />
             </button>
           </div>
         </header>
+
+        {quickToolNotice && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lagoon-200 bg-lagoon-50 px-4 py-1.5 text-xs font-medium text-lagoon-700">
+            <span className="flex items-center gap-1.5">
+              <Icon name="check" className="h-3.5 w-3.5 shrink-0" />
+              <span>{quickToolNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setQuickToolNotice(null)}
+              aria-label="Fermer la notification"
+              className="rounded p-0.5 text-lagoon-700 hover:bg-lagoon-100"
+            >
+              <Icon name="close" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Bandeau co-écran : session active, attente ou échec de la demande */}
         {cobrowseStatus === 'active' && (
@@ -1812,12 +2064,26 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               Math.abs(new Date(next.created_at).getTime() - new Date(m.created_at).getTime()) < 120_000;
 
             const stableKey = clientKeys[m.id] ?? m.id;
-            const effectiveReadIso = visitorReadAt || null;
-            const readByVisitor =
+            const msgCreatedMs = Date.parse(m.created_at);
+            const isVisitorRead =
               m.sender === 'agent' &&
               !m.internal_note &&
-              Boolean(effectiveReadIso) &&
-              new Date(effectiveReadIso!).getTime() >= new Date(m.created_at).getTime();
+              Boolean(visitorReadAt) &&
+              Date.parse(visitorReadAt!) >= msgCreatedMs;
+            const isVisitorDelivered =
+              m.sender === 'agent' &&
+              !m.internal_note &&
+              (isVisitorRead || (Boolean(visitorDeliveredAt) && Date.parse(visitorDeliveredAt!) >= msgCreatedMs));
+            const deliveryState: 'sending' | 'sent' | 'delivered' | 'read' | undefined =
+              m.sender === 'agent' && !m.internal_note
+                ? m.id.startsWith('tmp-')
+                  ? 'sending'
+                  : isVisitorRead
+                    ? 'read'
+                    : isVisitorDelivered
+                      ? 'delivered'
+                      : 'sent'
+                : undefined;
             return (
               <div key={stableKey} className="animate-msg-in">
                 {newDay && m.created_at && <DayDivider iso={m.created_at} />}
@@ -1825,6 +2091,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   m={m}
                   feedback={feedback?.[m.id]}
                   onMakeArticle={openArticleDraft}
+                  onReplyNote={handleReplyToNote}
                   canManage={m.sender === 'agent' && (m.agent_id === agent.id || agent.role === 'admin')}
                   editing={editingId === m.id}
                   editDraft={editDraft}
@@ -1837,7 +2104,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   groupedWithPrev={groupedWithPrev}
                   groupedWithNext={groupedWithNext}
                   prevIsSystem={Boolean(prev && prev.sender === 'system')}
-                  readByVisitor={readByVisitor}
+                  readByVisitor={isVisitorRead}
+                  deliveryState={deliveryState}
+                  visitorDeliveredAt={visitorDeliveredAt}
+                  visitorReadAt={visitorReadAt}
                   autoTranslated={autoTranslateLang !== 'off' ? (autoTranslations[m.id] ?? null) : null}
                 />
               </div>
@@ -2095,6 +2365,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 agentName={agent.full_name ?? ''}
                 noteMode={noteMode}
                 onToggleNoteMode={setNoteMode}
+                replyingToNote={replyingToNote}
+                onCancelReplyNote={() => setReplyingToNote(null)}
                 onRunCopilot={() => runCopilot('draft')}
                 copilotBusy={copilotBusy}
                 sending={sending}

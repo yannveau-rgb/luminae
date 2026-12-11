@@ -4,7 +4,17 @@ import { broadcast } from './broadcast';
 import { chatCompletion, chatCompletionStream } from './mistral';
 import { retrieveContext } from './rag';
 import { wantsHumanAgent } from './human-intent';
-import { buildBotMessages, buildSummaryMessages, NO_ANSWER, smallTalkKind } from './ai-prompts';
+import {
+  buildBotMessages,
+  buildPostDiagnosticBotMessages,
+  buildSummaryMessages,
+  detectDiagnosticOpportunity,
+  extractBotActions,
+  NO_ANSWER,
+  sanitizeStreamingBotText,
+  smallTalkKind,
+  type BotDiagnosticAction
+} from './ai-prompts';
 import { teamAvailability } from './business-hours';
 import { resolveEscalationReaction } from './hours-behavior';
 import { notifyAgents } from './notify';
@@ -201,6 +211,23 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   });
 
   if (articles.length === 0) {
+    if (!aiDown) {
+      const { data: recentNotes } = await db
+        .from('messages')
+        .select('content')
+        .eq('conversation_id', conversationId)
+        .eq('internal_note', true)
+        .is('deleted_at', null)
+        .order('created_at', { ascending: false })
+        .limit(10);
+      const noteTexts = (recentNotes ?? []).map((r) => r.content || '');
+      const diagKind = detectDiagnosticOpportunity(visitorText, noteTexts);
+      if (diagKind) {
+        await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', [diagKind]);
+        await insertBotMessage(conversationId, defaultBotDiagnosticPrompt(diagKind));
+        return;
+      }
+    }
     await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
     return;
   }
@@ -259,23 +286,20 @@ export async function runBotPipeline(conversationId: string, visitorText: string
         maxTokens: 600,
         botId,
         onProgress: async (partialText) => {
-          // N'émet pas de flux tant que le début pourrait correspondre au jeton d'abstention [[NO_ANSWER]]
+          // N'émet jamais de marqueurs techniques [[NO_ANSWER]] / [[ACTION:...]] vers le visiteur.
           const trimmed = partialText.trimStart();
-          if (
-            trimmed.startsWith('[') ||
-            trimmed.startsWith('__') ||
-            NO_ANSWER.startsWith(trimmed) ||
-            partialText.includes(NO_ANSWER)
-          ) {
+          if (NO_ANSWER.startsWith(trimmed) || partialText.includes(NO_ANSWER)) {
             return;
           }
+          const safePartial = sanitizeStreamingBotText(partialText);
+          if (!safePartial) return;
           const now = Date.now();
           // 250 ms entre deux paquets SSE : divise par ~3 les appels REST Realtime lors des pics.
           if (now - lastBroadcastAt < 250) return;
           lastBroadcastAt = now;
           await broadcast(`conv:${conversationId}`, 'message:stream', {
             streamId,
-            content: partialText
+            content: safePartial
           });
         }
       }
@@ -286,13 +310,211 @@ export async function runBotPipeline(conversationId: string, visitorText: string
     answer = '';
   }
 
-  if (!answer || answer.includes(NO_ANSWER)) {
+  const parsed = extractBotActions(answer);
+  if (!answer || answer.includes(NO_ANSWER) || (!parsed.cleanText && parsed.diagnostics.length === 0)) {
     await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
     await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
     return;
   }
 
-  await insertBotMessage(conversationId, answer);
+  if (parsed.diagnostics.length > 0) {
+    await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', parsed.diagnostics);
+  }
+
+  const textToSend =
+    parsed.cleanText || defaultBotDiagnosticPrompt(parsed.diagnostics[0] ?? 'technical_diagnostic');
+  await insertBotMessage(conversationId, textToSend);
+
+  if (parsed.escalate) {
+    await escalateConversation(conv as Conversation, botSettings, 'no_match');
+  }
+}
+
+function defaultBotDiagnosticPrompt(kind: BotDiagnosticAction): string {
+  if (kind === 'speed_test') {
+    return 'Je viens d’ouvrir un test rapide de votre débit internet. Lancez-le et envoyez-moi le résultat pour que je puisse l’analyser.';
+  }
+  if (kind === 'media_test') {
+    return 'Je viens d’ouvrir l’assistant Micro & Caméra. Effectuez le test rapide puis envoyez-moi le rapport afin que je vous guide.';
+  }
+  return 'Pouvez-vous accepter le partage du résumé technique ? Dès que je reçois les détails, je les analyse pour vous répondre.';
+}
+
+async function triggerBotDiagnostics(
+  conversationId: string,
+  botName: string,
+  kinds: BotDiagnosticAction[]
+): Promise<void> {
+  const db = supabaseAdmin();
+  for (const kind of kinds) {
+    let internalContent = '';
+    if (kind === 'speed_test') {
+      await broadcast(`conv:${conversationId}`, 'assist:speed_test', { agent_name: botName });
+      internalContent = `Test de débit internet proposé automatiquement par ${botName}.`;
+    } else if (kind === 'media_test') {
+      await broadcast(`conv:${conversationId}`, 'assist:media_test', { agent_name: botName });
+      internalContent = `Test interactif Micro & Caméra proposé automatiquement par ${botName}.`;
+    } else {
+      await broadcast(`conv:${conversationId}`, 'diagnostic:request', { agent_name: botName });
+      internalContent = `Résumé technique demandé automatiquement par ${botName}.`;
+    }
+    const { data: sysMsg } = await db
+      .from('messages')
+      .insert({
+        conversation_id: conversationId,
+        sender: 'system',
+        content: internalContent,
+        internal_note: true
+      })
+      .select('*')
+      .single();
+    if (sysMsg) {
+      await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
+    }
+  }
+}
+
+/**
+ * Poursuit la conversation côté Bot IA dès réception d'un résultat de diagnostic
+ * (test de débit internet, test Micro & Caméra ou résumé technique) lorsque la conversation est en mode bot.
+ */
+export async function runBotAfterDiagnostic(params: {
+  conversationId: string;
+  kind: BotDiagnosticAction;
+  reportText: string;
+  declined?: boolean;
+}): Promise<void> {
+  const { conversationId, kind, reportText, declined } = params;
+  const db = supabaseAdmin();
+  const { data: conv } = await db.from('conversations').select('*').eq('id', conversationId).maybeSingle();
+  if (!conv || conv.status !== 'bot') return;
+
+  const bundle = conv.bot_id ? await getBotWithBrand(conv.bot_id) : await getDefaultBot();
+  if (!bundle) return;
+
+  const { bot, normalizedSettings: botSettings } = bundle;
+  const botId = conv.bot_id || bot.id;
+
+  const [{ data: visitorRow }, { data: historyDesc }] = await Promise.all([
+    db.from('visitors').select('display_name, email').eq('id', conv.visitor_id).maybeSingle(),
+    db
+      .from('messages')
+      .select('sender, content, internal_note')
+      .eq('conversation_id', conversationId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(25)
+  ]);
+
+  const history = (historyDesc ?? [])
+    .slice()
+    .reverse()
+    .filter((m) => !m.internal_note);
+
+  const convRecord = conv as Record<string, unknown>;
+  const profileKey = normalizeProfileKey(convRecord.visitor_profile);
+  const profilesMap = resolveProfilesMap({ profiles: bot.profiles_config });
+  const profileConfig = profilesMap[profileKey];
+  const profileMeta = PROFILE_META[profileKey];
+  const customContext =
+    convRecord.custom_context && typeof convRecord.custom_context === 'object'
+      ? (convRecord.custom_context as Record<string, unknown>)
+      : null;
+
+  const context: VisitorContext = {
+    url: conv.source_url ?? '',
+    os: conv.os ?? '',
+    browser: conv.browser ?? '',
+    device_type: conv.device_type ?? ''
+  };
+
+  const lastVisitorMsg = [...history].reverse().find((m) => m.sender === 'visitor')?.content ?? '';
+  const ragQueryHint =
+    kind === 'speed_test'
+      ? 'débit connexion latence wifi internet'
+      : kind === 'media_test'
+        ? 'micro caméra audio vidéo navigateur autorisation'
+        : 'erreur technique console réseau chargement';
+  const ragQuery = `${lastVisitorMsg} ${ragQueryHint}`.trim();
+
+  await broadcast(`conv:${conversationId}`, 'typing', { from: 'bot', on: true });
+
+  const streamId = `stream_diag_${Date.now()}`;
+  let lastBroadcastAt = 0;
+  let answer = '';
+  let aiDown = false;
+  let typingCleared = false;
+
+  try {
+    const articles = await retrieveContext(ragQuery, context, botSettings, {
+      botId,
+      allowedAudiences: profileConfig.allowedAudiences
+    }).catch(() => []);
+
+    answer = await chatCompletionStream(
+      buildPostDiagnosticBotMessages({
+        settings: { ...botSettings, tone: profileConfig.tone },
+        kind,
+        reportText,
+        declined,
+        articles,
+        history: history as Pick<Message, 'sender' | 'content'>[],
+        context,
+        profileLabel: profileMeta.label,
+        visitorName: visitorRow?.display_name,
+        customContext
+      }),
+      {
+        temperature: 0.35,
+        maxTokens: 600,
+        botId,
+        onProgress: async (partialText) => {
+          const trimmed = partialText.trimStart();
+          if (NO_ANSWER.startsWith(trimmed) || partialText.includes(NO_ANSWER)) return;
+          const safePartial = sanitizeStreamingBotText(partialText);
+          if (!safePartial) return;
+          const now = Date.now();
+          if (now - lastBroadcastAt < 250) return;
+          lastBroadcastAt = now;
+          await broadcast(`conv:${conversationId}`, 'message:stream', {
+            streamId,
+            content: safePartial
+          });
+        }
+      }
+    );
+  } catch (err) {
+    console.error('[bot/after-diagnostic] Mistral indisponible', err);
+    aiDown = true;
+    answer = '';
+  }
+
+  try {
+    const parsed = extractBotActions(answer);
+    if (!answer || answer.includes(NO_ANSWER) || !parsed.cleanText) {
+      await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
+      await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
+      typingCleared = true;
+      return;
+    }
+
+    // Permet éventuellement d'enchaîner un autre test complémentaire (jamais le même en boucle)
+    const followUpDiags = parsed.diagnostics.filter((d) => d !== kind);
+    if (followUpDiags.length > 0) {
+      await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', followUpDiags);
+    }
+
+    await insertBotMessage(conversationId, parsed.cleanText);
+    typingCleared = true;
+
+    if (parsed.escalate) {
+      await escalateConversation(conv as Conversation, botSettings, 'no_match');
+    }
+  } finally {
+    if (!typingCleared) {
+      await broadcast(`conv:${conversationId}`, 'typing', { from: 'bot', on: false }).catch(() => {});
+    }
+  }
 }
 
 async function insertBotMessage(conversationId: string, content: string): Promise<void> {

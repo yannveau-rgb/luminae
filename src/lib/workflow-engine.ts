@@ -7,6 +7,8 @@ import { classifyConversationIntent } from './intent-classifier';
 import { teamAvailability } from './business-hours';
 import { safeFetch } from './ssrf';
 
+export type DiagnosticTriggerKind = 'speed_test' | 'media_test' | 'technical_diagnostic';
+
 interface WorkflowContext {
   conversationId: string;
   botId: string;
@@ -22,6 +24,7 @@ interface WorkflowExecutionResult {
   internalNotes: string[];
   tags: string[];
   suggestCall: boolean;
+  diagnosticsToTrigger: DiagnosticTriggerKind[];
   assignedAgentId?: string | null;
   resolved?: boolean;
 }
@@ -126,6 +129,24 @@ function traverseVisualFlow(
       } else if (actType === 'resolve_conversation') {
         result.resolved = true;
         actionsCount++;
+      } else if (actType === 'trigger_speed_test') {
+        if (!result.diagnosticsToTrigger.includes('speed_test')) {
+          result.diagnosticsToTrigger.push('speed_test');
+        }
+        if (payload.trim()) result.botReplies.push(payload.trim());
+        actionsCount++;
+      } else if (actType === 'trigger_media_test') {
+        if (!result.diagnosticsToTrigger.includes('media_test')) {
+          result.diagnosticsToTrigger.push('media_test');
+        }
+        if (payload.trim()) result.botReplies.push(payload.trim());
+        actionsCount++;
+      } else if (actType === 'trigger_technical_diagnostic') {
+        if (!result.diagnosticsToTrigger.includes('technical_diagnostic')) {
+          result.diagnosticsToTrigger.push('technical_diagnostic');
+        }
+        if (payload.trim()) result.botReplies.push(payload.trim());
+        actionsCount++;
       }
     } else if (node.type === 'condition') {
       let condPass = true;
@@ -151,7 +172,7 @@ function traverseVisualFlow(
 function determineOutcome(result: WorkflowExecutionResult, hadWebhooks: boolean): 'resolved' | 'escalated' | 'replied' | 'webhook' | 'tagged' {
   if (result.resolved) return 'resolved';
   if (result.assignedAgentId) return 'escalated';
-  if (result.botReplies.length > 0) return 'replied';
+  if (result.botReplies.length > 0 || result.diagnosticsToTrigger.length > 0) return 'replied';
   if (hadWebhooks) return 'webhook';
   return 'tagged';
 }
@@ -165,7 +186,8 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
     botReplies: [],
     internalNotes: [],
     tags: [],
-    suggestCall: false
+    suggestCall: false,
+    diagnosticsToTrigger: []
   };
 
   if (!ctx.botId || !ctx.brandId) {
@@ -351,6 +373,30 @@ export async function evaluateWorkflows(ctx: WorkflowContext): Promise<WorkflowE
           actionsCount++;
         } else if (act.type === 'send_webhook' && act.payload) {
           webhookUrls.push(act.payload);
+          actionsCount++;
+        } else if (act.type === 'trigger_speed_test') {
+          if (!result.diagnosticsToTrigger.includes('speed_test')) {
+            result.diagnosticsToTrigger.push('speed_test');
+          }
+          if (act.payload?.trim() && !matchedVisual) {
+            result.botReplies.push(act.payload.trim());
+          }
+          actionsCount++;
+        } else if (act.type === 'trigger_media_test') {
+          if (!result.diagnosticsToTrigger.includes('media_test')) {
+            result.diagnosticsToTrigger.push('media_test');
+          }
+          if (act.payload?.trim() && !matchedVisual) {
+            result.botReplies.push(act.payload.trim());
+          }
+          actionsCount++;
+        } else if (act.type === 'trigger_technical_diagnostic') {
+          if (!result.diagnosticsToTrigger.includes('technical_diagnostic')) {
+            result.diagnosticsToTrigger.push('technical_diagnostic');
+          }
+          if (act.payload?.trim() && !matchedVisual) {
+            result.botReplies.push(act.payload.trim());
+          }
           actionsCount++;
         }
       }

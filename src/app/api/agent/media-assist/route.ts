@@ -9,8 +9,10 @@ import { isUuid } from '@/lib/utils';
 /**
  * POST /api/agent/media-assist
  * Actions d'assistance rapide côté conseiller :
- *  - 'request_media_test' : ouvre le testeur interactif Micro & Caméra chez le visiteur
- *  - 'send_quick_assist'  : envoie une carte Assistance rapide Windows avec code à 6 caractères
+ *  - 'request_media_test'  : ouvre le testeur interactif Micro & Caméra chez le visiteur
+ *  - 'request_speed_test'  : lance le test de débit internet chez le visiteur
+ *  - 'request_screenshot'  : propose au visiteur d'envoyer une capture d'écran en 1 clic
+ *  - 'send_quick_assist'   : envoie une carte Assistance rapide Windows avec code à 6 caractères
  */
 export async function POST(req: Request) {
   try {
@@ -21,7 +23,7 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const { conversationId, action, code } = body as {
       conversationId?: string;
-      action?: 'request_media_test' | 'request_speed_test' | 'send_quick_assist';
+      action?: 'request_media_test' | 'request_speed_test' | 'request_screenshot' | 'send_quick_assist';
       code?: string;
     };
 
@@ -62,6 +64,24 @@ export async function POST(req: Request) {
           conversation_id: conversationId,
           sender: 'system',
           content: `Test de débit internet envoyé au visiteur par ${actorName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
+      return NextResponse.json({ ok: true });
+    }
+
+    if (action === 'request_screenshot') {
+      await broadcast(`conv:${conversationId}`, 'assist:screenshot', {
+        agent_name: publicAgentName
+      });
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Demande de capture d’écran envoyée au visiteur par ${actorName}.`,
           internal_note: true
         })
         .select('*')

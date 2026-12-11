@@ -46,7 +46,13 @@ export interface ListItem {
   assigned_name: string | null;
   unread_count: number;
   updated_at: string;
-  last_message: { sender: string; content: string; created_at: string } | null;
+  last_message: {
+    sender: string;
+    agent_id?: string | null;
+    agent_name?: string | null;
+    content: string;
+    created_at: string;
+  } | null;
 }
 
 /* ── Recherche ─────────────────────────────────────────────────────────────── */
@@ -330,6 +336,7 @@ function Checkbox({ checked, mixed }: { checked: boolean; mixed?: boolean }) {
 
 export function ConversationRow({
   item,
+  currentAgentId,
   active,
   checked,
   showCheckbox,
@@ -337,6 +344,7 @@ export function ConversationRow({
   onToggle
 }: {
   item: ListItem;
+  currentAgentId?: string;
   active: boolean;
   checked: boolean;
   /** Mode sélection explicite : la case est visible partout, toucher compris. */
@@ -357,8 +365,22 @@ export function ConversationRow({
       })
     : null;
   const isSnoozed = Boolean(item.snoozed_until && new Date(item.snoozed_until).getTime() > Date.now());
+  const lastSender = item.last_message?.sender ?? null;
+  const lastAgentFirstName = item.last_message?.agent_name ? item.last_message.agent_name.split(/\s+/)[0] : null;
+  const lastIsSelf = Boolean(currentAgentId && item.last_message?.agent_id && item.last_message.agent_id === currentAgentId);
   const prefix =
-    item.last_message?.sender === 'agent' ? 'Vous : ' : item.last_message?.sender === 'bot' ? 'Bot : ' : '';
+    lastSender === 'agent'
+      ? lastIsSelf
+        ? 'Vous : '
+        : lastAgentFirstName
+          ? `${lastAgentFirstName} : `
+          : 'Conseiller : '
+      : lastSender === 'bot'
+        ? 'Bot : '
+        : lastSender === 'visitor'
+          ? 'Client : '
+          : '';
+  const needsReply = item.status !== 'resolved' && !isSnoozed && lastSender === 'visitor';
 
   return (
     <li className="group relative">
@@ -367,7 +389,13 @@ export function ConversationRow({
         aria-hidden
         className={cn(
           'absolute inset-y-1.5 left-0 w-[3px] rounded-r-full transition-all duration-200 ease-out-soft',
-          active ? 'bg-lagoon-600 shadow-[0_0_8px_rgba(14,140,125,0.45)]' : item.status === 'waiting' ? 'bg-sun-500/80' : 'bg-transparent'
+          active
+            ? 'bg-lagoon-600 shadow-[0_0_8px_rgba(14,140,125,0.45)]'
+            : needsReply
+              ? 'bg-coral-500'
+              : item.status === 'waiting'
+                ? 'bg-sun-500/80'
+                : 'bg-transparent'
         )}
       />
       <div
@@ -410,10 +438,14 @@ export function ConversationRow({
             </span>
 
             <span className="mt-0.5 flex items-center gap-2">
-              <span className={cn('line-clamp-1 flex-1 text-xs', unread ? 'text-ink-700' : 'text-ink-500')}>
+              <span className={cn('line-clamp-1 flex-1 text-xs', unread || needsReply ? 'text-ink-700' : 'text-ink-500')}>
                 {item.last_message ? (
                   <>
-                    {prefix && <span className="text-ink-500">{prefix}</span>}
+                    {prefix && (
+                      <span className={cn(needsReply ? 'font-semibold text-ink' : 'text-ink-500')}>
+                        {prefix}
+                      </span>
+                    )}
                     {item.last_message.content}
                   </>
                 ) : (
@@ -425,6 +457,33 @@ export function ConversationRow({
 
             <span className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
               <StatusBadge status={item.status} />
+              {item.status !== 'resolved' && !isSnoozed && lastSender === 'visitor' && (
+                <span
+                  title="Le correspondant a envoyé le dernier message : une réponse est attendue"
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-coral-300/70 bg-coral-50 px-1.5 text-[10px] font-semibold text-coral-600"
+                >
+                  <Icon name="reply" className="h-2.5 w-2.5 shrink-0" />
+                  <span>À répondre</span>
+                </span>
+              )}
+              {item.status !== 'resolved' && !isSnoozed && lastSender === 'agent' && (
+                <span
+                  title={`Dernière réponse envoyée par ${lastIsSelf ? 'vous' : item.last_message?.agent_name || 'un conseiller'}`}
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-lagoon-200 bg-lagoon-50 px-1.5 text-[10px] font-medium text-lagoon-700"
+                >
+                  <Icon name="check" className="h-2.5 w-2.5 shrink-0" />
+                  <span>{lastIsSelf ? 'Répondu' : lastAgentFirstName || 'Répondu'}</span>
+                </span>
+              )}
+              {item.status !== 'resolved' && !isSnoozed && lastSender === 'bot' && (
+                <span
+                  title="Le bot a envoyé le dernier message"
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/60 px-1.5 text-[10px] font-medium text-aurora-600"
+                >
+                  <Icon name="bot" className="h-2.5 w-2.5 shrink-0" />
+                  <span>Bot</span>
+                </span>
+              )}
               {(item.brand_name || item.bot_name) && (
                 <span className="inline-flex h-5 max-w-[165px] items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[10px] font-medium text-ink-600">
                   <span

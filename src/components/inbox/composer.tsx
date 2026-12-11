@@ -47,6 +47,8 @@ interface ComposerProps {
   agentName: string;
   noteMode: boolean;
   onToggleNoteMode?: (note: boolean) => void;
+  replyingToNote?: { id: string; author: string; excerpt: string } | null;
+  onCancelReplyNote?: () => void;
   onRunCopilot?: () => void;
   copilotBusy?: boolean;
   sending: boolean;
@@ -91,6 +93,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     agentName,
     noteMode,
     onToggleNoteMode,
+    replyingToNote,
+    onCancelReplyNote,
     onRunCopilot,
     copilotBusy,
     sending,
@@ -876,7 +880,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <button
                   type="button"
                   aria-pressed={!noteMode}
-                  onClick={() => onToggleNoteMode(false)}
+                  onClick={() => {
+                    onCancelReplyNote?.();
+                    onToggleNoteMode(false);
+                  }}
                   className={cn(
                     'flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors',
                     !noteMode ? 'bg-white text-ink shadow-card' : 'text-ink-600 hover:text-ink'
@@ -932,6 +939,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             </button>
           </div>
         </div>
+
+        {replyingToNote && (
+          <div className="flex items-center justify-between gap-2 border-b border-sun-300/60 bg-sun-100/60 px-4 py-1.5 text-2xs text-sun-700">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Icon name="lock" className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                Réponse en note interne à <strong className="text-ink">{replyingToNote.author}</strong> : « {replyingToNote.excerpt} »
+              </span>
+            </div>
+            {onCancelReplyNote && (
+              <button
+                type="button"
+                onClick={onCancelReplyNote}
+                aria-label="Annuler la réponse à cette note"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-500 hover:bg-sun-100 hover:text-ink"
+              >
+                <Icon name="close" className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
 
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-4 pt-2.5">

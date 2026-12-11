@@ -1,9 +1,13 @@
 import { NextResponse } from 'next/server';
+import { runBotAfterDiagnostic } from '@/lib/bot-engine';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isUuid } from '@/lib/utils';
 import { authenticateWidgetAction } from '@/lib/widget-context';
+import type { BotDiagnosticAction } from '@/lib/ai-prompts';
+
+export const maxDuration = 60;
 
 function cleanList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -27,7 +31,7 @@ export async function POST(req: Request) {
       contextToken?: string;
       conversationId?: string;
       /** Le visiteur a refusé un test ou une prise en main : seule une note interne est créée. */
-      declined?: 'media' | 'speed' | 'diagnostic' | 'quick_assist';
+      declined?: 'media' | 'speed' | 'diagnostic' | 'quick_assist' | 'screenshot';
       report?: {
         micPermission?: string;
         camPermission?: string;
@@ -84,7 +88,9 @@ export async function POST(req: Request) {
             ? 'le test de débit'
             : declined === 'quick_assist'
               ? 'la prise en main à distance (Assistance rapide Windows)'
-              : 'le partage du diagnostic technique';
+              : declined === 'screenshot'
+                ? 'la capture d’écran'
+                : 'le partage du diagnostic technique';
       lines.push(`Le visiteur a refusé ${what}.`);
     } else if (speedTest && typeof speedTest === 'object') {
       const ping = typeof speedTest.pingMs === 'number' && Number.isFinite(speedTest.pingMs) ? Math.round(speedTest.pingMs) : null;
@@ -158,6 +164,25 @@ export async function POST(req: Request) {
 
     if (sysMsg) {
       await broadcast(`conv:internal:${conv.id}`, 'note:new', sysMsg);
+    }
+
+    if (conv.status === 'bot') {
+      const diagKind: BotDiagnosticAction | null =
+        speedTest || declined === 'speed'
+          ? 'speed_test'
+          : report || declined === 'media'
+            ? 'media_test'
+            : declined === 'diagnostic'
+              ? 'technical_diagnostic'
+              : null;
+      if (diagKind) {
+        await runBotAfterDiagnostic({
+          conversationId: conv.id,
+          kind: diagKind,
+          reportText: lines.join('\n'),
+          declined: Boolean(declined)
+        }).catch((e) => console.error('[widget/media-report] continuation bot', e));
+      }
     }
 
     return NextResponse.json({ ok: true });

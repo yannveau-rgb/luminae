@@ -9,6 +9,7 @@ import { formatAgentPublicName } from '@/lib/cobrowse';
 import { notifyAgents } from '@/lib/notify';
 import { sendReplyNotificationEmail } from '@/lib/email-continuity';
 import { signAttachments } from '@/lib/storage';
+import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment } from '@/lib/types';
 
@@ -46,11 +47,12 @@ export async function POST(req: Request) {
     }
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
-    const { conversationId, content, contentHtml, internalNote, attachments } = body as {
+    const { conversationId, content, contentHtml, internalNote, replyToNoteId, attachments } = body as {
       conversationId?: string;
       content?: string;
       contentHtml?: string;
       internalNote?: boolean;
+      replyToNoteId?: string;
       attachments?: AttachmentInput[];
     };
 
@@ -148,10 +150,36 @@ export async function POST(req: Request) {
       await broadcast(`conv:internal:${conv.id}`, 'note:new', enriched);
 
       // Notifie les collègues mentionnés via @Prénom dans la note interne (best-effort)
+      const notifiedIds = new Set<string>();
+      if (typeof replyToNoteId === 'string' && isUuid(replyToNoteId)) {
+        const { data: parentNote } = await db
+          .from('messages')
+          .select('id, conversation_id, internal_note, agent_id')
+          .eq('id', replyToNoteId)
+          .maybeSingle();
+        if (
+          parentNote &&
+          parentNote.conversation_id === conv.id &&
+          parentNote.internal_note &&
+          parentNote.agent_id &&
+          parentNote.agent_id !== agent.id
+        ) {
+          notifiedIds.add(parentNote.agent_id);
+          notifyAgents({
+            type: 'mention',
+            title: `Réponse de ${publicAgentName} à votre note interne`,
+            body: text.slice(0, 140),
+            conversationId: conv.id,
+            onlyAgentId: parentNote.agent_id,
+            exceptAgentId: agent.id,
+            brandId: conv.brand_id
+          }).catch(() => {});
+        }
+      }
+
       const mentionMatches = [...text.matchAll(/@([^\s@,.;:!?]{2,32})/g)].map((m) => m[1].toLowerCase());
       if (mentionMatches.length > 0) {
         const { data: teamRows } = await db.from('agents').select('id, full_name, email');
-        const notifiedIds = new Set<string>();
         for (const member of teamRows ?? []) {
           if (member.id === agent.id || notifiedIds.has(member.id)) continue;
           const full = (member.full_name ?? '').toLowerCase();

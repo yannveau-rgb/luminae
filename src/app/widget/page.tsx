@@ -227,6 +227,11 @@ export default function WidgetPage() {
   const [mediaAgentName, setMediaAgentName] = useState('Votre conseiller');
   const [speedTestOpen, setSpeedTestOpen] = useState(false);
   const [speedAgentName, setSpeedAgentName] = useState('Votre conseiller');
+  const [screenshotModalOpen, setScreenshotModalOpen] = useState(false);
+  const [screenshotAgentName, setScreenshotAgentName] = useState('Votre conseiller');
+  const [screenshotBusy, setScreenshotBusy] = useState(false);
+  const [screenshotError, setScreenshotError] = useState<string | null>(null);
+  const screenshotFallbackInputRef = useRef<HTMLInputElement | null>(null);
   const [quickAssist, setQuickAssist] = useState<{ agentName: string; code: string } | null>(null);
   // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
   const lastCobrowseSyncRef = useRef(0);
@@ -241,6 +246,7 @@ export default function WidgetPage() {
   const lastAgentSignalRef = useRef(0);
   const endCobrowseAsVisitorRef = useRef<() => void>(() => {});
   const declineDiagRef = useRef<() => void>(() => {});
+  const declineScreenshotRef = useRef<() => void>(() => {});
   const rejectCobrowseRef = useRef<() => void>(() => {});
 
   // Dictée vocale « gérée par IA » : enregistrement → transcription Mistral
@@ -268,6 +274,32 @@ export default function WidgetPage() {
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSent = useRef(0);
   const channelRef = useRef<any>(null);
+  const lastAgentMsgIdRef = useRef<string | null>(null);
+  const lastReceiptSentRef = useRef<{ convId: string; kind: 'delivered' | 'read'; msgId: string | null } | null>(null);
+
+  useEffect(() => {
+    const lastAgent = [...messages].reverse().find((m) => m.sender === 'agent');
+    lastAgentMsgIdRef.current = lastAgent?.id ?? null;
+  }, [messages]);
+
+  const sendVisitorReceipt = useCallback(
+    (kind: 'delivered' | 'read', targetMsgId?: string | null) => {
+      if (!conversationId) return;
+      const msgId = targetMsgId ?? lastAgentMsgIdRef.current;
+      if (!msgId) return;
+      const prev = lastReceiptSentRef.current;
+      if (prev && prev.convId === conversationId && prev.msgId === msgId) {
+        if (prev.kind === kind || prev.kind === 'read') return;
+      }
+      lastReceiptSentRef.current = { convId: conversationId, kind, msgId };
+      widgetFetch('/api/widget/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tokenRef.current, conversationId, kind })
+      }).catch(() => {});
+    },
+    [conversationId]
+  );
 
   useEffect(() => {
     soundMutedRef.current = soundMuted;
@@ -371,10 +403,161 @@ export default function WidgetPage() {
     }).catch(() => {});
   }
 
+  function declineScreenshot() {
+    setScreenshotModalOpen(false);
+    setScreenshotError(null);
+    if (!conversationId) return;
+    widgetFetch('/api/widget/media-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tokenRef.current, conversationId, declined: 'screenshot' })
+    }).catch(() => {});
+  }
+
+  async function sendCapturedImageFile(file: File) {
+    if (!conversationId) return;
+    const form = new FormData();
+    form.append('file', file);
+    form.append('token', tokenRef.current);
+    form.append('conversationId', conversationId);
+    const upRes = await widgetFetch('/api/widget/attachments', { method: 'POST', body: form });
+    const upData = await upRes.json().catch(() => ({}));
+    if (!upRes.ok || !upData.attachment) {
+      throw new Error(upData.error || 'L’envoi de la capture a échoué.');
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (accessTokenRef.current) {
+      headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
+    }
+    const msgRes = await widgetFetch('/api/widget/messages', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        conversationId,
+        content: 'Capture d’écran envoyée',
+        token: tokenRef.current,
+        context: contextRef.current,
+        attachments: [upData.attachment]
+      })
+    });
+    const msgData = await msgRes.json().catch(() => ({}));
+    if (!msgRes.ok) {
+      throw new Error(msgData.error || 'La capture n’a pas pu être publiée dans le chat.');
+    }
+    if (Array.isArray(msgData.messages) && msgData.messages.length > 0) {
+      setMessages(msgData.messages);
+    }
+    setConversationStarted(true);
+    setScreenshotModalOpen(false);
+    setScreenshotError(null);
+    scrollBottom();
+  }
+
+  async function captureAndSendScreenshot() {
+    if (!conversationId || screenshotBusy) return;
+    setScreenshotBusy(true);
+    setScreenshotError(null);
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      setScreenshotBusy(false);
+      setScreenshotError(
+        'La capture directe n’est pas prise en charge sur ce navigateur : sélectionnez une image ci-dessous.'
+      );
+      screenshotFallbackInputRef.current?.click();
+      return;
+    }
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'monitor' },
+        audio: false
+      } as MediaStreamConstraints);
+
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Délai dépassé lors de la capture.')), 5000);
+        video.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        video.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('Flux vidéo illisible.'));
+        };
+      });
+
+      await video.play();
+      await new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 120)));
+
+      const vw = video.videoWidth || 1280;
+      const vh = video.videoHeight || 720;
+      const maxWidth = 1920;
+      const scale = vw > maxWidth ? maxWidth / vw : 1;
+      const cw = Math.max(1, Math.round(vw * scale));
+      const ch = Math.max(1, Math.round(vh * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx2d = canvas.getContext('2d');
+      if (!ctx2d) throw new Error('Impossible de préparer la capture.');
+      ctx2d.drawImage(video, 0, 0, cw, ch);
+
+      // Arrêt immédiat de la capture dès l'image prise
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+      video.srcObject = null;
+
+      let blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.86));
+      if (!blob) {
+        blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+      }
+      if (!blob) throw new Error('Impossible de générer le fichier image.');
+
+      const ext = blob.type === 'image/png' ? 'png' : 'jpg';
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const file = new File([blob], `capture-ecran-${stamp}.${ext}`, { type: blob.type || 'image/jpeg' });
+      await sendCapturedImageFile(file);
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') {
+        setScreenshotError('Capture annulée. Cliquez sur « Prendre et envoyer la capture » ou importez une image.');
+      } else {
+        setScreenshotError(err?.message || 'Impossible de prendre la capture d’écran.');
+      }
+    } finally {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      setScreenshotBusy(false);
+    }
+  }
+
+  async function onPickFallbackScreenshot(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || screenshotBusy) return;
+    setScreenshotBusy(true);
+    setScreenshotError(null);
+    try {
+      await sendCapturedImageFile(file);
+    } catch (err: any) {
+      setScreenshotError(err?.message || 'Impossible d’envoyer cette image.');
+    } finally {
+      setScreenshotBusy(false);
+    }
+  }
+
   useEffect(() => {
     endCobrowseAsVisitorRef.current = endCobrowseAsVisitor;
     rejectCobrowseRef.current = rejectCobrowse;
     declineDiagRef.current = declineDiag;
+    declineScreenshotRef.current = declineScreenshot;
   });
 
   useEffect(() => () => resetCobrowseSync(), []);
@@ -389,19 +572,29 @@ export default function WidgetPage() {
     return () => clearInterval(id);
   }, [isCobrowsing]);
 
-  // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing / Diagnostic).
+  // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing / Diagnostic / Capture).
   useEffect(() => {
-    if (!rgpdModalOpen && !cobrowseModalOpen && !diagModalOpen) return;
+    if (!rgpdModalOpen && !cobrowseModalOpen && !diagModalOpen && !screenshotModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (rgpdModalOpen && !rgpdBusy) setRgpdModalOpen(false);
         if (cobrowseModalOpen && !cobrowseBusy) rejectCobrowseRef.current();
         if (diagModalOpen && !diagBusy) declineDiagRef.current();
+        if (screenshotModalOpen && !screenshotBusy) declineScreenshotRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [rgpdModalOpen, rgpdBusy, cobrowseModalOpen, cobrowseBusy, diagModalOpen, diagBusy]);
+  }, [
+    rgpdModalOpen,
+    rgpdBusy,
+    cobrowseModalOpen,
+    cobrowseBusy,
+    diagModalOpen,
+    diagBusy,
+    screenshotModalOpen,
+    screenshotBusy
+  ]);
 
   // Libère le micro et le MediaRecorder si le widget est démonté en cours d'enregistrement.
   useEffect(() => {
@@ -780,11 +973,7 @@ export default function WidgetPage() {
         const opened = Boolean(e.data.open);
         widgetOpenRef.current = opened;
         if (opened && conversationId && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-          widgetFetch('/api/widget/read', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: tokenRef.current, conversationId })
-          }).catch(() => {});
+          sendVisitorReceipt('read');
         }
       } else if (e.data.type === 'luminae:proactive_open') {
         const promptHint = typeof e.data.suggestedPrompt === 'string' ? e.data.suggestedPrompt.trim() : '';
@@ -795,7 +984,23 @@ export default function WidgetPage() {
     };
     window.addEventListener('message', onHostMessage);
     return () => window.removeEventListener('message', onHostMessage);
-  }, [conversationId, conversationStarted]);
+  }, [conversationId, conversationStarted, sendVisitorReceipt]);
+
+  // Accusé « Lu » dès que l'onglet redevient visible et que le widget est ouvert
+  useEffect(() => {
+    if (!conversationId) return;
+    const onVisible = () => {
+      if (widgetOpenRef.current && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        sendVisitorReceipt('read');
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [conversationId, sendVisitorReceipt]);
 
   // Temps réel conversationnel avec écoute privée et token
   useEffect(() => {
@@ -822,17 +1027,12 @@ export default function WidgetPage() {
           if (msg.sender === 'bot') {
             setStreamingBotText('');
           }
-          if (
-            msg.sender === 'agent' &&
-            widgetOpenRef.current &&
-            typeof document !== 'undefined' &&
-            document.visibilityState === 'visible'
-          ) {
-            widgetFetch('/api/widget/read', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: tokenRef.current, conversationId })
-            }).catch(() => {});
+          if (msg.sender === 'agent') {
+            const canSeeNow =
+              widgetOpenRef.current &&
+              typeof document !== 'undefined' &&
+              document.visibilityState === 'visible';
+            sendVisitorReceipt(canSeeNow ? 'read' : 'delivered', msg.id);
           }
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
@@ -970,6 +1170,12 @@ export default function WidgetPage() {
           setSpeedTestOpen(true);
           postToParent({ type: 'luminae:open' });
         })
+        .on('broadcast', { event: 'assist:screenshot' }, ({ payload }: { payload: any }) => {
+          setScreenshotAgentName(payload?.agent_name || 'Votre conseiller');
+          setScreenshotError(null);
+          setScreenshotModalOpen(true);
+          postToParent({ type: 'luminae:open' });
+        })
         .on('broadcast', { event: 'assist:quick_assist' }, ({ payload }: { payload: any }) => {
           if (typeof payload?.code === 'string' && payload.code.trim()) {
             setQuickAssist({
@@ -981,17 +1187,12 @@ export default function WidgetPage() {
         })
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
-          if (
-            st === 'SUBSCRIBED' &&
-            widgetOpenRef.current &&
-            typeof document !== 'undefined' &&
-            document.visibilityState === 'visible'
-          ) {
-            widgetFetch('/api/widget/read', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: tokenRef.current, conversationId })
-            }).catch(() => {});
+          if (st === 'SUBSCRIBED' && lastAgentMsgIdRef.current) {
+            const canSeeNow =
+              widgetOpenRef.current &&
+              typeof document !== 'undefined' &&
+              document.visibilityState === 'visible';
+            sendVisitorReceipt(canSeeNow ? 'read' : 'delivered', lastAgentMsgIdRef.current);
           }
         });
     })();
@@ -1002,7 +1203,7 @@ export default function WidgetPage() {
       channelRef.current = null;
       if (channel) supabase.removeChannel(channel);
     };
-  }, [conversationId, scrollBottom, postToParent]);
+  }, [conversationId, scrollBottom, postToParent, sendVisitorReceipt]);
 
   // Filet de sécurité anti-429 (SEC-H05) : polling espacé uniquement si la conversation a démarré
   useEffect(() => {
@@ -2489,6 +2690,78 @@ export default function WidgetPage() {
               >
                 {diagBusy ? 'Envoi…' : 'Envoyer le diagnostic'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Modale Capture d'écran 1-clic (RGPD) ───────────────────────────── */}
+      {screenshotModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="screenshot-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700">
+                <Icon name="camera" className="h-5 w-5" />
+              </span>
+              <div>
+                <h3 id="screenshot-title" className="font-display text-sm font-bold text-ink">
+                  Partager une capture d’écran
+                </h3>
+                <p className="text-[11px] text-ink-400">Image unique · Envoi direct dans le chat</p>
+              </div>
+            </div>
+
+            <p className="mt-3 text-xs leading-relaxed text-ink-600">
+              <span className="font-semibold text-ink">{screenshotAgentName}</span> vous propose d’envoyer une capture de votre écran en un clic. Une seule image fixe est capturée puis le partage s’arrête immédiatement.
+            </p>
+
+            {screenshotError && (
+              <p role="alert" className="mt-2.5 rounded-lg bg-coral-50 px-3 py-2 text-[11px] font-medium text-coral-600">
+                {screenshotError}
+              </p>
+            )}
+
+            <input
+              ref={screenshotFallbackInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={onPickFallbackScreenshot}
+              className="hidden"
+            />
+
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={screenshotBusy}
+                onClick={captureAndSendScreenshot}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+              >
+                <Icon name="camera" className="h-4 w-4" />
+                <span>{screenshotBusy ? 'Capture et envoi…' : 'Prendre et envoyer la capture'}</span>
+              </button>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={screenshotBusy}
+                  onClick={() => screenshotFallbackInputRef.current?.click()}
+                  className="text-[11px] font-medium text-lagoon-700 underline underline-offset-2 hover:text-lagoon-600 disabled:opacity-50"
+                >
+                  Ou importer une image
+                </button>
+                <button
+                  type="button"
+                  disabled={screenshotBusy}
+                  onClick={declineScreenshot}
+                  className="rounded-xl border border-mist-300 px-3.5 py-1.5 text-xs font-medium text-ink-600 hover:bg-mist disabled:opacity-50"
+                >
+                  Refuser
+                </button>
+              </div>
             </div>
           </div>
         </div>

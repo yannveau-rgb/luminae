@@ -230,6 +230,15 @@ export function InboxShell({
   const [notifOpen, setNotifOpen] = useState(false);
   const [cannedOpen, setCannedOpen] = useState(false);
   const [browserPermission, setBrowserPermission] = useState<NotificationPermission | null>(null);
+  const [incomingAlert, setIncomingAlert] = useState<{
+    id: string;
+    visitorName: string;
+    brandName: string | null;
+    preview: string;
+    at: number;
+  } | null>(null);
+  const prevOpenSnapshotRef = useRef<Map<string, { lastAt: string; unread: number }> | null>(null);
+  const incomingToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const agentNotifPrefsRef = useRef<{
     is_online: boolean;
     silent_mode: boolean;
@@ -392,15 +401,14 @@ export function InboxShell({
       await supabase.realtime.setAuth(accessToken);
       if (disposed) return;
 
-      // Debounce 1,5 s sur inbox:update : évite une tempête de 300+ requêtes simultanées
-      // lors d'un pic de charge (panne / afflux massif de visiteurs).
+      // Debounce 600 ms sur inbox:update : réactif dès l'arrivée d'un message tout en évitant les rafales.
       let inboxDebounce: ReturnType<typeof setTimeout> | null = null;
       const scheduleInboxReload = () => {
         if (inboxDebounce) clearTimeout(inboxDebounce);
         inboxDebounce = setTimeout(() => {
           inboxDebounce = null;
           if (!disposed) load(tab === 'resolved');
-        }, 1500);
+        }, 600);
       };
 
       // Anti-spam notifications : au plus 1 alerte sonore/navigateur toutes les 5 s.
@@ -630,15 +638,95 @@ export function InboxShell({
     const snoozed = openItems.filter(
       (i) => i.status !== 'resolved' && Boolean(i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs)
     ).length;
+    const actionable = activeOpen.filter(
+      (i) =>
+        i.status === 'waiting' ||
+        (i.unread_count || 0) > 0 ||
+        (i.status === 'assigned' && i.last_message?.sender === 'visitor')
+    ).length;
     return {
       all: activeOpen.length,
       mine: activeOpen.filter((i) => i.assigned_agent_id === agent.id).length,
       waiting: activeOpen.filter((i) => i.status === 'waiting').length,
       bot: activeOpen.filter((i) => i.status === 'bot').length,
       snoozed,
+      actionable,
       unreadTotal: activeOpen.reduce((acc, i) => acc + (i.unread_count || 0), 0)
     };
   }, [openItems, agent.id, nowMs]);
+
+  // Indicateur dans le titre de l'onglet navigateur
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    document.title =
+      counts.actionable > 0
+        ? `(${counts.actionable}) Luminae — Support client`
+        : 'Luminae — Support client IA, chatbot et Copilot';
+  }, [counts.actionable]);
+
+  // Détection temps réel d'un nouveau message visiteur hors de la conversation active → alerte visuelle
+  useEffect(() => {
+    if (loading && openItems.length === 0) return;
+
+    const currentMap = new Map<string, { lastAt: string; unread: number }>();
+    for (const item of openItems) {
+      currentMap.set(item.id, {
+        lastAt: item.last_message?.created_at ?? item.updated_at,
+        unread: item.unread_count || 0
+      });
+    }
+
+    const prevMap = prevOpenSnapshotRef.current;
+    prevOpenSnapshotRef.current = currentMap;
+    if (!prevMap) return;
+
+    const candidates = openItems
+      .filter((i) => {
+        if (i.status === 'resolved') return false;
+        if (i.snoozed_until && new Date(i.snoozed_until).getTime() > Date.now()) return false;
+        if (i.last_message?.sender !== 'visitor') return false;
+        if (currentView === 'inbox' && selectedId === i.id) return false;
+        const prev = prevMap.get(i.id);
+        const curLastAt = i.last_message?.created_at ?? i.updated_at;
+        if (!prev) return true;
+        return curLastAt !== prev.lastAt || (i.unread_count || 0) > prev.unread;
+      })
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+
+    if (candidates.length === 0) return;
+    const latest = candidates[0];
+    setIncomingAlert({
+      id: latest.id,
+      visitorName: latest.visitor_name || 'Visiteur anonyme',
+      brandName: latest.brand_name || null,
+      preview: latest.last_message?.content || 'Nouveau message reçu',
+      at: Date.now()
+    });
+
+    const prefs = agentNotifPrefsRef.current;
+    if (!prefs.silent_mode && prefs.sound && (!prefs.mute_when_offline || prefs.is_online)) {
+      playNotificationSound();
+    }
+
+    if (incomingToastTimerRef.current) clearTimeout(incomingToastTimerRef.current);
+    incomingToastTimerRef.current = setTimeout(() => {
+      setIncomingAlert(null);
+      incomingToastTimerRef.current = null;
+    }, 9000);
+  }, [openItems, loading, currentView, selectedId]);
+
+  // Ferme automatiquement l'alerte si l'agent ouvre cette conversation
+  useEffect(() => {
+    if (incomingAlert && currentView === 'inbox' && selectedId === incomingAlert.id) {
+      setIncomingAlert(null);
+    }
+  }, [incomingAlert, currentView, selectedId]);
+
+  useEffect(() => {
+    return () => {
+      if (incomingToastTimerRef.current) clearTimeout(incomingToastTimerRef.current);
+    };
+  }, []);
 
   // Raccourcis clavier (j/k et flèches pour changer de conversation)
   useEffect(() => {
@@ -714,6 +802,7 @@ export function InboxShell({
           collapsed={(isTablet ? !tabletExpanded : railCollapsed) && !mobileMenuOpen}
           waitingCount={counts.waiting}
           unreadCount={counts.unreadTotal}
+          actionableCount={counts.actionable}
           onNavigate={switchNav}
           onToggleCollapse={() => (isTablet ? setTabletExpanded((v) => !v) : toggleRail())}
           onClose={() => setMobileMenuOpen(false)}
@@ -1104,6 +1193,7 @@ export function InboxShell({
                     <ConversationRow
                       key={it.id}
                       item={it}
+                      currentAgentId={agent.id}
                       active={selectedId === it.id}
                       checked={selectedIds.includes(it.id)}
                       showCheckbox={selectMode || selectedIds.length > 0}
@@ -1175,9 +1265,9 @@ export function InboxShell({
               >
                 <Icon name="arrow-left" className="h-3.5 w-3.5" />
                 <span>Conversations</span>
-                {counts.waiting > 0 && (
-                  <span className="rounded-full bg-coral px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    {counts.waiting}
+                {counts.actionable > 0 && (
+                  <span className="rounded-full bg-coral-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {counts.actionable}
                   </span>
                 )}
               </button>
@@ -1194,6 +1284,57 @@ export function InboxShell({
       </div>
 
       {cannedOpen && <CannedPanel agent={agent} variant="modal" onClose={() => setCannedOpen(false)} />}
+
+      {/* Alerte visuelle flottante : nouveau message visiteur à traiter */}
+      {incomingAlert && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-[60] flex w-[340px] max-w-[calc(100vw-2rem)] animate-pop-in items-start gap-3 rounded-2xl border border-coral-300 bg-white p-3.5 shadow-pop"
+        >
+          <span className="relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-coral-50 text-coral-600">
+            <Icon name="inbox" className="h-4 w-4" />
+            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-coral-500 opacity-75" aria-hidden />
+            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-coral-500" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-2xs font-bold uppercase tracking-wide text-coral-600">
+                Nouveau message à traiter
+              </p>
+              <button
+                type="button"
+                onClick={() => setIncomingAlert(null)}
+                aria-label="Fermer l’alerte"
+                className="flex h-5 w-5 items-center justify-center rounded text-ink-400 hover:bg-mist-100 hover:text-ink"
+              >
+                <Icon name="close" className="h-3.5 w-3.5" />
+              </button>
+            </div>
+            <p className="mt-0.5 truncate text-xs font-semibold text-ink">
+              {incomingAlert.visitorName}
+              {incomingAlert.brandName ? (
+                <span className="font-normal text-ink-500"> · {incomingAlert.brandName}</span>
+              ) : null}
+            </p>
+            <p className="mt-0.5 line-clamp-2 text-xs text-ink-600">{incomingAlert.preview}</p>
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const targetId = incomingAlert.id;
+                  setIncomingAlert(null);
+                  router.push(`/inbox/${targetId}`);
+                }}
+                className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-2.5 py-1 text-2xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700"
+              >
+                <span>Ouvrir la conversation</span>
+                <Icon name="arrow-right" className="h-3 w-3" />
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       <CommandBar
         open={commandOpen}

@@ -62,7 +62,7 @@ Si le workflow est prêt à être généré :
   "status": "ready",
   "message": "Explication courte du scénario conçu...",
   "workflow": {
-    "name": "Titre du workflow (avec émoji)",
+    "name": "Titre clair du workflow (sans émoji)",
     "description": "Description concise de l'objectif",
     "enabled": false,
     "nodes": [
@@ -119,7 +119,7 @@ TYPES DE NŒUDS AUTORISÉS (UNIQUEMENT ceux exécutés par le moteur) :
 - 'message' : data.message
 - 'buttons' : data.question, data.options [{ id, label, targetNodeId }]
 - 'condition' : data.conditionType ('business_hours' | 'page_url'), data.conditionValue (si page_url). Les arêtes sortantes d'une condition DOIVENT utiliser sourceHandle: 'true' et sourceHandle: 'false'.
-- 'action' : data.actionType ('add_tag' | 'assign_agent' | 'add_internal_note' | 'suggest_call' | 'send_webhook' | 'resolve_conversation'), data.actionPayload
+- 'action' : data.actionType ('add_tag' | 'assign_agent' | 'add_internal_note' | 'suggest_call' | 'trigger_speed_test' | 'trigger_media_test' | 'trigger_technical_diagnostic' | 'send_webhook' | 'resolve_conversation'), data.actionPayload (pour les 3 diagnostics, data.actionPayload est un message d'accompagnement optionnel ; le bot IA analyse ensuite automatiquement le résultat envoyé par le visiteur).
 
 Veille à ce que chaque option de bouton et chaque nœud soit correctement relié dans edges. Réponds toujours en français.`;
 

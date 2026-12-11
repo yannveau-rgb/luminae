@@ -52,6 +52,11 @@ const AI_STARTER_PROMPTS = [
     label: 'Répondre sur les tarifs',
     prompt:
       'Quand un visiteur pose une question sur les prix ou tarifs, proposer de choisir entre Offre Découverte, Offre Pro ou Être rappelé par un conseiller.'
+  },
+  {
+    label: 'Diagnostic débit / micro / bug',
+    prompt:
+      'Quand un visiteur rencontre un souci technique, lui proposer 3 boutons (Lenteur internet, Problème micro ou caméra, Bug sur la page) puis déclencher le test interactif correspondant.'
   }
 ];
 
@@ -76,6 +81,9 @@ function summarizeRule(wf: WorkflowRule): string {
     if (a.type === 'add_internal_note') return 'Note interne';
     if (a.type === 'suggest_call') return 'Proposer un rappel';
     if (a.type === 'send_webhook') return 'Notifier un outil externe';
+    if (a.type === 'trigger_speed_test') return 'Test de débit internet';
+    if (a.type === 'trigger_media_test') return 'Test Micro & Caméra';
+    if (a.type === 'trigger_technical_diagnostic') return 'Résumé technique';
     return 'Action';
   });
 
@@ -800,6 +808,9 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
                       {act.type === 'add_tag' && 'Taguer la conversation'}
                       {act.type === 'add_internal_note' && 'Note interne privée'}
                       {act.type === 'suggest_call' && 'Appel téléphonique'}
+                      {act.type === 'trigger_speed_test' && 'Lancer le test de débit internet'}
+                      {act.type === 'trigger_media_test' && 'Lancer le test Micro & Caméra'}
+                      {act.type === 'trigger_technical_diagnostic' && 'Demander le résumé technique'}
                       {act.type === 'send_webhook' && 'Webhook'}
                     </span>
 
@@ -861,6 +872,22 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
                       placeholder="URL Webhook..."
                     />
                   )}
+
+                  {(act.type === 'trigger_speed_test' ||
+                    act.type === 'trigger_media_test' ||
+                    act.type === 'trigger_technical_diagnostic') && (
+                    <div className="space-y-1">
+                      <input
+                        className={inputCls}
+                        value={act.payload ?? ''}
+                        onChange={(e) => updateAction(idx, e.target.value)}
+                        placeholder="Message d’accompagnement envoyé avant le test (optionnel)…"
+                      />
+                      <p className="text-[11px] text-ink-500">
+                        Dès que le visiteur valide le test, le bot IA analyse automatiquement le résultat et poursuit la discussion.
+                      </p>
+                    </div>
+                  )}
                 </div>
               ))}
             </div>
@@ -881,6 +908,18 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
               <Button type="button" size="sm" onClick={() => addAction('suggest_call')}>
                 <Icon name="plus" className="h-3.5 w-3.5" />
                 Appel
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('trigger_speed_test')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Débit internet
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('trigger_media_test')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Micro &amp; Caméra
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('trigger_technical_diagnostic')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Résumé technique
               </Button>
               <Button type="button" size="sm" onClick={() => addAction('send_webhook')}>
                 <Icon name="plus" className="h-3.5 w-3.5" />
