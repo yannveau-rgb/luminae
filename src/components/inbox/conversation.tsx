@@ -1144,6 +1144,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   async function sendCopilotNow() {
     if (!copilotText.trim() || sending) return;
     setNoteMode(false);
+    setReplyingToNote(null);
     setCopilotOpen(false);
     const escaped = copilotText
       .replace(/&/g, '&amp;')
@@ -1486,8 +1487,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       {/* ── Section Centrale : Fil de discussion & Composeur ───────────────── */}
       <section className="flex min-w-0 flex-1 flex-col bg-mist">
         {/* En-tête : identité du visiteur, état, actions */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 bg-white/90 px-3 backdrop-blur-xl md:px-4">
-          <div className="flex min-w-[120px] flex-1 items-center gap-2.5">
+        <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 bg-white/90 px-3 backdrop-blur-xl md:px-4">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             <Link
               href="/inbox"
               aria-label="Retour aux conversations"
@@ -1502,14 +1503,24 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               {/* Le nom seul sur la première ligne : les badges ne l'écrasent plus. */}
               <div className="flex min-w-0 items-center gap-1.5">
                 <h2 className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</h2>
-                <span className="hidden shrink-0 rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500 sm:inline">
+                <span
+                  className={cn(
+                    'shrink-0 rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500',
+                    showDrawer ? 'hidden 2xl:inline' : 'hidden sm:inline'
+                  )}
+                >
                   {formatTicketRef(conv.ticket_number, conv.id)}
                 </span>
               </div>
               <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
                 <StatusBadge status={conv.status} />
                 {(brandInfo || botInfo) && (
-                  <span className="inline-flex h-5 max-w-[190px] shrink-0 items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[10px] font-medium text-ink-600">
+                  <span
+                    className={cn(
+                      'h-5 max-w-[160px] shrink-0 items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[10px] font-medium text-ink-600',
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'hidden sm:inline-flex'
+                    )}
+                  >
                     <span
                       className="h-1.5 w-1.5 shrink-0 rounded-full"
                       style={{ backgroundColor: brandInfo?.primary_color || '#0B7A6E' }}
@@ -1522,7 +1533,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 )}
                 {peersViewing.length > 0 && (
                   <span
-                    className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600"
+                    className={cn(
+                      'h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600',
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'inline-flex'
+                    )}
                     title={`Consulté en direct par : ${peersViewing.join(', ')}`}
                   >
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aurora-500" aria-hidden />
@@ -1534,13 +1548,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 {csatScore && (
                   <span
                     title={`Satisfaction donnée par le visiteur : ${csatScore}/5`}
-                    className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-sun-300/60 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700"
+                    className={cn(
+                      'h-5 shrink-0 items-center gap-1 rounded-md border border-sun-300/60 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700',
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'inline-flex'
+                    )}
                   >
                     <Icon name="star" className="h-3 w-3" />
                     {csatScore}/5
                   </span>
                 )}
-                <span className="min-w-0 truncate text-2xs text-ink-500">
+                <span
+                  className={cn(
+                    'min-w-0 truncate text-2xs text-ink-500',
+                    showDrawer ? 'hidden 2xl:inline' : 'hidden lg:inline'
+                  )}
+                >
                   {assignedName ? `Assignée à ${assignedName}` : canTake ? 'Non assignée' : 'En cours'}
                   {conv.escalated_at ? ` · escaladée ${timeAgo(conv.escalated_at)}` : ''}
                 </span>
@@ -1549,7 +1571,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           </div>
 
           {/* Actions en-tête : 3 groupes clairs (Assistance live · Workflow dossier · Contexte) */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             {/* Groupe 1 : Assistance en direct (menu unifié + pilule d'état live si session active) */}
             {(call.status !== 'idle' || cobrowseStatus === 'active' || cobrowseStatus === 'requested') && (
               <button
@@ -1609,8 +1631,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
                 )}
               >
-                <Icon name="monitor" className="h-3.5 w-3.5 text-lagoon-600" />
-                <span className="hidden md:inline">Assistance</span>
+                <Icon name="monitor" className="h-3.5 w-3.5 shrink-0 text-lagoon-600" />
+                <span className={showDrawer ? 'hidden 2xl:inline' : 'hidden md:inline'}>Assistance</span>
                 <Icon name="chevron-down" className={cn('h-3 w-3 text-ink-400 transition-transform', assistMenuOpen && 'rotate-180')} />
               </button>
 
@@ -1816,8 +1838,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
                     )}
                   >
-                    <Icon name="user" className="h-3.5 w-3.5 text-ink-500" />
-                    <span className="hidden lg:inline max-w-[92px] truncate">
+                    <Icon name="user" className="h-3.5 w-3.5 shrink-0 text-ink-500" />
+                    <span className={cn('max-w-[92px] truncate', showDrawer ? 'hidden 2xl:inline' : 'hidden xl:inline')}>
                       {assignedName ? assignedName.split(' ')[0] : 'Assigner'}
                     </span>
                     <Icon name="chevron-down" className={cn('h-3 w-3 text-ink-400 transition-transform', assignMenuOpen && 'rotate-180')} />
@@ -1864,15 +1886,15 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   )}
                 </div>
 
-                <SnoozePopover snoozedUntil={conv.snoozed_until} onSnooze={doSnooze} />
+                <SnoozePopover snoozedUntil={conv.snoozed_until} compact={showDrawer} onSnooze={doSnooze} />
 
                 <button
                   type="button"
                   onClick={() => doAction('resolve')}
                   title="Marquer la conversation comme résolue"
-                  className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-3.5 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 sm:px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
                 >
-                  <Icon name="check" className="h-4 w-4" strokeWidth={2.2} />
+                  <Icon name="check" className="h-4 w-4 shrink-0" strokeWidth={2.2} />
                   <span>Résoudre</span>
                 </button>
               </>
@@ -2391,7 +2413,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           />
           <aside
             aria-label="Contexte du visiteur"
-            className="fixed inset-y-0 right-0 z-50 flex w-[340px] max-w-[92vw] animate-slide-left flex-col overflow-hidden border-l border-mist-200 bg-mist-50 shadow-panel xl:static xl:z-auto xl:shadow-none"
+            className="fixed inset-y-0 right-0 z-50 flex w-[300px] 2xl:w-[340px] max-w-[92vw] animate-slide-left flex-col overflow-hidden border-l border-mist-200 bg-mist-50 shadow-panel xl:static xl:z-auto xl:shadow-none"
           >
             {/* En-tête compact + Carte identité toujours visible */}
             <div className="shrink-0 border-b border-mist-200 bg-white px-3.5 pb-2.5 pt-3">

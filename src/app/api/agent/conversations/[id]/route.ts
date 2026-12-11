@@ -10,7 +10,13 @@ import { asData, buildSummaryMessages, DATA_TAG } from '@/lib/ai-prompts';
 import { signAttachments } from '@/lib/storage';
 import { sendTranscriptEmail } from '@/lib/email-continuity';
 import { dispatchBrandWebhook } from '@/lib/integrations-dispatch';
-import { formatTicketRef, inferTagsHeuristic, sanitizeTags, SUPPORT_TAG_PRESETS } from '@/lib/support-helpers';
+import {
+  extractDiagnosticReceipts,
+  formatTicketRef,
+  inferTagsHeuristic,
+  sanitizeTags,
+  SUPPORT_TAG_PRESETS
+} from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment, Conversation, Message, VisitorContext } from '@/lib/types';
@@ -188,29 +194,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     }
 
     // Extraire les accusés reçu/lu stockés dans `diagnostic._receipts` sans polluer la fiche diagnostic.
-    let visitorReceipts: { delivered_at: string | null; read_at: string | null } = {
-      delivered_at: null,
-      read_at: null
-    };
-    let cleanConv = conv;
-    if (conv.diagnostic && typeof conv.diagnostic === 'object' && !Array.isArray(conv.diagnostic)) {
-      const diagObj = conv.diagnostic as Record<string, unknown>;
-      if (diagObj._receipts && typeof diagObj._receipts === 'object' && !Array.isArray(diagObj._receipts)) {
-        const rec = diagObj._receipts as Record<string, unknown>;
-        visitorReceipts = {
-          delivered_at: typeof rec.delivered_at === 'string' ? rec.delivered_at : null,
-          read_at: typeof rec.read_at === 'string' ? rec.read_at : null
-        };
-      }
-      if ('_receipts' in diagObj) {
-        const rest = { ...diagObj };
-        delete rest._receipts;
-        cleanConv = {
-          ...conv,
-          diagnostic: Object.keys(rest).length > 0 ? (rest as any) : null
-        };
-      }
-    }
+    const { diagnostic: cleanDiag, receipts: visitorReceipts } = extractDiagnosticReceipts(
+      conv.diagnostic as Record<string, unknown> | null
+    );
+    const cleanConv = { ...conv, diagnostic: cleanDiag };
 
     return NextResponse.json({
       conversation: cleanConv,
@@ -584,7 +571,10 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
       });
     }
 
-    return NextResponse.json({ conversation: fresh });
+    const { diagnostic: cleanFreshDiag } = extractDiagnosticReceipts(
+      fresh.diagnostic as Record<string, unknown> | null
+    );
+    return NextResponse.json({ conversation: { ...fresh, diagnostic: cleanFreshDiag } });
   } catch (err) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });

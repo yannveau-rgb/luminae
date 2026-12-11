@@ -198,136 +198,167 @@ export async function runBotPipeline(conversationId: string, visitorText: string
 
   await broadcast(`conv:${conversationId}`, 'typing', { from: 'bot', on: true });
 
-  let aiDown = false;
-  const articles = await retrieveContext(
-    visitorText,
-    context,
-    botSettings,
-    { botId, allowedAudiences: profileConfig.allowedAudiences }
-  ).catch((err) => {
-    console.error('[bot] RAG indisponible', err);
-    aiDown = true;
-    return [];
-  });
-
-  if (articles.length === 0) {
-    if (!aiDown) {
-      const { data: recentNotes } = await db
-        .from('messages')
-        .select('content')
-        .eq('conversation_id', conversationId)
-        .eq('internal_note', true)
-        .is('deleted_at', null)
-        .order('created_at', { ascending: false })
-        .limit(10);
-      const noteTexts = (recentNotes ?? []).map((r) => r.content || '');
-      const diagKind = detectDiagnosticOpportunity(visitorText, noteTexts);
-      if (diagKind) {
-        await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', [diagKind]);
-        await insertBotMessage(conversationId, defaultBotDiagnosticPrompt(diagKind));
-        return;
-      }
-    }
-    await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
-    return;
-  }
-
-  // 4) Génération de la réponse en flux continu (Streaming SSE Mistral).
-  // On récupère les 30 messages les PLUS RÉCENTS (DESC puis inversion) pour conserver le fil actuel.
-  const { data: historyDesc } = await db
-    .from('messages')
-    .select('sender, content')
-    .eq('conversation_id', conversationId)
-    .is('deleted_at', null)
-    .order('created_at', { ascending: false })
-    .limit(30);
-  const history = (historyDesc ?? []).slice().reverse();
-
-  let answer = '';
-  const streamId = `stream_${Date.now()}`;
-  let lastBroadcastAt = 0;
-
-  // Consigne dynamique de collecte des informations manquantes (alimente le panneau Contexte & la relance e-mail)
-  const missingCollectHints = (profileConfig.collectFields ?? [])
-    .filter((f) => {
-      if (f === 'email') return !visitorEmail;
-      if (f === 'name') return !visitorRow?.display_name;
-      if (f === 'phone') return !customContext?.telephone;
-      if (f === 'dossier') return !customContext?.numero_dossier;
-      if (f === 'examen') return !customContext?.examen_titre;
-      return false;
-    })
-    .map((f) => COLLECT_FIELD_META[f].promptHint);
-
-  const effectiveProfileInstructions = [
-    profileConfig.customInstructions,
-    missingCollectHints.length > 0
-      ? `Si l’information n’a pas encore été donnée, termine poliment en demandant au correspondant : ${missingCollectHints.join(' ; ')}.`
-      : ''
-  ]
-    .filter(Boolean)
-    .join('\n');
-
+  let typingCleared = false;
   try {
-    answer = await chatCompletionStream(
-      buildBotMessages({
-        settings: { ...botSettings, tone: profileConfig.tone },
-        articles,
-        history: history as Pick<Message, 'sender' | 'content'>[],
-        question: visitorText,
-        context,
-        profileLabel: profileMeta.label,
-        profileInstructions: effectiveProfileInstructions,
-        visitorName: visitorRow?.display_name,
-        customContext
-      }),
-      {
-        temperature: 0.35,
-        maxTokens: 600,
-        botId,
-        onProgress: async (partialText) => {
-          // N'émet jamais de marqueurs techniques [[NO_ANSWER]] / [[ACTION:...]] vers le visiteur.
-          const trimmed = partialText.trimStart();
-          if (NO_ANSWER.startsWith(trimmed) || partialText.includes(NO_ANSWER)) {
-            return;
-          }
-          const safePartial = sanitizeStreamingBotText(partialText);
-          if (!safePartial) return;
-          const now = Date.now();
-          // 250 ms entre deux paquets SSE : divise par ~3 les appels REST Realtime lors des pics.
-          if (now - lastBroadcastAt < 250) return;
-          lastBroadcastAt = now;
-          await broadcast(`conv:${conversationId}`, 'message:stream', {
-            streamId,
-            content: safePartial
-          });
+    let aiDown = false;
+    const articles = await retrieveContext(
+      visitorText,
+      context,
+      botSettings,
+      { botId, allowedAudiences: profileConfig.allowedAudiences }
+    ).catch((err) => {
+      console.error('[bot] RAG indisponible', err);
+      aiDown = true;
+      return [];
+    });
+
+    if (articles.length === 0) {
+      if (!aiDown) {
+        const { data: recentNotes } = await db
+          .from('messages')
+          .select('content')
+          .eq('conversation_id', conversationId)
+          .eq('internal_note', true)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false })
+          .limit(10);
+        const noteTexts = (recentNotes ?? []).map((r) => r.content || '');
+        const diagKind = detectDiagnosticOpportunity(visitorText, noteTexts);
+        if (diagKind) {
+          await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', [diagKind]);
+          await insertBotMessage(conversationId, defaultBotDiagnosticPrompt(diagKind));
+          typingCleared = true;
+          return;
         }
       }
-    );
-  } catch (err) {
-    console.error('[bot] Mistral indisponible', err);
-    aiDown = true;
-    answer = '';
-  }
+      await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
+      return;
+    }
 
-  const parsed = extractBotActions(answer);
-  if (!answer || answer.includes(NO_ANSWER) || (!parsed.cleanText && parsed.diagnostics.length === 0)) {
-    await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
-    await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
-    return;
-  }
+    // 4) Génération de la réponse en flux continu (Streaming SSE Mistral).
+    // On récupère les 30 messages les PLUS RÉCENTS (DESC puis inversion) pour conserver le fil actuel.
+    const { data: historyDesc } = await db
+      .from('messages')
+      .select('sender, content')
+      .eq('conversation_id', conversationId)
+      .is('deleted_at', null)
+      .order('created_at', { ascending: false })
+      .limit(30);
+    const history = (historyDesc ?? []).slice().reverse();
 
-  if (parsed.diagnostics.length > 0) {
-    await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', parsed.diagnostics);
-  }
+    let answer = '';
+    const streamId = `stream_${Date.now()}`;
+    let lastBroadcastAt = 0;
 
-  const textToSend =
-    parsed.cleanText || defaultBotDiagnosticPrompt(parsed.diagnostics[0] ?? 'technical_diagnostic');
-  await insertBotMessage(conversationId, textToSend);
+    // Consigne dynamique de collecte des informations manquantes (alimente le panneau Contexte & la relance e-mail)
+    const missingCollectHints = (profileConfig.collectFields ?? [])
+      .filter((f) => {
+        if (f === 'email') return !visitorEmail;
+        if (f === 'name') return !visitorRow?.display_name;
+        if (f === 'phone') return !customContext?.telephone;
+        if (f === 'dossier') return !customContext?.numero_dossier;
+        if (f === 'examen') return !customContext?.examen_titre;
+        return false;
+      })
+      .map((f) => COLLECT_FIELD_META[f].promptHint);
 
-  if (parsed.escalate) {
-    await escalateConversation(conv as Conversation, botSettings, 'no_match');
+    const effectiveProfileInstructions = [
+      profileConfig.customInstructions,
+      missingCollectHints.length > 0
+        ? `Si l’information n’a pas encore été donnée, termine poliment en demandant au correspondant : ${missingCollectHints.join(' ; ')}.`
+        : ''
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    try {
+      answer = await chatCompletionStream(
+        buildBotMessages({
+          settings: { ...botSettings, tone: profileConfig.tone },
+          articles,
+          history: history as Pick<Message, 'sender' | 'content'>[],
+          question: visitorText,
+          context,
+          profileLabel: profileMeta.label,
+          profileInstructions: effectiveProfileInstructions,
+          visitorName: visitorRow?.display_name,
+          customContext
+        }),
+        {
+          temperature: 0.35,
+          maxTokens: 600,
+          botId,
+          onProgress: async (partialText) => {
+            // N'émet jamais de marqueurs techniques [[NO_ANSWER]] / [[ACTION:...]] vers le visiteur.
+            const trimmed = partialText.trimStart();
+            if (NO_ANSWER.startsWith(trimmed) || partialText.includes(NO_ANSWER)) {
+              return;
+            }
+            const safePartial = sanitizeStreamingBotText(partialText);
+            if (!safePartial) return;
+            const now = Date.now();
+            // 250 ms entre deux paquets SSE : divise par ~3 les appels REST Realtime lors des pics.
+            if (now - lastBroadcastAt < 250) return;
+            lastBroadcastAt = now;
+            await broadcast(`conv:${conversationId}`, 'message:stream', {
+              streamId,
+              content: safePartial
+            });
+          }
+        }
+      );
+    } catch (err) {
+      console.error('[bot] Mistral indisponible', err);
+      aiDown = true;
+      answer = '';
+    }
+
+    // Revérifie si un agent n'a pas pris la conversation en main pendant le streaming LLM
+    const { data: liveConv } = await db
+      .from('conversations')
+      .select('status')
+      .eq('id', conversationId)
+      .maybeSingle();
+    if (liveConv?.status !== 'bot') {
+      await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
+      return;
+    }
+
+    const parsed = extractBotActions(answer);
+    if (!answer || answer.includes(NO_ANSWER) || (!parsed.cleanText && parsed.diagnostics.length === 0)) {
+      await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
+      await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
+      return;
+    }
+
+    if (parsed.diagnostics.length > 0) {
+      await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', parsed.diagnostics);
+    }
+
+    const textToSend =
+      parsed.cleanText || defaultBotDiagnosticPrompt(parsed.diagnostics[0] ?? 'technical_diagnostic');
+    await insertBotMessage(conversationId, textToSend);
+    typingCleared = true;
+
+    if (parsed.escalate) {
+      await escalateConversation(conv as Conversation, botSettings, 'no_match');
+    }
+  } finally {
+    if (!typingCleared) {
+      await broadcast(`conv:${conversationId}`, 'typing', { from: 'bot', on: false }).catch(() => {});
+    }
   }
+}
+
+function hasDiagnosticAlreadyRun(kind: BotDiagnosticAction, notes: string[]): boolean {
+  const joined = notes.join('\n').toLowerCase();
+  if (kind === 'media_test') {
+    return /rapport test micro|test interactif micro|test micro & caméra/.test(joined);
+  }
+  if (kind === 'speed_test') {
+    return /rapport test de débit|test de débit internet/.test(joined);
+  }
+  return /diagnostic technique|résumé technique/.test(joined);
 }
 
 function defaultBotDiagnosticPrompt(kind: BotDiagnosticAction): string {
@@ -410,6 +441,9 @@ export async function runBotAfterDiagnostic(params: {
     .slice()
     .reverse()
     .filter((m) => !m.internal_note);
+  const recentNotes = (historyDesc ?? [])
+    .filter((m) => m.internal_note)
+    .map((m) => m.content || '');
 
   const convRecord = conv as Record<string, unknown>;
   const profileKey = normalizeProfileKey(convRecord.visitor_profile);
@@ -490,16 +524,28 @@ export async function runBotAfterDiagnostic(params: {
   }
 
   try {
+    // Revérifie si un agent a repris la conversation pendant l'inférence
+    const { data: liveConv } = await db
+      .from('conversations')
+      .select('status')
+      .eq('id', conversationId)
+      .maybeSingle();
+    if (liveConv?.status !== 'bot') {
+      await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
+      return;
+    }
+
     const parsed = extractBotActions(answer);
     if (!answer || answer.includes(NO_ANSWER) || !parsed.cleanText) {
       await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
       await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
-      typingCleared = true;
       return;
     }
 
-    // Permet éventuellement d'enchaîner un autre test complémentaire (jamais le même en boucle)
-    const followUpDiags = parsed.diagnostics.filter((d) => d !== kind);
+    // Permet un test complémentaire uniquement si aucun refus et si ce test n'a pas déjà été exécuté
+    const followUpDiags = declined
+      ? []
+      : parsed.diagnostics.filter((d) => d !== kind && !hasDiagnosticAlreadyRun(d, recentNotes));
     if (followUpDiags.length > 0) {
       await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', followUpDiags);
     }
@@ -630,7 +676,10 @@ export async function escalateConversation(
     .eq('id', conv.id)
     .eq('status', 'bot')
     .select('id');
-  if (!claimed || claimed.length === 0) return;
+  if (!claimed || claimed.length === 0) {
+    await broadcast(`conv:${conv.id}`, 'typing', { from: 'bot', on: false }).catch(() => {});
+    return;
+  }
 
   const { data: msg } = await db
     .from('messages')

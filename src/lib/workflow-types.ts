@@ -63,7 +63,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 38,
-    last_executed_at: new Date(Date.now() - 3600000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_cart_checkout',
@@ -90,7 +90,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 62,
-    last_executed_at: new Date(Date.now() - 7200000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_urgent_vip',
@@ -116,7 +116,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 14,
-    last_executed_at: new Date(Date.now() - 14400000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_order_tracking',
@@ -135,7 +135,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 91,
-    last_executed_at: new Date(Date.now() - 1800000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_refund_returns',
@@ -158,7 +158,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 27,
-    last_executed_at: new Date(Date.now() - 25200000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_after_hours_call',
@@ -180,7 +180,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 31,
-    last_executed_at: new Date(Date.now() - 86400000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_auto_speedtest',

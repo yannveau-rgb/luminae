@@ -1036,8 +1036,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
 
         {/* Barre inférieure épurée : actions essentielles à gauche, envoi à droite */}
-        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-          <div className="flex min-w-0 items-center gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 pb-2.5 pt-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
             <ToolButton label="Joindre un fichier ou une image" onClick={() => fileInputRef.current?.click()}>
               <Icon name="paperclip" className="h-4 w-4" />
             </ToolButton>
@@ -1085,7 +1085,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title="Réponses prédéfinies (/)"
             >
               <Icon name="canned" className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Modèles</span>
+              <span className="hidden 2xl:inline">Modèles</span>
             </button>
 
             <button
@@ -1111,7 +1111,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title="Insérer un lien vers un article du centre d’aide (/aide)"
             >
               <Icon name="knowledge" className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Article</span>
+              <span className="hidden 2xl:inline">Article</span>
             </button>
 
             <button
@@ -1146,7 +1146,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 {charCount} / {MAX_MESSAGE_CHARS} car.
               </span>
             ) : (
-              <span className="hidden text-2xs text-ink-400 md:inline">Entrée ↵ pour envoyer</span>
+              <span className="hidden text-2xs text-ink-400 2xl:inline">Entrée ↵ pour envoyer</span>
             )}
 
             {onSubmitAndResolve && !noteMode && (
@@ -1155,7 +1155,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 onClick={() => submit(true)}
                 disabled={sending || charCount > MAX_MESSAGE_CHARS || (empty && attachments.length === 0)}
                 title="Envoyer et marquer la conversation comme résolue (Ctrl+Maj+Entrée)"
-                className="btn-moment hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-40 lg:flex"
+                className="btn-moment hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-40 2xl:flex"
               >
                 <Icon name="check" className="h-3.5 w-3.5" />
                 <span>Envoyer &amp; résoudre</span>

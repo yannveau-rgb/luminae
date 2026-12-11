@@ -448,6 +448,12 @@ export default function WidgetPage() {
     if (Array.isArray(msgData.messages) && msgData.messages.length > 0) {
       setMessages(msgData.messages);
     }
+    if (msgData.conversationId && msgData.conversationId !== conversationId) {
+      setConversationId(msgData.conversationId);
+    }
+    if (msgData.status) {
+      setStatus(msgData.status);
+    }
     setConversationStarted(true);
     setScreenshotModalOpen(false);
     setScreenshotError(null);
@@ -456,17 +462,14 @@ export default function WidgetPage() {
 
   async function captureAndSendScreenshot() {
     if (!conversationId || screenshotBusy) return;
-    setScreenshotBusy(true);
     setScreenshotError(null);
 
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
-      setScreenshotBusy(false);
-      setScreenshotError(
-        'La capture directe n’est pas prise en charge sur ce navigateur : sélectionnez une image ci-dessous.'
-      );
       screenshotFallbackInputRef.current?.click();
       return;
     }
+
+    setScreenshotBusy(true);
 
     let stream: MediaStream | null = null;
     try {
@@ -2704,16 +2707,27 @@ export default function WidgetPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-xs"
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
-            <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700">
-                <Icon name="camera" className="h-5 w-5" />
-              </span>
-              <div>
-                <h3 id="screenshot-title" className="font-display text-sm font-bold text-ink">
-                  Partager une capture d’écran
-                </h3>
-                <p className="text-[11px] text-ink-400">Image unique · Envoi direct dans le chat</p>
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700">
+                  <Icon name="camera" className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 id="screenshot-title" className="font-display text-sm font-bold text-ink">
+                    Partager une capture d’écran
+                  </h3>
+                  <p className="text-[11px] text-ink-400">Image unique · Envoi direct dans le chat</p>
+                </div>
               </div>
+              <button
+                type="button"
+                disabled={screenshotBusy}
+                onClick={declineScreenshot}
+                aria-label="Fermer"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-400 hover:bg-mist-100 hover:text-ink disabled:opacity-40"
+              >
+                <Icon name="close" className="h-4 w-4" />
+              </button>
             </div>
 
             <p className="mt-3 text-xs leading-relaxed text-ink-600">

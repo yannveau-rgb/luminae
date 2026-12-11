@@ -21,6 +21,13 @@ export interface AiProviderConfig {
   disable_mistral: boolean;
 }
 
+export interface AiModelOption {
+  id: string;
+  label: string;
+  tier: 'eco' | 'balanced' | 'pro';
+  note: string;
+}
+
 export interface AiProviderPreset {
   id: AiProviderId;
   label: string;
@@ -30,6 +37,7 @@ export interface AiProviderPreset {
   defaultBaseUrl: string;
   defaultModel: string;
   suggestedModels: string[];
+  modelCatalog: AiModelOption[];
   keyPlaceholder: string;
   needsKey: boolean;
   needsBaseUrl: boolean;
@@ -41,49 +49,87 @@ export const AI_PROVIDER_PRESETS: Record<AiProviderId, AiProviderPreset> = {
     label: 'Mistral AI (Souverain UE)',
     shortLabel: 'Mistral AI',
     badge: 'Par défaut · UE',
-    description: 'Modèles européens Mistral. Utilise la clé du serveur ou votre propre clé Mistral.',
+    description: 'Modèles européens Mistral (Small 4, Medium 3.5, Large 4, Ministral 3). Utilise la clé serveur ou votre clé.',
     defaultBaseUrl: 'https://api.mistral.ai/v1',
     defaultModel: process.env.MISTRAL_CHAT_MODEL || 'mistral-small-latest',
-    suggestedModels: ['mistral-small-latest', 'mistral-medium-latest', 'mistral-large-latest'],
+    suggestedModels: [
+      'mistral-small-latest',
+      'mistral-medium-latest',
+      'mistral-large-latest',
+      'ministral-8b-latest',
+      'ministral-3b-latest'
+    ],
+    modelCatalog: [
+      { id: 'mistral-small-latest', label: 'Mistral Small 4', tier: 'eco', note: 'Rapide & économique · conseillé support' },
+      { id: 'mistral-medium-latest', label: 'Mistral Medium 3.5', tier: 'balanced', note: 'Équilibre raisonnement & coût' },
+      { id: 'mistral-large-latest', label: 'Mistral Large 4', tier: 'pro', note: 'Flagship multimodal · dossiers complexes' },
+      { id: 'ministral-8b-latest', label: 'Ministral 8B', tier: 'eco', note: 'Ultra-rapide · très faible coût' },
+      { id: 'ministral-3b-latest', label: 'Ministral 3B', tier: 'eco', note: 'Coût minimal · tri et tâches simples' }
+    ],
     keyPlaceholder: 'Laisser vide pour la clé serveur ou saisir votre clé Mistral',
     needsKey: false,
     needsBaseUrl: false
   },
   openai: {
     id: 'openai',
-    label: 'OpenAI (ChatGPT / GPT-4o)',
+    label: 'OpenAI (GPT-6)',
     shortLabel: 'OpenAI',
     badge: 'Clé API perso',
-    description: 'Utilise votre propre clé API OpenAI (GPT-4o mini, GPT-4.1, GPT-4o…).',
+    description: 'Utilise votre propre clé API OpenAI (GPT-6 Luna, GPT-6.1 Terra, GPT-6.2 Sol & Astra).',
     defaultBaseUrl: 'https://api.openai.com/v1',
-    defaultModel: 'gpt-4o-mini',
-    suggestedModels: ['gpt-4o-mini', 'gpt-4.1-mini', 'gpt-4o', 'gpt-4.1'],
+    defaultModel: 'gpt-6-luna',
+    suggestedModels: ['gpt-6-luna', 'gpt-6.1-terra', 'gpt-6.2-sol', 'gpt-6.2-astra'],
+    modelCatalog: [
+      { id: 'gpt-6-luna', label: 'GPT-6 Luna', tier: 'eco', note: 'Rapide & très économique · conseillé support' },
+      { id: 'gpt-6.1-terra', label: 'GPT-6.1 Terra', tier: 'balanced', note: 'Polyvalent & rapide' },
+      { id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol', tier: 'balanced', note: 'Équilibre quotidien & raisonnement' },
+      { id: 'gpt-6.2-astra', label: 'GPT-6.2 Astra', tier: 'pro', note: 'Flagship raisonnement avancé' }
+    ],
     keyPlaceholder: 'sk-proj-...',
     needsKey: true,
     needsBaseUrl: false
   },
   anthropic: {
     id: 'anthropic',
-    label: 'Anthropic (Claude)',
+    label: 'Anthropic (Claude 5.5)',
     shortLabel: 'Claude',
     badge: 'Clé API perso',
-    description: 'Utilise votre propre clé API Anthropic (Claude Sonnet / Haiku).',
+    description: 'Utilise votre propre clé API Anthropic (Claude Haiku 5.5, Sonnet 5.5, Opus 5.5, Fable 5.2).',
     defaultBaseUrl: 'https://api.anthropic.com/v1',
-    defaultModel: 'claude-3-5-haiku-latest',
-    suggestedModels: ['claude-3-5-haiku-latest', 'claude-sonnet-4-20250514', 'claude-3-7-sonnet-latest'],
+    defaultModel: 'claude-haiku-5-5',
+    suggestedModels: ['claude-haiku-5-5', 'claude-sonnet-5-5', 'claude-opus-5-5', 'claude-fable-5-2'],
+    modelCatalog: [
+      { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', tier: 'eco', note: 'Ultra-rapide & très économique · conseillé support' },
+      { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', tier: 'balanced', note: 'Meilleur équilibre qualité / vitesse' },
+      { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', tier: 'pro', note: 'Raisonnement complexe & synthèse longue' },
+      { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', tier: 'pro', note: 'Modèle phare haute précision' }
+    ],
     keyPlaceholder: 'sk-ant-api03-...',
     needsKey: true,
     needsBaseUrl: false
   },
   gemini: {
     id: 'gemini',
-    label: 'Google Gemini',
+    label: 'Google Gemini (3.8 / 4)',
     shortLabel: 'Gemini',
     badge: 'Clé API perso',
-    description: 'Utilise votre clé Google AI Studio via l’API officielle Gemini.',
+    description: 'Utilise votre clé Google AI Studio (Gemini 3.8 Flash, 3.5 Flash-Lite, Gemini 4 Hydrogen, Neon & Carbon).',
     defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
-    defaultModel: 'gemini-2.5-flash',
-    suggestedModels: ['gemini-2.5-flash', 'gemini-2.5-pro', 'gemini-2.0-flash'],
+    defaultModel: 'gemini-3.8-flash',
+    suggestedModels: [
+      'gemini-3.5-flash-lite',
+      'gemini-3.8-flash',
+      'gemini-4-hydrogen',
+      'gemini-4-neon',
+      'gemini-4-carbon'
+    ],
+    modelCatalog: [
+      { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', tier: 'eco', note: 'Ultra-économique · très fort volume' },
+      { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', tier: 'eco', note: 'Rapide & polyvalent · conseillé support' },
+      { id: 'gemini-4-hydrogen', label: 'Gemini 4 Hydrogen', tier: 'balanced', note: 'Nouvelle génération équilibrée' },
+      { id: 'gemini-4-neon', label: 'Gemini 4 Neon', tier: 'pro', note: 'Raisonnement & technique avancé' },
+      { id: 'gemini-4-carbon', label: 'Gemini 4 Carbon', tier: 'pro', note: 'Flagship raisonnement complexe' }
+    ],
     keyPlaceholder: 'AIzaSy...',
     needsKey: true,
     needsBaseUrl: false
@@ -95,8 +141,21 @@ export const AI_PROVIDER_PRESETS: Record<AiProviderId, AiProviderPreset> = {
     badge: 'OpenRouter / Groq / Albert…',
     description: 'Branchez n’importe quel fournisseur compatible OpenAI (OpenRouter, Groq, DeepSeek, Scaleway, Albert…).',
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
-    defaultModel: 'openai/gpt-4o-mini',
-    suggestedModels: ['openai/gpt-4o-mini', 'llama-3.3-70b-versatile', 'deepseek-chat'],
+    defaultModel: 'anthropic/claude-haiku-5-5',
+    suggestedModels: [
+      'anthropic/claude-haiku-5-5',
+      'openai/gpt-6-luna',
+      'google/gemini-3.8-flash',
+      'deepseek-chat',
+      'llama-3.3-70b-versatile'
+    ],
+    modelCatalog: [
+      { id: 'anthropic/claude-haiku-5-5', label: 'Claude Haiku 5.5 (OpenRouter)', tier: 'eco', note: 'Support rapide & économique' },
+      { id: 'openai/gpt-6-luna', label: 'GPT-6 Luna (OpenRouter)', tier: 'eco', note: 'Volume élevé & faible coût' },
+      { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash (OpenRouter)', tier: 'eco', note: 'Rapide & polyvalent' },
+      { id: 'deepseek-chat', label: 'DeepSeek Chat', tier: 'eco', note: 'Très faible coût' },
+      { id: 'llama-3.3-70b-versatile', label: 'Llama 3.3 70B (Groq)', tier: 'balanced', note: 'Très faible latence' }
+    ],
     keyPlaceholder: 'sk-or-... ou clé fournisseur',
     needsKey: true,
     needsBaseUrl: true
@@ -110,6 +169,7 @@ export const AI_PROVIDER_PRESETS: Record<AiProviderId, AiProviderPreset> = {
     defaultBaseUrl: '',
     defaultModel: '',
     suggestedModels: [],
+    modelCatalog: [],
     keyPlaceholder: '',
     needsKey: false,
     needsBaseUrl: false

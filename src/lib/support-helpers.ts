@@ -152,3 +152,5 @@ export function sanitizeDiagnostic(raw: unknown): DiagnosticSnapshot | null {
     network_errors: networkErrors
   };
 }
+
+export { extractDiagnosticReceipts } from './diagnostic-receipts';

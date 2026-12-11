@@ -60,7 +60,7 @@ export interface InboxItem {
   unread_count: number;
   escalated_at: string | null;
   updated_at: string;
-  last_message: { sender: string; content: string; created_at: string } | null;
+  last_message: { sender: string; agent_id?: string | null; agent_name?: string | null; content: string; created_at: string } | null;
 }
 
 
@@ -88,17 +88,8 @@ export function InboxShell({
     resolveTab(queryTab) ??
     (initialView === 'inbox' ? 'inbox' : (resolveTab(initialView) ?? 'overview'));
   const currentView: NavKey = isAdmin ? resolvedTab : 'inbox';
-  // Persistance du repli de la sidebar (repliée par défaut pour les conseillers non-admin).
-  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('luminae:rail-collapsed');
-        if (saved === '1') return true;
-        if (saved === '0') return false;
-      } catch {}
-    }
-    return !isAdmin;
-  });
+  // Persistance du repli de la sidebar (initialisation déterministe SSR, hydratée après montage pour éviter React #418).
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(!isAdmin);
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [commandOpen, setCommandOpen] = useState<boolean>(false);
 
@@ -125,7 +116,7 @@ export function InboxShell({
     });
   }, []);
 
-  // Restaure le thème Lumen Nocturne et écoute les raccourcis globaux Cmd/Ctrl+B et Cmd/Ctrl+K.
+  // Restaure le thème Lumen Nocturne, l'état de la barre latérale et les raccourcis Cmd/Ctrl+B et Cmd/Ctrl+K.
   useEffect(() => {
     try {
       const savedTheme = localStorage.getItem('luminae:theme');
@@ -133,6 +124,14 @@ export function InboxShell({
       if (isDark) {
         document.documentElement.classList.add('dark');
         setDarkMode(true);
+      }
+      const savedRail = localStorage.getItem('luminae:rail-collapsed');
+      if (savedRail === '1') setRailCollapsed(true);
+      else if (savedRail === '0') setRailCollapsed(false);
+      const rawViews = localStorage.getItem('luminae:inbox-views');
+      if (rawViews) {
+        const parsed = JSON.parse(rawViews);
+        if (Array.isArray(parsed)) setSavedViews(parsed);
       }
     } catch {}
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -190,15 +189,7 @@ export function InboxShell({
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [savedViews, setSavedViews] = useState<
     Array<{ id: string; name: string; segment: FilterSegment; profile: ProfileFilter; quickView: 'all' | 'urgent' | 'email' | 'snoozed'; q: string }>
-  >(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = localStorage.getItem('luminae:inbox-views');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  >([]);
 
   const [newViewOpen, setNewViewOpen] = useState(false);
   const [newViewName, setNewViewName] = useState('');
@@ -238,6 +229,7 @@ export function InboxShell({
     at: number;
   } | null>(null);
   const prevOpenSnapshotRef = useRef<Map<string, { lastAt: string; unread: number }> | null>(null);
+  const hasLoadedOpenOnceRef = useRef<boolean>(false);
   const incomingToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const agentNotifPrefsRef = useRef<{
     is_online: boolean;
@@ -354,13 +346,19 @@ export function InboxShell({
       } else {
         setLoadError(false);
         setItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-        if (!resolved) setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        if (!resolved) {
+          hasLoadedOpenOnceRef.current = true;
+          setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        }
       }
       if (resolved) {
         // Compteurs des ouvertes : rafraîchis à chaque rechargement de l'onglet
         // « Résolues » (déclenché par Realtime / filet de sécurité, pas en boucle).
         const open = await fetchList(false).catch(() => null);
-        if (open) setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(open) ? prev : open));
+        if (open) {
+          hasLoadedOpenOnceRef.current = true;
+          setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(open) ? prev : open));
+        }
       }
     } catch (err) {
       console.error('[inbox] load error', err);
@@ -392,6 +390,7 @@ export function InboxShell({
   useEffect(() => {
     let inbox: ReturnType<typeof supabase.channel> | null = null;
     let perso: ReturnType<typeof supabase.channel> | null = null;
+    let inboxDebounce: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
 
     (async () => {
@@ -402,7 +401,6 @@ export function InboxShell({
       if (disposed) return;
 
       // Debounce 600 ms sur inbox:update : réactif dès l'arrivée d'un message tout en évitant les rafales.
-      let inboxDebounce: ReturnType<typeof setTimeout> | null = null;
       const scheduleInboxReload = () => {
         if (inboxDebounce) clearTimeout(inboxDebounce);
         inboxDebounce = setTimeout(() => {
@@ -446,14 +444,11 @@ export function InboxShell({
           }
         })
         .subscribe();
-
-      return () => {
-        if (inboxDebounce) clearTimeout(inboxDebounce);
-      };
     })();
 
     return () => {
       disposed = true;
+      if (inboxDebounce) clearTimeout(inboxDebounce);
       if (inbox) supabase.removeChannel(inbox);
       if (perso) supabase.removeChannel(perso);
     };
@@ -666,7 +661,7 @@ export function InboxShell({
 
   // Détection temps réel d'un nouveau message visiteur hors de la conversation active → alerte visuelle
   useEffect(() => {
-    if (loading && openItems.length === 0) return;
+    if (!hasLoadedOpenOnceRef.current) return;
 
     const currentMap = new Map<string, { lastAt: string; unread: number }>();
     for (const item of openItems) {
@@ -713,7 +708,7 @@ export function InboxShell({
       setIncomingAlert(null);
       incomingToastTimerRef.current = null;
     }, 9000);
-  }, [openItems, loading, currentView, selectedId]);
+  }, [openItems, currentView, selectedId]);
 
   // Ferme automatiquement l'alerte si l'agent ouvre cette conversation
   useEffect(() => {
@@ -1211,9 +1206,9 @@ export function InboxShell({
                   <BotOrb
                     size={56}
                     glow
-                    tone={counts.waiting + counts.unreadTotal > 0 ? 'alert' : 'emerald'}
-                    pulseKey={counts.waiting + counts.unreadTotal}
-                    speed={counts.waiting + counts.unreadTotal > 0 ? 1.35 : 1}
+                    tone={counts.actionable > 0 ? 'alert' : 'emerald'}
+                    pulseKey={counts.actionable}
+                    speed={counts.actionable > 0 ? 1.35 : 1}
                   />
                   <div>
                     <p className="font-display text-title font-semibold text-ink">Sélectionnez une conversation</p>

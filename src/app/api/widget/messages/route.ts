@@ -302,7 +302,7 @@ export async function POST(req: Request) {
         workflowAnswered = true;
       }
 
-      if (wfResult.diagnosticsToTrigger.length > 0 && conv.status !== 'resolved') {
+      if (wfResult.diagnosticsToTrigger.length > 0 && conv.status === 'bot') {
         const actorLabel =
           bundle.normalizedSettings.bot_name || bundle.bot.display_name || bundle.bot.name || 'Lumi';
         const diagNotes: string[] = [];

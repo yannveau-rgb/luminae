@@ -8,6 +8,7 @@ import {
   extractBotActions,
   sanitizeStreamingBotText
 } from './ai-prompts.ts';
+import { extractDiagnosticReceipts } from './diagnostic-receipts.ts';
 
 function testExtractBotActions() {
   const res = extractBotActions(
@@ -71,6 +72,26 @@ function testDetectDiagnosticOpportunity() {
   console.log('ok     detectDiagnosticOpportunity');
 }
 
+function testExtractDiagnosticReceipts() {
+  const onlyReceipts = extractDiagnosticReceipts({
+    _receipts: { delivered_at: '2026-12-11T16:00:00Z', read_at: '2026-12-11T16:01:00Z' }
+  });
+  assert.strictEqual(onlyReceipts.diagnostic, null);
+  assert.strictEqual(onlyReceipts.receipts.delivered_at, '2026-12-11T16:00:00Z');
+  assert.strictEqual(onlyReceipts.receipts.read_at, '2026-12-11T16:01:00Z');
+
+  const mixed = extractDiagnosticReceipts({
+    screen: '1920x1080',
+    console_errors: [],
+    _receipts: { delivered_at: '2026-12-11T16:00:00Z' }
+  });
+  assert.deepStrictEqual(mixed.diagnostic, { screen: '1920x1080', console_errors: [] });
+  assert.strictEqual(mixed.receipts.delivered_at, '2026-12-11T16:00:00Z');
+  assert.strictEqual(mixed.receipts.read_at, null);
+  console.log('ok     extractDiagnosticReceipts');
+}
+
 testExtractBotActions();
 testSanitizeStreamingBotText();
 testDetectDiagnosticOpportunity();
+testExtractDiagnosticReceipts();

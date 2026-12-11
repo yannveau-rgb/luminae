@@ -43,10 +43,12 @@ function nextMonday9(): Date {
 export function SnoozePopover({
   snoozedUntil,
   busy = false,
+  compact = false,
   onSnooze
 }: {
   snoozedUntil?: string | null;
   busy?: boolean;
+  compact?: boolean;
   onSnooze: (isoOrNull: string | null) => Promise<void> | void;
 }) {
   const [open, setOpen] = useState(false);
@@ -123,8 +125,10 @@ export function SnoozePopover({
             : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
         )}
       >
-        <Icon name="pause" className="h-3.5 w-3.5" />
-        <span className="hidden xl:inline">{isSnoozed ? `Pause · ${shortResumeLabel}` : 'Pause'}</span>
+        <Icon name="pause" className="h-3.5 w-3.5 shrink-0" />
+        <span className={compact ? 'hidden 2xl:inline' : 'hidden xl:inline'}>
+          {isSnoozed ? `Pause · ${shortResumeLabel}` : 'Pause'}
+        </span>
       </button>
 
       {open && (

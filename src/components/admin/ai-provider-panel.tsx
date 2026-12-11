@@ -35,7 +35,7 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
   const [savedProvider, setSavedProvider] = useState<AiProviderId | null>(null);
   const [maskedKey, setMaskedKey] = useState('');
   const [serverHasMistralKey, setServerHasMistralKey] = useState(true);
-  const [modelOptsOpen, setModelOptsOpen] = useState(false);
+  const [modelOptsOpen, setModelOptsOpen] = useState(true);
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -285,7 +285,52 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
 
             {(modelOptsOpen || preset.needsBaseUrl) && (
               <div className="space-y-3 border-t border-mist-200 bg-white p-3">
-                <Field label="Nom du modèle" htmlFor="ai-model-name">
+                {preset.modelCatalog.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-2xs font-semibold uppercase tracking-wide text-ink-500">
+                      Derniers modèles {preset.shortLabel}
+                    </p>
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {preset.modelCatalog.map((m) => {
+                        const selected = model === m.id;
+                        const tierBadgeCls =
+                          m.tier === 'eco'
+                            ? 'bg-lagoon-50 text-lagoon-700 border-lagoon-200'
+                            : m.tier === 'balanced'
+                              ? 'bg-aurora-100/70 text-aurora-600 border-aurora-300'
+                              : 'bg-sun-50 text-sun-700 border-sun-300';
+                        const tierLabel = m.tier === 'eco' ? 'Éco' : m.tier === 'balanced' ? 'Équilibré' : 'Avancé';
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setModel(m.id)}
+                            className={cn(
+                              'flex flex-col items-start rounded-xl border p-2.5 text-left transition',
+                              selected
+                                ? 'border-lagoon-500 bg-lagoon-50/70 ring-1 ring-lagoon-500/20'
+                                : 'border-mist-200 bg-mist-50/50 hover:border-mist-300 hover:bg-white'
+                            )}
+                          >
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-ink">{m.label}</span>
+                              <span className={cn('shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold', tierBadgeCls)}>
+                                {tierLabel}
+                              </span>
+                            </div>
+                            <code className="mt-0.5 truncate font-mono text-[10px] text-ink-500">{m.id}</code>
+                            <span className="mt-1 text-[11px] leading-snug text-ink-600">{m.note}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <Field
+                  label="Identifiant exact du modèle (modifiable librement)"
+                  htmlFor="ai-model-name"
+                >
                   <Input
                     id="ai-model-name"
                     type="text"
@@ -295,26 +340,6 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
                     className="font-mono text-xs"
                   />
                 </Field>
-                {preset.suggestedModels.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-2xs text-ink-500">Modèles conseillés :</span>
-                    {preset.suggestedModels.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setModel(m)}
-                        className={cn(
-                          'rounded-full border px-2.5 py-0.5 font-mono text-2xs transition',
-                          model === m
-                            ? 'border-lagoon-500 bg-lagoon-50 font-semibold text-lagoon-700'
-                            : 'border-mist-200 bg-mist-50 text-ink-600 hover:border-mist-300'
-                        )}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                )}
 
                 {preset.needsBaseUrl && (
                   <Field

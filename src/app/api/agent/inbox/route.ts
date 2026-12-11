@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { AuthError, getAllowedBrandIds, requireAgent } from '@/lib/auth';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { extractDiagnosticReceipts } from '@/lib/support-helpers';
 import { htmlToText, isUuid } from '@/lib/utils';
 
 /**
@@ -138,8 +139,10 @@ export async function GET(req: Request) {
       const vInfo = visitorMap.get(c.visitor_id);
       const brand = brandMap.get(c.brand_id);
       const bot = botMap.get(c.bot_id);
+      const { diagnostic: cleanDiag } = extractDiagnosticReceipts(c.diagnostic as Record<string, unknown> | null);
       return {
         ...c,
+        diagnostic: cleanDiag,
         brand_name: brand?.name ?? null,
         brand_color: brand?.primary_color ?? null,
         bot_name: bot ? bot.display_name || bot.name : null,

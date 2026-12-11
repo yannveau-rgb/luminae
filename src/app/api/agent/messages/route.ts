@@ -9,6 +9,7 @@ import { formatAgentPublicName } from '@/lib/cobrowse';
 import { notifyAgents } from '@/lib/notify';
 import { sendReplyNotificationEmail } from '@/lib/email-continuity';
 import { signAttachments } from '@/lib/storage';
+import { extractDiagnosticReceipts } from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment } from '@/lib/types';
@@ -97,6 +98,26 @@ export async function POST(req: Request) {
     }
     await assertBrandAccess(agent, conv.brand_id);
 
+    // Validation stricte côté serveur de `replyToNoteId` : une réponse à une note interne
+    // est OBLIGATOIREMENT interne, même si `internalNote` est omis ou falsifié côté client.
+    let parentNote: { id: string; conversation_id: string; internal_note: boolean; agent_id: string | null } | null = null;
+    if (replyToNoteId !== undefined && replyToNoteId !== null && replyToNoteId !== '') {
+      if (typeof replyToNoteId !== 'string' || !isUuid(replyToNoteId)) {
+        return NextResponse.json({ error: 'Identifiant de note parente invalide.' }, { status: 400 });
+      }
+      const { data: noteRow } = await db
+        .from('messages')
+        .select('id, conversation_id, internal_note, agent_id')
+        .eq('id', replyToNoteId)
+        .maybeSingle();
+      if (!noteRow || noteRow.conversation_id !== conv.id || !noteRow.internal_note) {
+        return NextResponse.json({ error: 'Note interne parente introuvable dans cette conversation.' }, { status: 404 });
+      }
+      parentNote = noteRow;
+    }
+
+    const effectiveInternal = Boolean(internalNote) || Boolean(parentNote);
+
     const { data: msg, error: msgErr } = await db
       .from('messages')
       .insert({
@@ -105,7 +126,7 @@ export async function POST(req: Request) {
         agent_id: agent.id,
         content: text || (files.length ? '(pièce jointe)' : ''),
         content_html: safeHtml && safeHtml !== text ? safeHtml : null,
-        internal_note: !!internalNote
+        internal_note: effectiveInternal
       })
       .select('*')
       .single();
@@ -129,9 +150,9 @@ export async function POST(req: Request) {
       signedFiles = await signAttachments((inserted ?? []) as Attachment[]);
     }
 
-    // Prise en charge automatique + remise à zéro des non-lus.
+    // Prise en charge automatique + remise à zéro des non-lus (uniquement sur réponse publique).
     const patch: ConvUpdate = { updated_at: new Date().toISOString(), unread_count: 0 };
-    if (!internalNote && (conv.status === 'waiting' || conv.status === 'bot')) {
+    if (!effectiveInternal && (conv.status === 'waiting' || conv.status === 'bot')) {
       patch.status = 'assigned';
       patch.assigned_agent_id = agent.id;
     }
@@ -145,36 +166,23 @@ export async function POST(req: Request) {
 
     const publicAgentName = formatAgentPublicName(agent.full_name);
     const enriched = { ...msg, agent_name: publicAgentName, attachments: signedFiles };
-    if (internalNote) {
+    if (effectiveInternal) {
       // SEC-C01 : ne jamais diffuser une note interne sur `conv:{id}` auquel le visiteur est abonné.
       await broadcast(`conv:internal:${conv.id}`, 'note:new', enriched);
 
-      // Notifie les collègues mentionnés via @Prénom dans la note interne (best-effort)
+      // Notifie l'auteur de la note parente ainsi que les collègues mentionnés via @Prénom (best-effort)
       const notifiedIds = new Set<string>();
-      if (typeof replyToNoteId === 'string' && isUuid(replyToNoteId)) {
-        const { data: parentNote } = await db
-          .from('messages')
-          .select('id, conversation_id, internal_note, agent_id')
-          .eq('id', replyToNoteId)
-          .maybeSingle();
-        if (
-          parentNote &&
-          parentNote.conversation_id === conv.id &&
-          parentNote.internal_note &&
-          parentNote.agent_id &&
-          parentNote.agent_id !== agent.id
-        ) {
-          notifiedIds.add(parentNote.agent_id);
-          notifyAgents({
-            type: 'mention',
-            title: `Réponse de ${publicAgentName} à votre note interne`,
-            body: text.slice(0, 140),
-            conversationId: conv.id,
-            onlyAgentId: parentNote.agent_id,
-            exceptAgentId: agent.id,
-            brandId: conv.brand_id
-          }).catch(() => {});
-        }
+      if (parentNote?.agent_id && parentNote.agent_id !== agent.id) {
+        notifiedIds.add(parentNote.agent_id);
+        notifyAgents({
+          type: 'mention',
+          title: `Réponse de ${publicAgentName} à votre note interne`,
+          body: text.slice(0, 140),
+          conversationId: conv.id,
+          onlyAgentId: parentNote.agent_id,
+          exceptAgentId: agent.id,
+          brandId: conv.brand_id
+        }).catch(() => {});
       }
 
       const mentionMatches = [...text.matchAll(/@([^\s@,.;:!?]{2,32})/g)].map((m) => m[1].toLowerCase());
@@ -217,7 +225,7 @@ export async function POST(req: Request) {
 
     // Continuité par e-mail : si le visiteur a renseigné son e-mail et n'a pas été vu depuis > 2 min,
     // on lui envoie la réponse avec un lien direct pour reprendre sa conversation (best-effort).
-    if (!internalNote && text) {
+    if (!effectiveInternal && text) {
       const { data: vis } = await db
         .from('visitors')
         .select('display_name, email, last_seen_at')
@@ -248,7 +256,8 @@ export async function POST(req: Request) {
       }
     }
 
-    return NextResponse.json({ message: enriched, conversation: fresh });
+    const { diagnostic: cleanDiag } = extractDiagnosticReceipts(fresh.diagnostic as Record<string, unknown> | null);
+    return NextResponse.json({ message: enriched, conversation: { ...fresh, diagnostic: cleanDiag } });
   } catch (err) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
