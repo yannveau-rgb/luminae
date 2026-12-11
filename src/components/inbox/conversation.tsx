@@ -1512,7 +1512,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   {formatTicketRef(conv.ticket_number, conv.id)}
                 </span>
               </div>
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+              <div className={cn('mt-0.5 flex min-w-0 items-center gap-1.5', showDrawer && 'hidden 2xl:flex')}>
                 <StatusBadge status={conv.status} />
                 {(brandInfo || botInfo) && (
                   <span
@@ -1625,7 +1625,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 aria-haspopup="menu"
                 title="Outils d’assistance en direct, capture d’écran et diagnostics"
                 className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
+                  'flex h-8 items-center gap-1.5 rounded-lg border text-xs font-medium shadow-card transition-colors disabled:opacity-50',
+                  showDrawer ? 'px-2 2xl:px-2.5' : 'px-2.5',
                   assistMenuOpen
                     ? 'border-lagoon-400 bg-lagoon-50 text-lagoon-700'
                     : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
@@ -1642,7 +1643,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <div
                     role="menu"
                     aria-label="Outils d’assistance et diagnostics"
-                    className="absolute right-0 top-10 z-50 w-72 animate-pop-in rounded-2xl border border-mist-200 bg-white p-2 shadow-pop"
+                    className={cn(
+                      'absolute top-10 z-50 w-72 animate-pop-in rounded-2xl border border-mist-200 bg-white p-2 shadow-pop',
+                      showDrawer ? 'right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'right-0'
+                    )}
                   >
                     <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
                       Assistance en direct
@@ -1832,7 +1836,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     aria-haspopup="menu"
                     title="Assigner la conversation à un conseiller"
                     className={cn(
-                      'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors',
+                      'flex h-8 items-center gap-1.5 rounded-lg border text-xs font-medium shadow-card transition-colors',
+                      showDrawer ? 'px-2 2xl:px-2.5' : 'px-2.5',
                       assignMenuOpen
                         ? 'border-lagoon-400 bg-lagoon-50 text-lagoon-700'
                         : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
@@ -1851,7 +1856,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       <div
                         role="menu"
                         aria-label="Choisir un conseiller"
-                        className="absolute right-0 top-10 z-50 w-56 animate-pop-in rounded-2xl border border-mist-200 bg-white p-1.5 shadow-pop"
+                        className={cn(
+                          'absolute top-10 z-50 w-56 animate-pop-in rounded-2xl border border-mist-200 bg-white p-1.5 shadow-pop',
+                          showDrawer ? 'right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'right-0'
+                        )}
                       >
                         <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
                           Assigner à un conseiller
