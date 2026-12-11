@@ -26,8 +26,8 @@ export async function POST(req: Request) {
       token?: string;
       contextToken?: string;
       conversationId?: string;
-      /** Le visiteur a refusé un test : seule une note interne est créée. */
-      declined?: 'media' | 'speed' | 'diagnostic';
+      /** Le visiteur a refusé un test ou une prise en main : seule une note interne est créée. */
+      declined?: 'media' | 'speed' | 'diagnostic' | 'quick_assist';
       report?: {
         micPermission?: string;
         camPermission?: string;
@@ -47,6 +47,7 @@ export async function POST(req: Request) {
         connectionType?: string;
         verdict?: string;
         packetLossPct?: number;
+        serverLabel?: string;
       };
     };
 
@@ -77,7 +78,13 @@ export async function POST(req: Request) {
 
     if (declined) {
       const what =
-        declined === 'media' ? 'le test Micro & Caméra' : declined === 'speed' ? 'le test de débit' : 'le partage du diagnostic technique';
+        declined === 'media'
+          ? 'le test Micro & Caméra'
+          : declined === 'speed'
+            ? 'le test de débit'
+            : declined === 'quick_assist'
+              ? 'la prise en main à distance (Assistance rapide Windows)'
+              : 'le partage du diagnostic technique';
       lines.push(`Le visiteur a refusé ${what}.`);
     } else if (speedTest && typeof speedTest === 'object') {
       const ping = typeof speedTest.pingMs === 'number' && Number.isFinite(speedTest.pingMs) ? Math.round(speedTest.pingMs) : null;
@@ -100,6 +107,7 @@ export async function POST(req: Request) {
           : null;
       const verdict = typeof speedTest.verdict === 'string' ? speedTest.verdict.slice(0, 40) : '';
       const connType = typeof speedTest.connectionType === 'string' ? speedTest.connectionType.slice(0, 36) : '';
+      const srv = typeof speedTest.serverLabel === 'string' ? speedTest.serverLabel.trim().slice(0, 40) : '';
 
       lines.push('Rapport Test de débit internet :');
       if (verdict) lines.push(`• Qualité audio/visio : ${verdict}`);
@@ -107,7 +115,7 @@ export async function POST(req: Request) {
         `• Débit descendant : ${down !== null ? `${down} Mbps` : 'N/A'} · Montant : ${up !== null ? `${up} Mbps` : 'N/A'}`
       );
       lines.push(
-        `• Latence (ping) : ${ping !== null ? `${ping} ms` : 'N/A'}${jitter !== null ? ` · Gigue : ${jitter} ms` : ''}${loss !== null ? ` · Perte : ${loss} %` : ''}${connType ? ` · Réseau : ${connType}` : ''}`
+        `• Latence (ping) : ${ping !== null ? `${ping} ms` : 'N/A'}${jitter !== null ? ` · Gigue : ${jitter} ms` : ''}${loss !== null ? ` · Perte : ${loss} %` : ''}${connType ? ` · Réseau : ${connType}` : ''}${srv ? ` · Serveur : ${srv}` : ''}`
       );
     } else if (report) {
       const mics = cleanList(report.mics);

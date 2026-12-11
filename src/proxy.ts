@@ -16,7 +16,7 @@ function buildWidgetCsp(allowedFrameAncestors: string[]): string | null {
     "font-src 'self' data:",
     `img-src 'self' data: blob: https: ${SUPABASE_ORIGIN}`.trim(),
     `media-src 'self' blob: ${SUPABASE_ORIGIN}`.trim(),
-    `connect-src 'self' ${SUPABASE_ORIGIN} ${supabaseWs}`.trim(),
+    `connect-src 'self' https://speed.cloudflare.com ${SUPABASE_ORIGIN} ${supabaseWs}`.trim(),
     "frame-src 'self' https:",
     "object-src 'none'",
     "base-uri 'self'",

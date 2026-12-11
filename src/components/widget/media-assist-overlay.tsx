@@ -21,6 +21,8 @@ import {
   computeSpeedVerdict,
   computeSteadyThroughputMbps,
   computeUploadThroughputMbps,
+  formatCloudflareColo,
+  parseCloudflareServerTiming,
   resolveConnectionLabel,
   roundSpeedMbps,
   type NetworkInfoLike,
@@ -134,6 +136,8 @@ export function MediaAssistOverlay({
   const [reportError, setReportError] = useState<string | null>(null);
   const [sendingReport, setSendingReport] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [consentedQuickAssistCode, setConsentedQuickAssistCode] = useState<string | null>(null);
+  const quickAssistConsent = Boolean(quickAssist?.code && consentedQuickAssistCode === quickAssist.code);
 
   // Test de débit internet intégré (Latence filtrée + Descendant & Montant multi-flux)
   const [speedRunning, setSpeedRunning] = useState(false);
@@ -152,7 +156,7 @@ export function MediaAssistOverlay({
 
   // Prévient le conseiller d'un refus (note interne), sans bloquer la fermeture.
   const notifyDeclined = useCallback(
-    (kind: 'media' | 'speed') => {
+    (kind: 'media' | 'speed' | 'quick_assist') => {
       if (!conversationId) return;
       widgetFetch('/api/widget/media-report', {
         method: 'POST',
@@ -237,9 +241,41 @@ export function MediaAssistOverlay({
     };
 
     try {
+      // ── 0. Détection du nœud Edge optimal (Cloudflare Paris CDG ou repli Luminae) ──
+      setSpeedStep('Connexion au serveur de test le plus proche…');
+      let isCloudflare = false;
+      let detectedColo: string | undefined;
+      {
+        const probeCtrl = createLinkedTimeout(signal, 2000);
+        try {
+          const cfProbe = await fetch(`https://speed.cloudflare.com/__down?bytes=0&r=${Math.round(performance.now())}`, {
+            cache: 'no-store',
+            signal: probeCtrl.signal
+          });
+          if (cfProbe.ok) {
+            isCloudflare = true;
+            detectedColo = formatCloudflareColo(cfProbe.headers.get('cf-meta-colo'));
+            await cfProbe.text().catch(() => {});
+          }
+        } catch {
+          if (signal.aborted) throw new Error('aborted');
+          isCloudflare = false;
+        } finally {
+          probeCtrl.cleanup();
+        }
+      }
+
+      const serverLabel = isCloudflare
+        ? detectedColo
+          ? `Serveur ${detectedColo}`
+          : 'Serveur Edge Cloudflare'
+        : 'Serveur Luminae';
+      setSpeedLiveHint(serverLabel);
+
       // ── 1. Latence & gigue (2 échauffements écartés + 10 pings mesurés) ──────
       setSpeedStep('Mesure de la latence (ping)…');
       const rtts: number[] = [];
+      const tcpJitters: number[] = [];
       let failedPings = 0;
 
       for (let i = 0; i < 12; i++) {
@@ -248,10 +284,10 @@ export function MediaAssistOverlay({
         const t = createLinkedTimeout(signal, 3000);
         try {
           const t0 = performance.now();
-          const res = await fetch(
-            `/api/widget/speedtest?mode=ping&r=${i}-${Math.round(t0)}${isFirst ? '&first=1' : ''}`,
-            { cache: 'no-store', signal: t.signal }
-          );
+          const url = isCloudflare
+            ? `https://speed.cloudflare.com/__down?bytes=0&r=${i}-${Math.round(t0)}`
+            : `/api/widget/speedtest?mode=ping&r=${i}-${Math.round(t0)}${isFirst ? '&first=1' : ''}`;
+          const res = await fetch(url, { cache: 'no-store', signal: t.signal });
           if (res.status === 429) {
             throw new Error('rate_limit');
           }
@@ -262,7 +298,22 @@ export function MediaAssistOverlay({
           await res.text();
           const dt = performance.now() - t0;
           if (i >= 2) {
-            rtts.push(dt);
+            if (isCloudflare) {
+              if (!detectedColo) {
+                detectedColo = formatCloudflareColo(res.headers.get('cf-meta-colo'));
+              }
+              const timing = parseCloudflareServerTiming(res.headers.get('server-timing'));
+              if (timing.tcpRttMs !== null) {
+                rtts.push(timing.tcpRttMs);
+              } else {
+                rtts.push(Math.max(1, dt - timing.serverDurMs));
+              }
+              if (timing.tcpJitterMs !== null) {
+                tcpJitters.push(timing.tcpJitterMs);
+              }
+            } else {
+              rtts.push(dt);
+            }
           }
         } catch (err) {
           if (signal.aborted) throw err;
@@ -278,18 +329,32 @@ export function MediaAssistOverlay({
         throw new Error('ping');
       }
 
-      const { pingMs, jitterMs, packetLossPct } = computeLatencyStats(rtts, failedPings);
-      setSpeedLiveHint(`Ping ${pingMs} ms · Gigue ${jitterMs} ms`);
+      const latencyStats = computeLatencyStats(rtts, failedPings);
+      const pingMs = latencyStats.pingMs;
+      let jitterMs = latencyStats.jitterMs;
+      if (isCloudflare && tcpJitters.length >= 3) {
+        const sortedJ = [...tcpJitters].sort((a, b) => a - b);
+        jitterMs = sortedJ[Math.floor(sortedJ.length / 2)];
+      }
+      const packetLossPct = latencyStats.packetLossPct;
+
+      const resolvedServerLabel = isCloudflare
+        ? detectedColo
+          ? `Serveur ${detectedColo}`
+          : 'Serveur Edge Cloudflare'
+        : 'Serveur Luminae';
+
+      setSpeedLiveHint(`${resolvedServerLabel} · Ping ${pingMs} ms`);
       setSpeedProgress(25);
 
       // ── 2. Sonde + téléchargement multi-flux en streaming (hors TTFB) ───────
       setSpeedStep('Évaluation de la capacité descendante…');
       let probeDlMbps = 10;
       {
-        const probeRes = await fetch(`/api/widget/speedtest?mode=download&kb=512&r=${Math.round(performance.now())}`, {
-          cache: 'no-store',
-          signal
-        });
+        const probeUrl = isCloudflare
+          ? `https://speed.cloudflare.com/__down?bytes=1048576&r=${Math.round(performance.now())}`
+          : `/api/widget/speedtest?mode=download&kb=1024&r=${Math.round(performance.now())}`;
+        const probeRes = await fetch(probeUrl, { cache: 'no-store', signal });
         if (probeRes.status === 429) throw new Error('rate_limit');
         if (!probeRes.ok) throw new Error('download');
 
@@ -314,7 +379,7 @@ export function MediaAssistOverlay({
         probeDlMbps = (probeBytes * 8) / probeSec / 1_000_000;
       }
 
-      const dlPlan = chooseDownloadPlan(probeDlMbps);
+      const dlPlan = chooseDownloadPlan(probeDlMbps, isCloudflare);
       setSpeedStep(`Mesure du débit descendant (${dlPlan.streams} flux)…`);
       setSpeedProgress(28);
 
@@ -342,16 +407,17 @@ export function MediaAssistOverlay({
       }, 160);
 
       try {
+        const dlBytesPerReq = dlPlan.chunkKb * 1024;
         const dlWorkers = Array.from({ length: dlPlan.streams }, (_, workerIdx) =>
           (async () => {
             let iter = 0;
             while (!dlStopped && !signal.aborted && !dlPhaseCtrl.signal.aborted) {
               iter += 1;
               try {
-                const res = await fetch(
-                  `/api/widget/speedtest?mode=download&kb=${dlPlan.chunkKb}&r=${workerIdx}-${iter}-${Math.round(performance.now())}`,
-                  { cache: 'no-store', signal: dlPhaseCtrl.signal }
-                );
+                const dlUrl = isCloudflare
+                  ? `https://speed.cloudflare.com/__down?bytes=${dlBytesPerReq}&r=${workerIdx}-${iter}-${Math.round(performance.now())}`
+                  : `/api/widget/speedtest?mode=download&kb=${dlPlan.chunkKb}&r=${workerIdx}-${iter}-${Math.round(performance.now())}`;
+                const res = await fetch(dlUrl, { cache: 'no-store', signal: dlPhaseCtrl.signal });
                 if (!res.ok) break;
                 if (res.body) {
                   const reader = res.body.getReader();
@@ -404,8 +470,8 @@ export function MediaAssistOverlay({
 
       // ── 3. Sonde + envoi multi-flux parallèle ───────────────────────────────
       setSpeedStep('Évaluation de la capacité montante…');
-      // Buffer incompressible de 2 Mo préparé une fois pour alimenter sonde et flux sans compression proxy.
-      const maxUploadBytes = 2048 * 1024;
+      // Buffer incompressible préparé une fois (8 Mo sur Cloudflare Edge, 2 Mo sur repli Vercel).
+      const maxUploadBytes = (isCloudflare ? 8192 : 2048) * 1024;
       const masterUploadBuf = new Uint8Array(maxUploadBytes);
       let ulSeed = 0x517cc1b7;
       for (let i = 0; i < maxUploadBytes; i++) {
@@ -413,29 +479,49 @@ export function MediaAssistOverlay({
         masterUploadBuf[i] = ulSeed >>> 24;
       }
 
-      let probeUlMbps = 5;
-      {
-        const probePayload = masterUploadBuf.subarray(0, 128 * 1024);
-        const pStart = performance.now();
-        const pRes = await fetch('/api/widget/speedtest', {
+      const sendUploadRequest = async (slice: Uint8Array, reqSignal: AbortSignal) => {
+        if (isCloudflare) {
+          // text/plain + Blob : requête CORS simple (sans préflight OPTIONS ni recopie).
+          const body = new Blob([slice as BlobPart], { type: 'text/plain' });
+          const res = await fetch('https://speed.cloudflare.com/__up', {
+            method: 'POST',
+            body,
+            signal: reqSignal
+          });
+          if (!res.ok) throw new Error(`upload:${res.status}`);
+          await res.text().catch(() => '');
+          return { bytes: slice.byteLength, rxMs: undefined as number | undefined };
+        }
+        const res = await fetch('/api/widget/speedtest', {
           method: 'POST',
           headers: { 'Content-Type': 'application/octet-stream' },
-          body: probePayload,
-          signal
+          body: slice as BodyInit,
+          signal: reqSignal
         });
-        if (pRes.status === 429) throw new Error('rate_limit');
-        if (!pRes.ok) throw new Error('upload');
-        await pRes.json().catch(() => {});
+        if (res.status === 429) throw new Error('rate_limit');
+        if (!res.ok) throw new Error(`upload:${res.status}`);
+        const payloadJson = (await res.json().catch(() => ({}))) as { bytes?: number; rxMs?: number };
+        return {
+          bytes: typeof payloadJson.bytes === 'number' && payloadJson.bytes > 0 ? payloadJson.bytes : slice.byteLength,
+          rxMs: typeof payloadJson.rxMs === 'number' ? payloadJson.rxMs : undefined
+        };
+      };
+
+      let probeUlMbps = 5;
+      {
+        const probeSlice = masterUploadBuf.subarray(0, 128 * 1024);
+        const pStart = performance.now();
+        const sentProbe = await sendUploadRequest(probeSlice, signal);
         const pMs = performance.now() - pStart;
-        const pSec = Math.max(0.03, (pMs - Math.min(pingMs, pMs * 0.4)) / 1000);
-        probeUlMbps = (probePayload.byteLength * 8) / pSec / 1_000_000;
+        const pSec = Math.max(0.02, (pMs - Math.min(pingMs, pMs * 0.4)) / 1000);
+        probeUlMbps = (sentProbe.bytes * 8) / pSec / 1_000_000;
       }
 
-      const upPlan = chooseUploadPlan(probeUlMbps);
+      const upPlan = chooseUploadPlan(probeUlMbps, isCloudflare);
       setSpeedStep(`Mesure du débit montant (${upPlan.streams} flux)…`);
       setSpeedProgress(65);
 
-      const upPayload = masterUploadBuf.subarray(0, upPlan.chunkKb * 1024);
+      const upSlice = masterUploadBuf.subarray(0, upPlan.chunkKb * 1024);
       const upChunks: UploadChunkStat[] = [];
       const upHardCtrl = new AbortController();
       const onMainAbortUl = () => upHardCtrl.abort();
@@ -451,7 +537,7 @@ export function MediaAssistOverlay({
         const pct = Math.min(1, elapsed / upPlan.targetMs);
         setSpeedProgress(65 + Math.round(pct * 32));
         if (upChunks.length >= 2) {
-          const liveUp = computeUploadThroughputMbps(upChunks, pingMs);
+          const liveUp = computeUploadThroughputMbps(upChunks, pingMs, upPlan.targetMs);
           if (liveUp > 0) setSpeedLiveHint(`Montant ~${liveUp} Mbps`);
         }
       }, 160);
@@ -463,20 +549,13 @@ export function MediaAssistOverlay({
               const nowStart = performance.now();
               if (nowStart - upWallStart >= upPlan.targetMs) break;
               try {
-                const res = await fetch('/api/widget/speedtest', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/octet-stream' },
-                  body: upPayload,
-                  signal: upHardCtrl.signal
-                });
-                if (!res.ok) break;
-                const payloadJson = (await res.json().catch(() => ({}))) as { bytes?: number; rxMs?: number };
+                const sentChunk = await sendUploadRequest(upSlice, upHardCtrl.signal);
                 const nowEnd = performance.now();
                 upChunks.push({
-                  bytes: typeof payloadJson.bytes === 'number' && payloadJson.bytes > 0 ? payloadJson.bytes : upPayload.byteLength,
+                  bytes: sentChunk.bytes,
                   startMs: nowStart - upWallStart,
                   endMs: nowEnd - upWallStart,
-                  serverRxMs: typeof payloadJson.rxMs === 'number' ? payloadJson.rxMs : undefined
+                  serverRxMs: sentChunk.rxMs
                 });
               } catch {
                 break;
@@ -493,7 +572,7 @@ export function MediaAssistOverlay({
 
       if (signal.aborted) throw new Error('aborted');
 
-      const computedUl = computeUploadThroughputMbps(upChunks, pingMs);
+      const computedUl = computeUploadThroughputMbps(upChunks, pingMs, upPlan.targetMs);
       const uploadMbps = computedUl > 0 ? computedUl : roundSpeedMbps(probeUlMbps);
 
       const navConn = (navigator as unknown as { connection?: NetworkInfoLike }).connection ?? null;
@@ -508,6 +587,7 @@ export function MediaAssistOverlay({
         uploadMbps,
         connectionType,
         verdict,
+        serverLabel: resolvedServerLabel,
         ...(packetLossPct > 0 ? { packetLossPct } : {})
       };
       setSpeedResult(result);
@@ -1196,6 +1276,12 @@ export function MediaAssistOverlay({
                   </div>
                 </div>
 
+                {speedResult.serverLabel && (
+                  <p className="text-[11px] font-medium text-ink-400">
+                    Mesuré via {speedResult.serverLabel}
+                  </p>
+                )}
+
                 {speedSent && (
                   <p className="flex items-center gap-1.5 rounded-lg bg-lagoon-50 px-3 py-2 text-[11px] font-medium text-lagoon-700">
                     <Icon name="check" className="h-3.5 w-3.5 shrink-0" />
@@ -1283,13 +1369,18 @@ export function MediaAssistOverlay({
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
             <div className="flex items-start justify-between gap-2">
-              <div>
-                <h3 id="quick-assist-title" className="font-display text-sm font-bold text-ink">
-                  Assistance rapide Windows
-                </h3>
-                <p className="text-[11px] text-ink-400">
-                  Prise en main guidée avec {quickAssist.agentName}
-                </p>
+              <div className="flex items-start gap-2.5">
+                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-lagoon-50 text-lagoon-600">
+                  <Icon name="laptop" className="h-4 w-4" />
+                </span>
+                <div>
+                  <h3 id="quick-assist-title" className="font-display text-sm font-bold text-ink">
+                    Assistance rapide Windows
+                  </h3>
+                  <p className="text-[11px] text-ink-500">
+                    Demande de prise en main à distance par {quickAssist.agentName}
+                  </p>
+                </div>
               </div>
               <button
                 type="button"
@@ -1301,61 +1392,120 @@ export function MediaAssistOverlay({
               </button>
             </div>
 
-            <p className="mt-3 text-xs leading-relaxed text-ink-600">
-              Pour régler rapidement votre souci de micro/caméra, ouvrez l’application intégrée{' '}
-              <strong className="text-ink">Assistance rapide</strong> de Windows et saisissez ce code de sécurité :
-            </p>
+            {/* Information explicite sur les droits accordés */}
+            <div className="mt-3 rounded-xl border border-sun-300/70 bg-sun-50/70 p-3 text-[11px] leading-relaxed text-ink-700">
+              <div className="flex items-center gap-1.5 font-semibold text-ink">
+                <Icon name="shield" className="h-3.5 w-3.5 shrink-0 text-sun-700" />
+                <span>Ce que cette autorisation permet</span>
+              </div>
+              <ul className="mt-1.5 space-y-1 pl-1">
+                <li>
+                  • <strong className="text-ink">Prise de contrôle du PC :</strong>{' '}
+                  {quickAssist.agentName} pourra <strong className="text-ink">voir votre écran et prendre la main sur votre ordinateur</strong>{' '}
+                  (souris et clavier) pour intervenir avec vous.
+                </li>
+                <li>
+                  • <strong className="text-ink">Visibilité totale :</strong> vous voyez en direct toutes les actions effectuées à l’écran.
+                </li>
+                <li>
+                  • <strong className="text-ink">Arrêt immédiat :</strong> vous pouvez couper l’accès à tout moment d’un simple clic dans Assistance rapide.
+                </li>
+              </ul>
+            </div>
+
+            <label className="mt-3 flex cursor-pointer items-start gap-2.5 rounded-xl border border-mist-200 bg-mist-50/70 px-3 py-2.5 text-[11px] leading-snug text-ink-700 hover:border-lagoon-300">
+              <input
+                type="checkbox"
+                checked={quickAssistConsent}
+                onChange={(e) => setConsentedQuickAssistCode(e.target.checked ? quickAssist.code : null)}
+                className="mt-0.5 h-3.5 w-3.5 shrink-0 rounded border-mist-300 accent-lagoon-600"
+              />
+              <span>
+                J’ai compris que cette autorisation permet à <strong className="text-ink">{quickAssist.agentName}</strong>{' '}
+                de <strong className="text-ink">prendre la main sur mon ordinateur</strong>, et j’accepte de démarrer l’assistance.
+              </span>
+            </label>
 
             <div className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-lagoon-200 bg-lagoon-50/70 px-3.5 py-2.5">
-              <span className="font-mono text-lg font-bold tracking-[0.2em] text-ink">
-                {quickAssist.code}
+              <span
+                className={cn(
+                  'font-mono text-lg font-bold tracking-[0.2em]',
+                  quickAssistConsent ? 'text-ink' : 'select-none text-ink-400'
+                )}
+              >
+                {quickAssistConsent ? quickAssist.code : '••••••'}
               </span>
               <button
                 type="button"
+                disabled={!quickAssistConsent}
                 onClick={() => {
                   navigator.clipboard?.writeText(quickAssist.code).catch(() => {});
                   setCopiedCode(true);
                   setTimeout(() => setCopiedCode(false), 2000);
                 }}
-                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-lagoon-700 shadow-card hover:bg-mist-50"
+                className="inline-flex items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-xs font-semibold text-lagoon-700 shadow-card hover:bg-mist-50 disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Icon name={copiedCode ? 'check' : 'copy'} className="h-3.5 w-3.5" />
                 <span>{copiedCode ? 'Copié' : 'Copier'}</span>
               </button>
             </div>
 
-            <p className="mt-3 rounded-xl border border-coral-300 bg-coral-50 px-3 py-2 text-[11px] font-medium leading-relaxed text-coral-600">
-              N’utilisez l’Assistance rapide qu’avec le code affiché ici, dans cette conversation. Si quelqu’un vous
-              appelle pour vous faire saisir un code, raccrochez : notre conseiller ne vous demandera jamais d’argent.
+            <p className="mt-2.5 rounded-xl border border-coral-300 bg-coral-50 px-3 py-2 text-[11px] font-medium leading-relaxed text-coral-600">
+              Sécurité : ne saisissez que le code affiché dans cette fenêtre officielle. Notre conseiller ne vous demandera jamais d’argent ni de coordonnées bancaires.
             </p>
 
             {!isWindowsDevice() ? (
-              <p className="mt-3 rounded-xl bg-mist-50 px-3 py-2.5 text-center text-xs font-medium text-ink-700">
-                Disponible uniquement sur Windows 10/11.
-              </p>
+              <div className="mt-3 flex items-center justify-between gap-2">
+                <p className="flex-1 rounded-xl bg-mist-50 px-3 py-2 text-center text-xs font-medium text-ink-700">
+                  Disponible uniquement sur Windows 10/11.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => {
+                    notifyDeclined('quick_assist');
+                    onCloseQuickAssist();
+                  }}
+                  className="rounded-xl border border-mist-300 px-3 py-2 text-xs font-medium text-ink-700 hover:bg-mist"
+                >
+                  Fermer
+                </button>
+              </div>
             ) : (
             <div className="mt-3 space-y-2">
-              <button
-                type="button"
-                onClick={() => {
-                  try {
-                    if (window.self !== window.top && onPostToParent) {
-                      onPostToParent({ type: 'luminae:open_external', url: 'ms-quick-assist:' });
-                    } else {
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!quickAssistConsent}
+                  onClick={() => {
+                    try {
+                      if (window.self !== window.top && onPostToParent) {
+                        onPostToParent({ type: 'luminae:open_external', url: 'ms-quick-assist:' });
+                      } else {
+                        window.location.href = 'ms-quick-assist:';
+                      }
+                    } catch {
                       window.location.href = 'ms-quick-assist:';
                     }
-                  } catch {
-                    window.location.href = 'ms-quick-assist:';
-                  }
-                }}
-                className="flex w-full items-center justify-center gap-2 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
-              >
-                Ouvrir Assistance rapide Windows
-              </button>
+                  }}
+                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:cursor-not-allowed disabled:opacity-45"
+                >
+                  Ouvrir Assistance rapide Windows
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    notifyDeclined('quick_assist');
+                    onCloseQuickAssist();
+                  }}
+                  className="rounded-xl border border-mist-300 px-3 py-2.5 text-xs font-medium text-ink-700 hover:bg-mist"
+                >
+                  Refuser
+                </button>
+              </div>
               <p className="text-center text-[11px] text-ink-500">
                 Si rien ne s’ouvre : touche <strong className="text-ink">Windows</strong>, tapez «&nbsp;Assistance rapide&nbsp;»,
-                ou utilisez le raccourci <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Ctrl</kbd> +{' '}
-                <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">⊞ Win</kbd> +{' '}
+                ou utilisez <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Ctrl</kbd> +{' '}
+                <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Win</kbd> +{' '}
                 <kbd className="rounded border border-mist-300 bg-mist-50 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink">Q</kbd>
               </p>
             </div>

@@ -1,6 +1,7 @@
 /**
  * Calculs purs du test de débit internet (latence, gigue, perte de paquets,
- * débits descendant/montant en régime établi, profil réseau et verdict).
+ * débits descendant/montant en régime établi, profil réseau, Server-Timing
+ * Cloudflare et verdict).
  *
  * Zéro dépendance DOM ou Node : partagé entre le client widget et les tests.
  */
@@ -15,6 +16,7 @@ export interface SpeedTestResult {
   connectionType: string;
   verdict: SpeedVerdict;
   packetLossPct?: number;
+  serverLabel?: string;
 }
 
 export interface ThroughputSample {
@@ -38,6 +40,74 @@ export interface TransferPlan {
 export interface NetworkInfoLike {
   type?: string;
   effectiveType?: string;
+}
+
+const CLOUDFLARE_COLO_NAMES: Record<string, string> = {
+  CDG: 'Paris (CDG)',
+  MRS: 'Marseille',
+  LYS: 'Lyon',
+  BRU: 'Bruxelles',
+  FRA: 'Francfort',
+  LHR: 'Londres',
+  AMS: 'Amsterdam',
+  GVA: 'Genève',
+  ZRH: 'Zurich',
+  MAD: 'Madrid',
+  MIL: 'Milan'
+};
+
+/** Formate le code PoP Cloudflare (ex. `CDG` → `Paris (CDG)`). */
+export function formatCloudflareColo(colo: string | null): string | undefined {
+  const clean = (colo || '').trim().toUpperCase();
+  if (!clean) return undefined;
+  return CLOUDFLARE_COLO_NAMES[clean] ?? clean;
+}
+
+/**
+ * Extrait la télémétrie L4 (RTT noyau + variance TCP côté edge, en microsecondes)
+ * et le temps de traitement interne Cloudflare depuis l'en-tête `server-timing`.
+ */
+export function parseCloudflareServerTiming(headerValue: string | null): {
+  tcpRttMs: number | null;
+  tcpJitterMs: number | null;
+  serverDurMs: number;
+} {
+  if (!headerValue) {
+    return { tcpRttMs: null, tcpJitterMs: null, serverDurMs: 0 };
+  }
+
+  let tcpRttMs: number | null = null;
+  let tcpJitterMs: number | null = null;
+  const rttMatch = /\brtt=(\d+)/i.exec(headerValue);
+  if (rttMatch) {
+    const rawUs = Number(rttMatch[1]);
+    if (Number.isFinite(rawUs) && rawUs > 0) {
+      tcpRttMs = Math.max(1, Math.round(rawUs / 1000));
+    }
+  }
+  const varMatch = /\brtt_var=(\d+)/i.exec(headerValue);
+  if (varMatch) {
+    const rawUs = Number(varMatch[1]);
+    if (Number.isFinite(rawUs) && rawUs >= 0) {
+      tcpJitterMs = Math.round(rawUs / 1000);
+    }
+  }
+
+  let serverDurMs = 0;
+  const durRe = /\b(?:cfSpeedEdge|cfSpeedWorker|cfRequestDuration)\s*;\s*dur=([0-9.]+)/gi;
+  let match: RegExpExecArray | null;
+  while ((match = durRe.exec(headerValue)) !== null) {
+    const d = Number(match[1]);
+    if (Number.isFinite(d) && d > 0) {
+      serverDurMs += d;
+    }
+  }
+
+  return {
+    tcpRttMs,
+    tcpJitterMs,
+    serverDurMs: Number(serverDurMs.toFixed(1))
+  };
 }
 
 /** Arrondit un débit Mbps : entier dès 100 Mbps, sinon 1 décimale. */
@@ -85,7 +155,7 @@ export function computeLatencyStats(
     diffs.push(Math.abs(valid[i] - valid[i - 1]));
   }
   const sortedDiffs = [...diffs].sort((a, b) => a - b);
-  // Un seul pic HTTP isole génère deux écarts consécutifs élevés (montée + descente).
+  // Un seul pic HTTP isolé génère deux écarts consécutifs élevés (montée + descente).
   const trimDiffs =
     sortedDiffs.length >= 6 ? Math.ceil(sortedDiffs.length * 0.2) : sortedDiffs.length === 5 ? 1 : 0;
   const keptDiffs = trimDiffs > 0 ? sortedDiffs.slice(0, sortedDiffs.length - trimDiffs) : sortedDiffs;
@@ -161,9 +231,14 @@ export function computeSteadyThroughputMbps(samples: ThroughputSample[], warmupR
 /**
  * Calcule le débit montant réel à partir des requêtes parallèles terminées.
  * Utilise le recouvrement temporel proportionnel hors phase de rampe initiale
- * afin de ne jamais surcompter lors du démarrage multi-flux.
+ * et borne optionnellement à `targetWindowMs` pour éviter la dilution par les
+ * dernières requêtes résiduelles après l'arrêt des nouveaux lancements.
  */
-export function computeUploadThroughputMbps(chunks: UploadChunkStat[], pingMs = 0): number {
+export function computeUploadThroughputMbps(
+  chunks: UploadChunkStat[],
+  pingMs = 0,
+  targetWindowMs?: number
+): number {
   const valid = chunks.filter(
     (c) => Number.isFinite(c.bytes) && c.bytes > 0 && Number.isFinite(c.startMs) && Number.isFinite(c.endMs) && c.endMs > c.startMs
   );
@@ -185,12 +260,17 @@ export function computeUploadThroughputMbps(chunks: UploadChunkStat[], pingMs = 
   // Multi-flux : on écarte les 15 % initiaux (au plus la moitié du premier chunk) en proratisant les octets.
   const firstEnd = Math.min(...valid.map((c) => c.endMs));
   const cutoff = minStart + Math.min(rawWindowMs * 0.15, Math.max(0, firstEnd - minStart) * 0.5);
-  const steadyMs = Math.max(50, maxEnd - cutoff);
+  const hasWindowCap = typeof targetWindowMs === 'number' && Number.isFinite(targetWindowMs) && targetWindowMs > 0;
+  const steadyEnd =
+    hasWindowCap && maxEnd > targetWindowMs && targetWindowMs > cutoff + 150
+      ? Math.min(maxEnd, targetWindowMs)
+      : maxEnd;
+  const steadyMs = Math.max(50, steadyEnd - cutoff);
 
   let steadyBytes = 0;
   for (const c of valid) {
     const overlapStart = Math.max(c.startMs, cutoff);
-    const overlapEnd = Math.min(c.endMs, maxEnd);
+    const overlapEnd = Math.min(c.endMs, steadyEnd);
     if (overlapEnd <= overlapStart) continue;
     const ratio = (overlapEnd - overlapStart) / (c.endMs - c.startMs);
     steadyBytes += c.bytes * ratio;
@@ -199,8 +279,21 @@ export function computeUploadThroughputMbps(chunks: UploadChunkStat[], pingMs = 
   return roundSpeedMbps((steadyBytes * 8) / (steadyMs / 1000) / 1_000_000);
 }
 
-/** Plan de téléchargement multi-flux adapté au débit sondé. */
-export function chooseDownloadPlan(probeMbps: number): TransferPlan {
+/** Plan de téléchargement multi-flux adapté au débit sondé (Cloudflare Edge ou repli Vercel). */
+export function chooseDownloadPlan(probeMbps: number, highCapacity = false): TransferPlan {
+  if (highCapacity) {
+    if (!Number.isFinite(probeMbps) || probeMbps < 10) {
+      return { streams: 2, chunkKb: 2048, targetMs: 3500 };
+    }
+    if (probeMbps < 50) {
+      return { streams: 3, chunkKb: 8192, targetMs: 3500 };
+    }
+    if (probeMbps < 150) {
+      return { streams: 4, chunkKb: 16384, targetMs: 3500 };
+    }
+    return { streams: 4, chunkKb: 25600, targetMs: 3500 };
+  }
+
   if (!Number.isFinite(probeMbps) || probeMbps < 5) {
     return { streams: 2, chunkKb: 1024, targetMs: 3500 };
   }
@@ -215,9 +308,23 @@ export function chooseDownloadPlan(probeMbps: number): TransferPlan {
 
 /**
  * Plan d'envoi multi-flux adapté au débit sondé.
- * Chaque bloc reste <= 2048 Ko pour ne jamais buter sur le plafond serveur.
+ * En mode repli Vercel (`highCapacity = false`), chaque bloc reste <= 2048 Ko.
+ * En mode Cloudflare Edge (`highCapacity = true`), monte jusqu'à 8 Mo par flux.
  */
-export function chooseUploadPlan(probeMbps: number): TransferPlan {
+export function chooseUploadPlan(probeMbps: number, highCapacity = false): TransferPlan {
+  if (highCapacity) {
+    if (!Number.isFinite(probeMbps) || probeMbps < 5) {
+      return { streams: 2, chunkKb: 256, targetMs: 3500 };
+    }
+    if (probeMbps < 25) {
+      return { streams: 3, chunkKb: 1024, targetMs: 3500 };
+    }
+    if (probeMbps < 100) {
+      return { streams: 4, chunkKb: 4096, targetMs: 3500 };
+    }
+    return { streams: 4, chunkKb: 8192, targetMs: 3500 };
+  }
+
   if (!Number.isFinite(probeMbps) || probeMbps < 5) {
     return { streams: 2, chunkKb: 256, targetMs: 3500 };
   }

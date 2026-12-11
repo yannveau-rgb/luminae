@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { clientIp, enforce, WIDGET_RULES } from '@/lib/rate-limit';
 
 export const runtime = 'edge';
+export const preferredRegion = ['cdg1'];
 export const dynamic = 'force-dynamic';
 
 /**

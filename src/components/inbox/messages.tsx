@@ -143,6 +143,7 @@ export function MessageRow({
       const jitterMatch = /Gigue\s*:\s*([0-9.,]+)\s*ms/i.exec(rawContent);
       const lossMatch = /Perte\s*:\s*([0-9.,]+)\s*%/i.exec(rawContent);
       const netMatch = /Réseau\s*:\s*([^\n·]+)/i.exec(rawContent);
+      const serverMatch = /Serveur\s*:\s*([^\n·]+)/i.exec(rawContent);
 
       const verdict = (verdictMatch?.[1] ?? 'Mesuré').trim();
       const down = downMatch ? Number(downMatch[1].replace(',', '.')) : null;
@@ -163,6 +164,7 @@ export function MessageRow({
                   <p className="text-xs font-bold text-ink">Test de débit internet</p>
                   <p className="text-[11px] text-ink-500">
                     {netMatch ? `${netMatch[1].trim()} · ` : ''}
+                    {serverMatch ? `${serverMatch[1].trim()} · ` : ''}
                     {formatTime(m.created_at)}
                   </p>
                 </div>

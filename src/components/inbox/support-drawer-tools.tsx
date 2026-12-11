@@ -465,6 +465,9 @@ export function SupportDrawerTools({
 
         <form onSubmit={sendQuickAssist} className="space-y-1.5 border-t border-mist-200 pt-2">
           <p className="text-2xs font-medium text-ink-600">Assistance rapide Windows (code 6 car.)</p>
+          <p className="text-[10px] leading-snug text-ink-400">
+            Le visiteur devra confirmer explicitement qu’il vous autorise à prendre la main sur son PC avant de voir le code.
+          </p>
           <div className="flex gap-1.5">
             <input
               type="text"
