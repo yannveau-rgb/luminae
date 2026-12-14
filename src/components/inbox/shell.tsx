@@ -19,27 +19,38 @@ import {
   SegmentFilters,
   SelectionBar,
   type FilterSegment,
+  type ListTab,
   type ProfileFilter
 } from './list';
 import { normalizeProfileKey } from '@/lib/profiles';
 import { CannedPanel } from './canned-panel';
+import { FloatingAlertsStack, type FloatingAlert } from './floating-alerts';
 import { AdminWorkspace } from '@/components/admin/workspace';
 import { WorkspaceSidebar } from '@/components/workspace-sidebar';
 import { CommandBar } from '@/components/command-bar';
-import { PwaInstallBanner } from '@/components/pwa-install-banner';
+import { PwaInstallBanner, PwaInstallButton } from '@/components/pwa-install-banner';
 import { Icon } from '@/components/icons';
-import { resolveTab, type AdminTabKey, type NavKey } from '@/lib/navigation';
+import { resolveTab, tabMeta, type AdminTabKey, type NavKey } from '@/lib/navigation';
 import {
   getNotificationPermission,
+  isIosDevice,
+  isStandalonePwa,
   notificationSupported,
   playNotificationSound,
   registerNotificationServiceWorker,
   requestNotificationPermission,
-  showBrowserNotification
+  setAppBadgeCount,
+  showBrowserNotification,
+  syncPushSubscription
 } from '@/lib/browser-notify';
 
 export interface InboxItem {
   id: string;
+  brand_id?: string | null;
+  brand_name?: string | null;
+  brand_color?: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
   ticket_number?: number | null;
   status: ConversationStatus;
   priority?: ConversationPriority;
@@ -55,7 +66,7 @@ export interface InboxItem {
   unread_count: number;
   escalated_at: string | null;
   updated_at: string;
-  last_message: { sender: string; content: string; created_at: string } | null;
+  last_message: { sender: string; agent_id?: string | null; agent_name?: string | null; content: string; created_at: string } | null;
 }
 
 
@@ -83,17 +94,8 @@ export function InboxShell({
     resolveTab(queryTab) ??
     (initialView === 'inbox' ? 'inbox' : (resolveTab(initialView) ?? 'overview'));
   const currentView: NavKey = isAdmin ? resolvedTab : 'inbox';
-  // Persistance du repli de la sidebar (repliée par défaut pour les conseillers non-admin).
-  const [railCollapsed, setRailCollapsed] = useState<boolean>(() => {
-    if (typeof window !== 'undefined') {
-      try {
-        const saved = localStorage.getItem('luminae:rail-collapsed');
-        if (saved === '1') return true;
-        if (saved === '0') return false;
-      } catch {}
-    }
-    return !isAdmin;
-  });
+  // Persistance du repli de la sidebar (initialisation déterministe SSR, hydratée après montage pour éviter React #418).
+  const [railCollapsed, setRailCollapsed] = useState<boolean>(!isAdmin);
   const [darkMode, setDarkMode] = useState<boolean>(false);
   const [commandOpen, setCommandOpen] = useState<boolean>(false);
 
@@ -120,7 +122,7 @@ export function InboxShell({
     });
   }, []);
 
-  // Restaure le thème Lumen Nocturne et écoute les raccourcis globaux Cmd/Ctrl+B et Cmd/Ctrl+K.
+  // Restaure le thème Lumen Nocturne, l'état de la barre latérale et les raccourcis Cmd/Ctrl+B et Cmd/Ctrl+K.
   useEffect(() => {
     try {
       const savedTheme = localStorage.getItem('luminae:theme');
@@ -128,6 +130,14 @@ export function InboxShell({
       if (isDark) {
         document.documentElement.classList.add('dark');
         setDarkMode(true);
+      }
+      const savedRail = localStorage.getItem('luminae:rail-collapsed');
+      if (savedRail === '1') setRailCollapsed(true);
+      else if (savedRail === '0') setRailCollapsed(false);
+      const rawViews = localStorage.getItem('luminae:inbox-views');
+      if (rawViews) {
+        const parsed = JSON.parse(rawViews);
+        if (Array.isArray(parsed)) setSavedViews(parsed);
       }
     } catch {}
     const onGlobalKey = (e: KeyboardEvent) => {
@@ -160,7 +170,12 @@ export function InboxShell({
   }, []);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
 
-  const [tab, setTab] = useState<'open' | 'resolved'>('open');
+  const [tab, setTab] = useState<'open' | 'snoozed' | 'resolved'>('open');
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  useEffect(() => {
+    const id = setInterval(() => setNowMs(Date.now()), 30000);
+    return () => clearInterval(id);
+  }, []);
   const [segment, setSegment] = useState<FilterSegment>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [items, setItems] = useState<InboxItem[]>([]);
@@ -172,19 +187,15 @@ export function InboxShell({
   const [loadError, setLoadError] = useState(false);
   const [inboxRealtimeOk, setInboxRealtimeOk] = useState(false);
   const [profileFilter, setProfileFilter] = useState<ProfileFilter>('all');
+  const [brandFilter, setBrandFilter] = useState<string>('all');
+  const [botFilter, setBotFilter] = useState<string>('all');
+  const [inboxBrands, setInboxBrands] = useState<Array<{ id: string; name: string; primary_color: string }>>([]);
+  const [inboxBots, setInboxBots] = useState<Array<{ id: string; brand_id: string; name: string; display_name: string }>>([]);
   const [quickView, setQuickView] = useState<'all' | 'urgent' | 'email' | 'snoozed'>('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
   const [savedViews, setSavedViews] = useState<
     Array<{ id: string; name: string; segment: FilterSegment; profile: ProfileFilter; quickView: 'all' | 'urgent' | 'email' | 'snoozed'; q: string }>
-  >(() => {
-    if (typeof window === 'undefined') return [];
-    try {
-      const raw = localStorage.getItem('luminae:inbox-views');
-      return raw ? JSON.parse(raw) : [];
-    } catch {
-      return [];
-    }
-  });
+  >([]);
 
   const [newViewOpen, setNewViewOpen] = useState(false);
   const [newViewName, setNewViewName] = useState('');
@@ -216,6 +227,85 @@ export function InboxShell({
   const [notifOpen, setNotifOpen] = useState(false);
   const [cannedOpen, setCannedOpen] = useState(false);
   const [browserPermission, setBrowserPermission] = useState<NotificationPermission | null>(null);
+  const [floatingAlerts, setFloatingAlerts] = useState<FloatingAlert[]>([]);
+  const [realtimeEpoch, setRealtimeEpoch] = useState(0);
+  const prevOpenSnapshotRef = useRef<Map<string, { lastAt: string; unread: number }> | null>(null);
+  const hasLoadedOpenOnceRef = useRef<boolean>(false);
+  const alertTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const lastAlertedByConvRef = useRef<Map<string, number>>(new Map());
+  const realtimeHealthyRef = useRef<{ inbox: boolean; perso: boolean }>({ inbox: false, perso: false });
+  const lastInboxLoadAtRef = useRef<number>(0);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  const currentViewRef = useRef<NavKey>(currentView);
+  const tabRef = useRef<ListTab>(tab);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+    currentViewRef.current = currentView;
+    tabRef.current = tab;
+  }, [selectedId, currentView, tab]);
+
+  const dismissFloatingAlert = useCallback((key: string) => {
+    const timer = alertTimersRef.current.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      alertTimersRef.current.delete(key);
+    }
+    setFloatingAlerts((prev) => prev.filter((a) => a.key !== key));
+  }, []);
+
+  const scheduleAlertDismiss = useCallback(
+    (key: string, delayMs = 9000) => {
+      const existing = alertTimersRef.current.get(key);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        alertTimersRef.current.delete(key);
+        setFloatingAlerts((prev) => prev.filter((a) => a.key !== key));
+      }, delayMs);
+      alertTimersRef.current.set(key, timer);
+    },
+    []
+  );
+
+  const pauseAlertDismiss = useCallback((key: string) => {
+    const existing = alertTimersRef.current.get(key);
+    if (existing) {
+      clearTimeout(existing);
+      alertTimersRef.current.delete(key);
+    }
+  }, []);
+
+  const pushFloatingAlert = useCallback(
+    (alert: FloatingAlert) => {
+      setFloatingAlerts((prev) => {
+        const match = prev.find((a) =>
+          alert.conversationId ? a.conversationId === alert.conversationId : a.key === alert.key
+        );
+        // Si une notification serveur (`notifId`) vient d'arriver pour cette conversation,
+        // on enrichit sa marque sans écraser son intitulé (escalade / mention / assignation).
+        if (match && match.notifId && !alert.notifId && alert.at - match.at < 2500) {
+          scheduleAlertDismiss(match.key);
+          return prev.map((a) =>
+            a.key === match.key ? { ...a, subtitle: a.subtitle || alert.subtitle } : a
+          );
+        }
+
+        const rest = prev.filter((a) =>
+          alert.conversationId ? a.conversationId !== alert.conversationId : a.key !== alert.key
+        );
+        const next = [alert, ...rest].slice(0, 3);
+        const keepKeys = new Set(next.map((a) => a.key));
+        for (const [k, t] of alertTimersRef.current.entries()) {
+          if (!keepKeys.has(k)) {
+            clearTimeout(t);
+            alertTimersRef.current.delete(k);
+          }
+        }
+        return next;
+      });
+      scheduleAlertDismiss(alert.key);
+    },
+    [scheduleAlertDismiss]
+  );
   const agentNotifPrefsRef = useRef<{
     is_online: boolean;
     silent_mode: boolean;
@@ -278,9 +368,13 @@ export function InboxShell({
   useEffect(() => {
     const perm = getNotificationPermission();
     setBrowserPermission(perm);
-    if (perm === 'granted') {
-      registerNotificationServiceWorker().catch(() => {});
-    }
+    registerNotificationServiceWorker()
+      .then(() => {
+        if (perm === 'granted') {
+          return syncPushSubscription();
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Échap ferme le tiroir de navigation et le centre de notifications.
@@ -311,6 +405,9 @@ export function InboxShell({
   async function enableBrowserNotifications() {
     const perm = await requestNotificationPermission();
     setBrowserPermission(perm);
+    if (perm === 'granted') {
+      await syncPushSubscription().catch(() => {});
+    }
   }
 
   const load = useCallback(async (resolved: boolean) => {
@@ -320,6 +417,8 @@ export function InboxShell({
       const r = await fetch(`/api/agent/inbox${wantResolved ? '?resolved=1' : ''}`, { cache: 'no-store' });
       if (!r.ok) return null;
       const j = await r.json();
+      if (Array.isArray(j.brands)) setInboxBrands(j.brands);
+      if (Array.isArray(j.bots)) setInboxBots(j.bots);
       return (j.conversations ?? []) as InboxItem[];
     };
     try {
@@ -329,13 +428,19 @@ export function InboxShell({
       } else {
         setLoadError(false);
         setItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
-        if (!resolved) setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        if (!resolved) {
+          hasLoadedOpenOnceRef.current = true;
+          setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(next) ? prev : next));
+        }
       }
       if (resolved) {
         // Compteurs des ouvertes : rafraîchis à chaque rechargement de l'onglet
         // « Résolues » (déclenché par Realtime / filet de sécurité, pas en boucle).
         const open = await fetchList(false).catch(() => null);
-        if (open) setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(open) ? prev : open));
+        if (open) {
+          hasLoadedOpenOnceRef.current = true;
+          setOpenItems((prev) => (JSON.stringify(prev) === JSON.stringify(open) ? prev : open));
+        }
       }
     } catch (err) {
       console.error('[inbox] load error', err);
@@ -363,11 +468,69 @@ export function InboxShell({
     loadNotifs();
   }, [loadNotifs]);
 
-  // Temps réel : mises à jour de la boîte + notifications personnelles
+  // Pont Service Worker -> fenêtre ouverte : navigation directe et réveil instantané sur Push reçu.
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const msg = event.data as {
+        type?: string;
+        url?: string;
+        payload?: { title?: string; body?: string; conversationId?: string | null; tag?: string };
+      } | null;
+      if (msg?.type === 'LUMINAE_NAVIGATE' && typeof msg.url === 'string' && msg.url.startsWith('/')) {
+        router.push(msg.url);
+        return;
+      }
+      if (msg?.type === 'LUMINAE_PUSH_RECEIVED' && msg.payload) {
+        const p = msg.payload;
+        void load(tabRef.current === 'resolved');
+        void loadNotifs();
+        const prefs = agentNotifPrefsRef.current;
+        const viewingSame =
+          typeof document !== 'undefined' &&
+          document.visibilityState === 'visible' &&
+          currentViewRef.current === 'inbox' &&
+          Boolean(p.conversationId) &&
+          selectedIdRef.current === p.conversationId;
+        if (!prefs.silent_mode && (!prefs.mute_when_offline || prefs.is_online) && !viewingSame) {
+          pushFloatingAlert({
+            key: p.conversationId ? `conv:${p.conversationId}` : `push:${p.tag ?? Date.now()}`,
+            conversationId: p.conversationId ?? null,
+            eyebrow: 'Notification',
+            title: p.title || 'Luminae · Nouveau message',
+            preview: p.body || 'Nouvelle activité dans la boîte de réception.',
+            at: Date.now()
+          });
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, [router, load, loadNotifs, pushFloatingAlert]);
+
+  // Temps réel : mises à jour de la boîte + notifications personnelles + auto-reconnexion & rafraîchissement JWT
   useEffect(() => {
     let inbox: ReturnType<typeof supabase.channel> | null = null;
     let perso: ReturnType<typeof supabase.channel> | null = null;
+    let inboxDebounce: ReturnType<typeof setTimeout> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+
+    const {
+      data: { subscription: authSub }
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token && !disposed) {
+        void supabase.realtime.setAuth(session.access_token);
+      }
+    });
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!disposed) setRealtimeEpoch((n) => n + 1);
+      }, 2000);
+    };
 
     (async () => {
       const { data } = await supabase.auth.getSession();
@@ -376,24 +539,32 @@ export function InboxShell({
       await supabase.realtime.setAuth(accessToken);
       if (disposed) return;
 
-      // Debounce 1,5 s sur inbox:update : évite une tempête de 300+ requêtes simultanées
-      // lors d'un pic de charge (panne / afflux massif de visiteurs).
-      let inboxDebounce: ReturnType<typeof setTimeout> | null = null;
+      // Exécution immédiate si calme depuis 300 ms, sinon coalescence 120 ms pour éviter les rafales.
       const scheduleInboxReload = () => {
+        const now = Date.now();
+        if (now - lastInboxLoadAtRef.current >= 300 && !inboxDebounce) {
+          lastInboxLoadAtRef.current = now;
+          if (!disposed) void load(tab === 'resolved');
+          return;
+        }
         if (inboxDebounce) clearTimeout(inboxDebounce);
         inboxDebounce = setTimeout(() => {
           inboxDebounce = null;
-          if (!disposed) load(tab === 'resolved');
-        }, 1500);
+          lastInboxLoadAtRef.current = Date.now();
+          if (!disposed) void load(tab === 'resolved');
+        }, 120);
       };
-
-      // Anti-spam notifications : au plus 1 alerte sonore/navigateur toutes les 5 s.
-      let lastNotifAlertAt = 0;
 
       // Canaux privés : voir `src/lib/broadcast.ts`.
       inbox = supabase.channel('inbox:all', { config: { private: true } });
       inbox.on('broadcast', { event: 'inbox:update' }, scheduleInboxReload).subscribe((st) => {
-        if (!disposed) setInboxRealtimeOk(st === 'SUBSCRIBED');
+        if (disposed) return;
+        const ok = st === 'SUBSCRIBED';
+        realtimeHealthyRef.current.inbox = ok;
+        setInboxRealtimeOk(ok && realtimeHealthyRef.current.perso);
+        if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+          scheduleReconnect();
+        }
       });
 
       perso = supabase.channel(`agent:${agent.id}`, { config: { private: true } });
@@ -403,15 +574,47 @@ export function InboxShell({
           const prefs = agentNotifPrefsRef.current;
           if (prefs.silent_mode) return;
           if (prefs.mute_when_offline && !prefs.is_online) return;
+
           const now = Date.now();
-          if (now - lastNotifAlertAt >= 5000) {
-            lastNotifAlertAt = now;
-            if (prefs.sound) playNotificationSound();
-            if (prefs.browser) {
-              showBrowserNotification({
+          const convKey = payload.conversation_id ?? payload.id;
+          const prevConvAlert = lastAlertedByConvRef.current.get(convKey) ?? 0;
+          const viewingSameConv =
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible' &&
+            currentViewRef.current === 'inbox' &&
+            Boolean(payload.conversation_id) &&
+            selectedIdRef.current === payload.conversation_id;
+
+          if (!viewingSameConv) {
+            pushFloatingAlert({
+              key: payload.conversation_id ? `conv:${payload.conversation_id}` : `notif:${payload.id}`,
+              conversationId: payload.conversation_id ?? null,
+              notifId: payload.id,
+              eyebrow:
+                payload.type === 'assigned'
+                  ? 'Assignation'
+                  : payload.type === 'mention'
+                    ? 'Mention'
+                    : payload.type === 'new_message'
+                      ? 'Nouveau message'
+                      : 'Notification',
+              title: payload.title,
+              preview: payload.body || 'Nouvelle activité dans la boîte de réception.',
+              at: now
+            });
+          }
+
+          if (now - prevConvAlert >= 1500) {
+            lastAlertedByConvRef.current.set(convKey, now);
+            if (prefs.sound && !viewingSameConv) {
+              playNotificationSound();
+            }
+            if (prefs.browser && !viewingSameConv) {
+              void showBrowserNotification({
                 title: payload.title,
                 body: payload.body,
                 url: payload.conversation_id ? `/inbox/${payload.conversation_id}` : '/inbox',
+                tag: payload.conversation_id ? `luminae-conv-${payload.conversation_id}` : `luminae-notif-${payload.id}`,
                 onClick: () => {
                   if (payload.conversation_id) {
                     router.push(`/inbox/${payload.conversation_id}`);
@@ -421,21 +624,28 @@ export function InboxShell({
             }
           }
         })
-        .subscribe();
-
-      return () => {
-        if (inboxDebounce) clearTimeout(inboxDebounce);
-      };
+        .subscribe((st) => {
+          if (disposed) return;
+          const ok = st === 'SUBSCRIBED';
+          realtimeHealthyRef.current.perso = ok;
+          setInboxRealtimeOk(ok && realtimeHealthyRef.current.inbox);
+          if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+            scheduleReconnect();
+          }
+        });
     })();
 
     return () => {
       disposed = true;
+      authSub.unsubscribe();
+      if (inboxDebounce) clearTimeout(inboxDebounce);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (inbox) supabase.removeChannel(inbox);
       if (perso) supabase.removeChannel(perso);
     };
-  }, [supabase, agent.id, tab, load, router]);
+  }, [supabase, agent.id, tab, load, router, pushFloatingAlert, realtimeEpoch]);
 
-  // Filet de sécurité adaptatif : 15 s si Realtime indisponible, 60 s seulement en mode nominal + resync au retour sur l'onglet
+  // Filet de sécurité adaptatif : 15 s si Realtime indisponible, 60 s seulement en mode nominal + resync au retour / reconnexion réseau
   useEffect(() => {
     const ms = inboxRealtimeOk ? 60_000 : 15_000;
     const id = setInterval(() => {
@@ -443,18 +653,29 @@ export function InboxShell({
       load(tab === 'resolved');
       loadNotifs();
     }, ms);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        load(tab === 'resolved');
-        loadNotifs();
+    const onWake = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      load(tab === 'resolved');
+      loadNotifs();
+      void supabase.auth.getSession().then(({ data }) => {
+        const tok = data.session?.access_token;
+        if (tok) void supabase.realtime.setAuth(tok);
+        if (!realtimeHealthyRef.current.inbox || !realtimeHealthyRef.current.perso) {
+          setRealtimeEpoch((n) => n + 1);
+        }
+      });
+      if (getNotificationPermission() === 'granted') {
+        void syncPushSubscription().catch(() => {});
       }
     };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
     return () => {
       clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
     };
-  }, [inboxRealtimeOk, load, loadNotifs, tab]);
+  }, [inboxRealtimeOk, load, loadNotifs, tab, supabase]);
 
   async function logout() {
     await supabase.auth.signOut();
@@ -486,12 +707,16 @@ export function InboxShell({
   // Filtrage intelligent en mémoire
   const filteredItems = useMemo(() => {
     let list = items;
+    const isActiveSnooze = (c: InboxItem) =>
+      Boolean(c.snoozed_until && new Date(c.snoozed_until).getTime() > nowMs);
 
     // Filtre par onglet et segment
     if (tab === 'resolved') {
       list = list.filter((i) => i.status === 'resolved');
+    } else if (tab === 'snoozed') {
+      list = list.filter((i) => i.status !== 'resolved' && isActiveSnooze(i));
     } else {
-      list = list.filter((i) => i.status !== 'resolved');
+      list = list.filter((i) => i.status !== 'resolved' && !isActiveSnooze(i));
       if (segment === 'mine') {
         list = list.filter((i) => i.assigned_agent_id === agent.id);
       } else if (segment === 'waiting') {
@@ -526,21 +751,26 @@ export function InboxShell({
       });
     }
 
-    // Tri prioritaire sur les dossiers ouverts : P1 Urgent en tête, dossiers en attente (Snooze) en bas
+    // Tri prioritaire sur les dossiers à traiter : P1 Urgent en tête ; sur En pause : prochaine échéance en tête
     if (tab === 'open') {
-      const nowMs = Date.now();
       const score = (i: InboxItem) => {
-        const snoozed = i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs;
-        if (snoozed) return -1;
         if (i.priority === 'urgent') return 2;
         if (i.priority === 'low') return 0;
         return 1;
       };
       list = [...list].sort((a, b) => score(b) - score(a) || b.updated_at.localeCompare(a.updated_at));
+    } else if (tab === 'snoozed') {
+      list = [...list].sort((a, b) => (a.snoozed_until ?? '').localeCompare(b.snoozed_until ?? ''));
     }
 
     if (profileFilter !== 'all') {
       list = list.filter((c) => normalizeProfileKey(c.visitor_profile) === profileFilter);
+    }
+
+    if (botFilter !== 'all') {
+      list = list.filter((c) => c.bot_id === botFilter);
+    } else if (brandFilter !== 'all') {
+      list = list.filter((c) => c.brand_id === brandFilter);
     }
 
     if (quickView === 'urgent') {
@@ -552,12 +782,11 @@ export function InboxShell({
           (Array.isArray(c.tags) && c.tags.includes('email'))
       );
     } else if (quickView === 'snoozed') {
-      const nowMs = Date.now();
-      list = list.filter((c) => Boolean(c.snoozed_until && new Date(c.snoozed_until).getTime() > nowMs));
+      list = list.filter((c) => isActiveSnooze(c));
     }
 
     return list;
-  }, [items, tab, segment, searchQuery, agent.id, profileFilter, quickView]);
+  }, [items, tab, segment, searchQuery, agent.id, profileFilter, brandFilter, botFilter, quickView, nowMs]);
 
   function toggleSelect(id: string) {
     setSelectedIds((prev) =>
@@ -598,17 +827,124 @@ export function InboxShell({
     }
   }
 
-  // Compteurs pour chaque segment (uniquement sur les dossiers ouverts)
+  // Compteurs pour chaque segment (uniquement sur les dossiers actifs, hors pause)
   const counts = useMemo(() => {
-    const open = openItems.filter((i) => i.status !== 'resolved');
+    const activeOpen = openItems.filter(
+      (i) => i.status !== 'resolved' && !(i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs)
+    );
+    const snoozed = openItems.filter(
+      (i) => i.status !== 'resolved' && Boolean(i.snoozed_until && new Date(i.snoozed_until).getTime() > nowMs)
+    ).length;
+    const actionable = activeOpen.filter(
+      (i) =>
+        i.status === 'waiting' ||
+        (i.unread_count || 0) > 0 ||
+        (i.status === 'assigned' && i.last_message?.sender === 'visitor')
+    ).length;
     return {
-      all: open.length,
-      mine: open.filter((i) => i.assigned_agent_id === agent.id).length,
-      waiting: open.filter((i) => i.status === 'waiting').length,
-      bot: open.filter((i) => i.status === 'bot').length,
-      unreadTotal: open.reduce((acc, i) => acc + (i.unread_count || 0), 0)
+      all: activeOpen.length,
+      mine: activeOpen.filter((i) => i.assigned_agent_id === agent.id).length,
+      waiting: activeOpen.filter((i) => i.status === 'waiting').length,
+      bot: activeOpen.filter((i) => i.status === 'bot').length,
+      snoozed,
+      actionable,
+      unreadTotal: activeOpen.reduce((acc, i) => acc + (i.unread_count || 0), 0)
     };
-  }, [openItems, agent.id]);
+  }, [openItems, agent.id, nowMs]);
+
+  // Indicateur dans le titre de l'onglet navigateur et pastille sur l'icône PWA
+  useEffect(() => {
+    setAppBadgeCount(counts.actionable);
+    if (typeof document === 'undefined') return;
+    document.title =
+      counts.actionable > 0
+        ? `(${counts.actionable}) Luminae — Support client`
+        : 'Luminae — Support client IA, chatbot et Copilot';
+  }, [counts.actionable]);
+
+  // Détection temps réel d'un nouveau message visiteur hors de la conversation active → alerte visuelle
+  useEffect(() => {
+    if (!hasLoadedOpenOnceRef.current) return;
+
+    const currentMap = new Map<string, { lastAt: string; unread: number }>();
+    for (const item of openItems) {
+      currentMap.set(item.id, {
+        lastAt: item.last_message?.created_at ?? item.updated_at,
+        unread: item.unread_count || 0
+      });
+    }
+
+    const prevMap = prevOpenSnapshotRef.current;
+    prevOpenSnapshotRef.current = currentMap;
+    if (!prevMap) return;
+
+    const candidates = openItems
+      .filter((i) => {
+        if (i.status === 'resolved' || i.status === 'bot') return false;
+        if (i.snoozed_until && new Date(i.snoozed_until).getTime() > Date.now()) return false;
+        if (i.last_message?.sender !== 'visitor') return false;
+        if (currentView === 'inbox' && selectedId === i.id) return false;
+        const prev = prevMap.get(i.id);
+        const curLastAt = i.last_message?.created_at ?? i.updated_at;
+        if (!prev) return true;
+        return curLastAt !== prev.lastAt || (i.unread_count || 0) > prev.unread;
+      })
+      .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+
+    if (candidates.length === 0) return;
+    const prefs = agentNotifPrefsRef.current;
+    const now = Date.now();
+    if (!prefs.silent_mode && (!prefs.mute_when_offline || prefs.is_online)) {
+      for (const item of candidates.slice(0, 3).reverse()) {
+        pushFloatingAlert({
+          key: `conv:${item.id}`,
+          conversationId: item.id,
+          eyebrow: 'Nouveau message',
+          title: item.visitor_name || 'Visiteur anonyme',
+          subtitle: item.brand_name || null,
+          preview: item.last_message?.content || 'Nouveau message reçu',
+          at: now
+        });
+      }
+    }
+
+    const latest = candidates[0];
+    const lastForConv = lastAlertedByConvRef.current.get(latest.id) ?? 0;
+    if (
+      !prefs.silent_mode &&
+      prefs.sound &&
+      (!prefs.mute_when_offline || prefs.is_online) &&
+      now - lastForConv >= 6000
+    ) {
+      lastAlertedByConvRef.current.set(latest.id, now);
+      playNotificationSound();
+    }
+  }, [openItems, currentView, selectedId, pushFloatingAlert]);
+
+  // Ferme automatiquement l'alerte si l'agent ouvre cette conversation
+  useEffect(() => {
+    if (currentView === 'inbox' && selectedId) {
+      const key = `conv:${selectedId}`;
+      const timer = alertTimersRef.current.get(key);
+      if (timer) {
+        clearTimeout(timer);
+        alertTimersRef.current.delete(key);
+      }
+      setFloatingAlerts((prev) =>
+        prev.some((a) => a.conversationId === selectedId)
+          ? prev.filter((a) => a.conversationId !== selectedId)
+          : prev
+      );
+    }
+  }, [currentView, selectedId]);
+
+  useEffect(() => {
+    const timers = alertTimersRef.current;
+    return () => {
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
+    };
+  }, []);
 
   // Raccourcis clavier (j/k et flèches pour changer de conversation)
   useEffect(() => {
@@ -660,7 +996,7 @@ export function InboxShell({
   }
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-mist-100">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-mist-100">
       {/* Backdrop Mobile Drawer */}
       {mobileMenuOpen && (
         <div
@@ -684,6 +1020,7 @@ export function InboxShell({
           collapsed={(isTablet ? !tabletExpanded : railCollapsed) && !mobileMenuOpen}
           waitingCount={counts.waiting}
           unreadCount={counts.unreadTotal}
+          actionableCount={counts.actionable}
           onNavigate={switchNav}
           onToggleCollapse={() => (isTablet ? setTabletExpanded((v) => !v) : toggleRail())}
           onClose={() => setMobileMenuOpen(false)}
@@ -703,7 +1040,7 @@ export function InboxShell({
             {/* ── Colonne Liste des conversations ─────────────────────────────────── */}
             <aside
               className={cn(
-                'flex w-full shrink-0 flex-col border-r border-mist-200 bg-white md:w-[280px] lg:w-[300px] xl:w-[320px]',
+                'flex w-full shrink-0 flex-col border-r border-mist-300/80 bg-mist-100 pt-[env(safe-area-inset-top)] md:w-[280px] md:pt-0 lg:w-[300px] xl:w-[320px]',
                 selectedId ? 'hidden md:flex' : 'flex'
               )}
             >
@@ -711,7 +1048,7 @@ export function InboxShell({
               <PwaInstallBanner />
 
               {/* En-tête : titre, réponses rapides, notifications */}
-              <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 px-3">
+              <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-300/70 bg-mist-50/90 px-3 backdrop-blur-md">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <button
                     type="button"
@@ -731,6 +1068,7 @@ export function InboxShell({
                 </div>
 
                 <div className="flex items-center gap-0.5">
+                  <PwaInstallButton variant="header" />
                   <button
                     type="button"
                     onClick={() => setCannedOpen(true)}
@@ -759,11 +1097,15 @@ export function InboxShell({
 
                     {notifOpen && (
                       <>
-                        <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} aria-hidden />
+                        <div
+                          className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+                          onClick={() => setNotifOpen(false)}
+                          aria-hidden
+                        />
                         <div
                           role="dialog"
                           aria-label="Centre de notifications"
-                          className="absolute -right-2 top-11 z-50 w-80 max-w-[calc(100vw-24px)] animate-pop-in rounded-xl border border-mist-300/70 bg-white/95 p-2 shadow-pop backdrop-blur-xl"
+                          className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-xl border border-mist-300 bg-white p-2 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:-right-2 sm:top-11 sm:max-h-none sm:w-80 sm:overflow-visible"
                         >
                           <div className="flex items-center justify-between px-2 pb-2 pt-1">
                             <span className="text-xs font-semibold text-ink">Notifications</span>
@@ -773,16 +1115,24 @@ export function InboxShell({
                               </button>
                             )}
                           </div>
-                          {notificationSupported() && browserPermission === 'default' && (
+                          {isIosDevice() && !isStandalonePwa() ? (
+                            <p className="mb-1 rounded-lg bg-sun-50 px-3 py-2 text-2xs leading-relaxed text-sun-700">
+                              Sur iPhone, ajoutez Luminae à l’écran d’accueil (<strong>Partager → Sur l’écran d’accueil</strong>) pour recevoir les notifications.
+                            </p>
+                          ) : notificationSupported() && browserPermission === 'default' ? (
                             <button
                               type="button"
                               onClick={enableBrowserNotifications}
                               className="mb-1 flex w-full items-center gap-2 rounded-lg bg-lagoon-50 px-3 py-2 text-left text-xs font-medium text-lagoon-700 transition-colors hover:bg-lagoon-100"
                             >
                               <Icon name="bell" className="h-3.5 w-3.5" />
-                              Activer les notifications du navigateur
+                              Activer les alertes sur cet appareil
                             </button>
-                          )}
+                          ) : notificationSupported() && browserPermission === 'denied' ? (
+                            <p className="mb-1 rounded-lg bg-coral-50 px-3 py-2 text-2xs text-coral-600">
+                              Notifications bloquées dans les réglages du navigateur / téléphone.
+                            </p>
+                          ) : null}
                           {notifs.length === 0 ? (
                             <p className="px-2 py-6 text-center text-xs text-ink-500">Aucune notification.</p>
                           ) : (
@@ -810,7 +1160,7 @@ export function InboxShell({
               </header>
 
               {/* Recherche, état, filtres essentiels (secondaires repliés par défaut) */}
-              <div className="space-y-2 border-b border-mist-200 p-3">
+              <div className="space-y-2 border-b border-mist-300/70 bg-mist-50/75 p-3">
                 <div className="flex items-center gap-1.5">
                   <div className="min-w-0 flex-1">
                     <SearchField ref={searchRef} value={searchQuery} onChange={setSearchQuery} />
@@ -844,12 +1194,47 @@ export function InboxShell({
 
                 <ListTabs
                   tab={tab}
+                  snoozedCount={counts.snoozed}
                   onChange={(t) => {
                     setTab(t);
                     setSegment(t === 'open' ? 'all' : 'resolved');
                   }}
                 />
                 {tab === 'open' && <SegmentFilters segment={segment} counts={counts} onChange={setSegment} />}
+
+                {(inboxBrands.length > 1 || inboxBots.length > 1) && (
+                  <div className="grid grid-cols-2 gap-1.5">
+                    <select
+                      aria-label="Filtrer par marque"
+                      value={brandFilter}
+                      onChange={(e) => {
+                        setBrandFilter(e.target.value);
+                        setBotFilter('all');
+                      }}
+                      className="h-7 min-w-0 rounded-lg border border-mist-300/80 bg-mist-50 px-2 text-[11px] font-medium text-ink outline-none focus:border-lagoon-500"
+                    >
+                      <option value="all">Toutes marques</option>
+                      {inboxBrands.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      aria-label="Filtrer par assistant"
+                      value={botFilter}
+                      onChange={(e) => setBotFilter(e.target.value)}
+                      className="h-7 min-w-0 rounded-lg border border-mist-300/80 bg-mist-50 px-2 text-[11px] font-medium text-ink outline-none focus:border-lagoon-500"
+                    >
+                      <option value="all">Tous bots</option>
+                      {(brandFilter === 'all' ? inboxBots : inboxBots.filter((bt) => bt.brand_id === brandFilter)).map((bt) => (
+                        <option key={bt.id} value={bt.id}>
+                          {bt.display_name || bt.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
 
                 {/* Résumé discret si un filtre secondaire est actif alors que le tiroir est replié */}
                 {!filtersOpen && (profileFilter !== 'all' || quickView !== 'all') && (
@@ -870,10 +1255,16 @@ export function InboxShell({
                         onClick={() => setQuickView('all')}
                         className="inline-flex items-center gap-1 rounded-full bg-ink-900 px-2 py-0.5 text-[10px] font-semibold text-white"
                       >
-                        <span>
-                          {quickView === 'urgent' ? '🔥 Urgences P1' : quickView === 'email' ? '✉️ E-mails' : '😴 En pause'}
+                        <span className="inline-flex items-center gap-1">
+                          <Icon
+                            name={quickView === 'urgent' ? 'flame' : quickView === 'email' ? 'mail' : 'pause'}
+                            className="h-3 w-3"
+                          />
+                          <span>
+                            {quickView === 'urgent' ? 'Urgences P1' : quickView === 'email' ? 'E-mails' : 'En pause'}
+                          </span>
                         </span>
-                        <span>×</span>
+                        <Icon name="close" className="h-2.5 w-2.5" />
                       </button>
                     )}
                   </div>
@@ -886,24 +1277,24 @@ export function InboxShell({
                     <div className="flex flex-wrap items-center gap-1">
                       {(
                         [
-                          ['all', 'Toutes vues'],
-                          ['urgent', '🔥 Urgences P1'],
-                          ['email', '✉️ E-mails'],
-                          ['snoozed', '😴 En pause']
+                          ['all', 'Toutes vues', null],
+                          ['urgent', 'Urgences P1', 'flame'],
+                          ['email', 'E-mails', 'mail']
                         ] as const
-                      ).map(([vk, lbl]) => (
+                      ).map(([vk, lbl, iconName]) => (
                         <button
                           key={vk}
                           type="button"
                           onClick={() => setQuickView(vk)}
                           className={cn(
-                            'rounded-md border px-2 py-1 text-[10px] font-medium transition',
+                            'inline-flex items-center gap-1 rounded-md border px-2 py-1 text-[10px] font-medium transition',
                             quickView === vk
                               ? 'border-ink-900 bg-ink-900 text-white'
                               : 'border-mist-200 bg-white text-ink-600 hover:border-mist-300'
                           )}
                         >
-                          {lbl}
+                          {iconName && <Icon name={iconName} className="h-3 w-3" />}
+                          <span>{lbl}</span>
                         </button>
                       ))}
                       {savedViews.map((sv) => (
@@ -919,9 +1310,10 @@ export function InboxShell({
                               setQuickView(sv.quickView);
                               setSearchQuery(sv.q);
                             }}
-                            className="hover:underline"
+                            className="inline-flex items-center gap-1 hover:underline"
                           >
-                            ★ {sv.name}
+                            <Icon name="star" className="h-2.5 w-2.5" />
+                            <span>{sv.name}</span>
                           </button>
                           <button
                             type="button"
@@ -929,7 +1321,7 @@ export function InboxShell({
                             aria-label={`Supprimer la vue ${sv.name}`}
                             className="ml-0.5 text-lagoon-600 hover:text-coral-600"
                           >
-                            ×
+                            <Icon name="close" className="h-2.5 w-2.5" />
                           </button>
                         </span>
                       ))}
@@ -947,7 +1339,7 @@ export function InboxShell({
                           />
                           <button
                             type="submit"
-                            className="h-6 rounded-md bg-lagoon-600 px-2 text-2xs font-semibold text-white hover:bg-lagoon-500"
+                            className="h-6 rounded-md bg-lagoon-600 px-2 text-2xs font-semibold text-white hover:bg-lagoon-700"
                           >
                             OK
                           </button>
@@ -957,9 +1349,10 @@ export function InboxShell({
                               setNewViewOpen(false);
                               setNewViewName('');
                             }}
-                            className="h-6 rounded-md border border-mist-300 bg-white px-1.5 text-2xs text-ink-500 hover:bg-mist-50"
+                            aria-label="Annuler"
+                            className="flex h-6 w-6 items-center justify-center rounded-md border border-mist-300 bg-white text-2xs text-ink-500 hover:bg-mist-50"
                           >
-                            ✕
+                            <Icon name="close" className="h-3 w-3" />
                           </button>
                         </form>
                       ) : (
@@ -994,7 +1387,7 @@ export function InboxShell({
                 />
               )}
 
-              <ul className="flex-1 divide-y divide-mist-200/70 overflow-y-auto overscroll-contain" aria-label="Liste des conversations">
+              <ul className="flex-1 space-y-1.5 overflow-y-auto overscroll-contain py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" aria-label="Liste des conversations">
                 {loading && <ListSkeleton />}
 
                 {!loading && loadError && (
@@ -1018,6 +1411,8 @@ export function InboxShell({
                     onReset={() => {
                       setSearchQuery('');
                       setProfileFilter('all');
+                      setBrandFilter('all');
+                      setBotFilter('all');
                       setQuickView('all');
                       if (tab === 'open') setSegment('all');
                     }}
@@ -1029,6 +1424,7 @@ export function InboxShell({
                     <ConversationRow
                       key={it.id}
                       item={it}
+                      currentAgentId={agent.id}
                       active={selectedId === it.id}
                       checked={selectedIds.includes(it.id)}
                       showCheckbox={selectMode || selectedIds.length > 0}
@@ -1046,9 +1442,9 @@ export function InboxShell({
                   <BotOrb
                     size={56}
                     glow
-                    tone={counts.waiting + counts.unreadTotal > 0 ? 'alert' : 'emerald'}
-                    pulseKey={counts.waiting + counts.unreadTotal}
-                    speed={counts.waiting + counts.unreadTotal > 0 ? 1.35 : 1}
+                    tone={counts.actionable > 0 ? 'alert' : 'emerald'}
+                    pulseKey={counts.actionable}
+                    speed={counts.actionable > 0 ? 1.35 : 1}
                   />
                   <div>
                     <p className="font-display text-title font-semibold text-ink">Sélectionnez une conversation</p>
@@ -1081,28 +1477,30 @@ export function InboxShell({
           /* ── Espace d'administration : un seul rendu pour tous les écrans ────── */
           <main className="caustic-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
             {/* En-tête mobile collant : menu + retour direct aux conversations en 1 clic. */}
-            <div className="liquid-glass sticky top-0 z-10 flex items-center justify-between gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 py-2 md:hidden">
-              <div className="flex items-center gap-2">
+            <div className="liquid-glass sticky top-0 z-30 flex items-center justify-between gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+              <div className="flex min-w-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-mist"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-mist"
                   aria-label="Ouvrir le menu de navigation"
                 >
                   <Icon name="menu" className="h-4 w-4" />
                 </button>
-                <span className="font-display text-ui font-semibold text-ink">Luminae</span>
+                <span className="truncate font-display text-ui font-semibold text-ink">
+                  {tabMeta(currentView as AdminTabKey).label}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => switchNav('inbox')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-white/90 px-2.5 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:bg-mist-100 hover:text-ink"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-mist-300 bg-white/90 px-2.5 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:bg-mist-100 hover:text-ink"
               >
                 <Icon name="arrow-left" className="h-3.5 w-3.5" />
                 <span>Conversations</span>
-                {counts.waiting > 0 && (
-                  <span className="rounded-full bg-coral px-1.5 py-0.5 text-[10px] font-semibold text-white">
-                    {counts.waiting}
+                {counts.actionable > 0 && (
+                  <span className="rounded-full bg-coral-500 px-1.5 py-0.5 text-[10px] font-bold text-white tabular-nums">
+                    {counts.actionable}
                   </span>
                 )}
               </button>
@@ -1119,6 +1517,37 @@ export function InboxShell({
       </div>
 
       {cannedOpen && <CannedPanel agent={agent} variant="modal" onClose={() => setCannedOpen(false)} />}
+
+      <FloatingAlertsStack
+        alerts={floatingAlerts}
+        onOpen={(alert) => {
+          dismissFloatingAlert(alert.key);
+          if (alert.notifId) {
+            setNotifs((prev) => prev.filter((n) => n.id !== alert.notifId));
+            fetch('/api/agent/notifications', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: alert.notifId })
+            }).catch(() => {});
+          }
+          router.push(alert.conversationId ? `/inbox/${alert.conversationId}` : '/inbox');
+        }}
+        onDismiss={dismissFloatingAlert}
+        onPause={pauseAlertDismiss}
+        onResume={scheduleAlertDismiss}
+        onReplied={(conversationId, notifId) => {
+          dismissFloatingAlert(`conv:${conversationId}`);
+          if (notifId) {
+            setNotifs((prev) => prev.filter((n) => n.id !== notifId));
+            fetch('/api/agent/notifications', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: notifId })
+            }).catch(() => {});
+          }
+          void load(tab === 'resolved');
+        }}
+      />
 
       <CommandBar
         open={commandOpen}

@@ -336,3 +336,182 @@ export function agentPerformance(
     })
     .sort((x, y) => y.replies - x.replies || y.resolved - x.resolved);
 }
+
+/* ── Performance des workflows & ventilation multi-marques / multi-bots ───── */
+
+export interface WorkflowExecRow {
+  id?: string;
+  workflow_id: string | null;
+  workflow_name: string;
+  workflow_kind: string;
+  bot_id: string;
+  brand_id: string;
+  outcome: string;
+  actions_count: number;
+  executed_at: string;
+}
+
+export interface WorkflowSummaryItem {
+  workflowId: string | null;
+  name: string;
+  kind: string;
+  count: number;
+  errors: number;
+  successRate: number | null;
+  resolvedCount: number;
+  escalatedCount: number;
+  lastExecutedAt: string | null;
+}
+
+export interface WorkflowExecutionSummary {
+  total: number;
+  succeeded: number;
+  failed: number;
+  byWorkflow: WorkflowSummaryItem[];
+  daily: Array<{ date: string; count: number; errors: number }>;
+}
+
+/** Agrège les déclenchements de workflows sur une fenêtre (aucun taux fictif si 0 exécution). */
+export function summarizeWorkflowExecutions(
+  rows: WorkflowExecRow[],
+  w?: Window
+): WorkflowExecutionSummary {
+  const scoped = w ? rows.filter((r) => inWindow(r.executed_at, w)) : rows;
+  const total = scoped.length;
+  let failed = 0;
+  const wfMap = new Map<
+    string,
+    {
+      workflowId: string | null;
+      name: string;
+      kind: string;
+      count: number;
+      errors: number;
+      resolvedCount: number;
+      escalatedCount: number;
+      lastExecutedAt: string | null;
+    }
+  >();
+  const dayMap = new Map<string, { count: number; errors: number }>();
+
+  if (w) {
+    for (let t = w.from.getTime(); t < w.to.getTime(); t += 43200000) {
+      const k = parisDay(new Date(t));
+      if (!dayMap.has(k)) dayMap.set(k, { count: 0, errors: 0 });
+    }
+    const last = parisDay(new Date(w.to.getTime() - 1));
+    if (!dayMap.has(last)) dayMap.set(last, { count: 0, errors: 0 });
+  }
+
+  for (const r of scoped) {
+    const isErr = r.outcome === 'error';
+    if (isErr) failed++;
+
+    const key = r.workflow_id ?? `name:${r.workflow_name}`;
+    const cur = wfMap.get(key) ?? {
+      workflowId: r.workflow_id,
+      name: r.workflow_name,
+      kind: r.workflow_kind,
+      count: 0,
+      errors: 0,
+      resolvedCount: 0,
+      escalatedCount: 0,
+      lastExecutedAt: null
+    };
+    cur.count += 1;
+    if (isErr) cur.errors += 1;
+    if (r.outcome === 'resolved') cur.resolvedCount += 1;
+    if (r.outcome === 'escalated') cur.escalatedCount += 1;
+    if (!cur.lastExecutedAt || r.executed_at > cur.lastExecutedAt) {
+      cur.lastExecutedAt = r.executed_at;
+    }
+    wfMap.set(key, cur);
+
+    const day = parisDay(r.executed_at);
+    const d = dayMap.get(day) ?? { count: 0, errors: 0 };
+    d.count += 1;
+    if (isErr) d.errors += 1;
+    dayMap.set(day, d);
+  }
+
+  return {
+    total,
+    succeeded: total - failed,
+    failed,
+    byWorkflow: Array.from(wfMap.values())
+      .map((v) => ({
+        ...v,
+        successRate: v.count > 0 ? Math.round(((v.count - v.errors) / v.count) * 100) : null
+      }))
+      .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'fr')),
+    daily: Array.from(dayMap.entries())
+      .map(([date, v]) => ({ date, ...v }))
+      .sort((a, b) => a.date.localeCompare(b.date))
+  };
+}
+
+export interface ScopedMetricItem {
+  id: string;
+  brandId: string;
+  botId: string;
+  escalatedAt: string | null;
+  resolvedAt: string | null;
+  messagesCount: number;
+  workflowTriggers: number;
+}
+
+export interface AggregatedBreakdownRow {
+  key: string;
+  conversations: number;
+  messages: number;
+  resolved: number;
+  unresolved: number;
+  escalated: number;
+  botOnly: number;
+  resolutionRate: number | null;
+  botAutonomyRate: number | null;
+  workflowTriggers: number;
+}
+
+/**
+ * Agrégation strictement additive par marque ou par bot (`global === sum(brands)` et `brand === sum(bots)`).
+ */
+export function aggregateBreakdownByKey(
+  items: ScopedMetricItem[],
+  keyFn: (item: ScopedMetricItem) => string
+): AggregatedBreakdownRow[] {
+  const map = new Map<
+    string,
+    { conversations: number; messages: number; resolved: number; escalated: number; workflowTriggers: number }
+  >();
+
+  for (const it of items) {
+    const k = keyFn(it);
+    const cur = map.get(k) ?? { conversations: 0, messages: 0, resolved: 0, escalated: 0, workflowTriggers: 0 };
+    cur.conversations += 1;
+    cur.messages += it.messagesCount;
+    if (it.resolvedAt) cur.resolved += 1;
+    if (it.escalatedAt) cur.escalated += 1;
+    cur.workflowTriggers += it.workflowTriggers;
+    map.set(k, cur);
+  }
+
+  return Array.from(map.entries())
+    .map(([key, v]) => {
+      const unresolved = Math.max(0, v.conversations - v.resolved);
+      const botOnly = Math.max(0, v.conversations - v.escalated);
+      return {
+        key,
+        conversations: v.conversations,
+        messages: v.messages,
+        resolved: v.resolved,
+        unresolved,
+        escalated: v.escalated,
+        botOnly,
+        resolutionRate: v.conversations > 0 ? Math.round((v.resolved / v.conversations) * 100) : null,
+        botAutonomyRate: v.conversations > 0 ? Math.round((botOnly / v.conversations) * 100) : null,
+        workflowTriggers: v.workflowTriggers
+      };
+    })
+    .sort((a, b) => b.conversations - a.conversations || b.messages - a.messages);
+}

@@ -4,12 +4,17 @@
  * Rendu unique des écrans d'administration (hubs unifiés, zéro doublon).
  */
 
+import { useEffect } from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { PageChromeContext } from './page-chrome';
 import { PageHeader } from '@/components/ui';
 import { PanelBoundary } from '@/components/panel-boundary';
 import { OverviewPanel } from './overview';
+import { BrandsPanel } from './brands';
 import { AgentStudio } from './agent-studio';
 import { ArticlesPanel } from './articles';
+import { ParcoursHub } from './parcours-hub';
 import { TeamHub } from './team-hub';
 import { WidgetHub } from './widget-hub';
 import { IntegrationsPanel } from './integrations';
@@ -28,7 +33,7 @@ export function AdminWorkspace({
 }: {
   tab: AdminTabKey;
   /**
-   * Clé brute de l'URL. Les alias (`agent-test`, `workflows`) sont résolus vers
+   * Clé brute de l'URL. Les alias (`agent-test`) sont résolus vers
    * `bot` pour la navigation ; on la garde pour ouvrir le bon sous-onglet.
    */
   rawTab?: string | null;
@@ -41,12 +46,12 @@ export function AdminWorkspace({
 
   return (
     <PageChromeContext.Provider value={true}>
-      <div className="w-full px-4 py-5 sm:px-6 sm:py-6">
+      <div className="w-full px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 sm:px-6 sm:py-6">
         <div className={wide ? 'mx-auto w-full max-w-6xl' : 'mx-auto w-full max-w-3xl'}>
           <PageHeader eyebrow={group?.label ?? 'Pilotage'} title={meta.label} description={meta.description} />
           <div className="mt-5">
             <PanelBoundary key={rawTab ?? tab} onReset={() => onNavigate('overview')}>
-              <Panel tab={rawTab === 'agent-test' || rawTab === 'workflows' ? rawTab : tab} agent={agent} onNavigate={onNavigate} />
+              <Panel tab={rawTab === 'agent-test' ? 'agent-test' : tab} agent={agent} onNavigate={onNavigate} />
             </PanelBoundary>
           </div>
         </div>
@@ -64,18 +69,28 @@ function Panel({
   agent: Agent;
   onNavigate: (tab: AdminTabKey) => void;
 }) {
-  switch (tab) {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlBotId = searchParams?.get('botId') ?? undefined;
+  switch (tab as AdminTabKey | 'guide') {
     case 'overview':
     case 'health':
       return <OverviewPanel onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
+    case 'brands':
+      return (
+        <BrandsPanel
+          onOpenBot={(botId) => router.push(`/admin?tab=bot&botId=${encodeURIComponent(botId)}`)}
+          onOpenStats={(brandId) => router.push(`/admin?tab=stats&brandId=${encodeURIComponent(brandId)}`)}
+        />
+      );
     case 'bot':
       return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
     case 'agent-test':
       return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="test" />;
     case 'workflows':
-      return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="workflows" />;
+      return <ParcoursHub initialBotId={urlBotId} />;
     case 'kb':
-      return <ArticlesPanel />;
+      return <ArticlesPanel initialBotId={urlBotId} />;
     case 'canned':
       return <CannedPanel agent={agent} variant="inline" />;
     case 'contacts':
@@ -102,7 +117,24 @@ function Panel({
       return <StatsPanel />;
     case 'security':
       return <SecurityPanel />;
+    case 'guide':
+      return <GuideRedirect />;
     default:
       return null;
   }
+}
+
+function GuideRedirect() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace('/guide');
+  }, [router]);
+  return (
+    <div className="rounded-xl border border-mist-200 bg-white p-6 text-sm text-ink-600 shadow-card">
+      <p className="mb-3">Redirection vers le guide et les nouveautés…</p>
+      <Link href="/guide" className="font-semibold text-lagoon-700 hover:underline">
+        Ouvrir le guide et les nouveautés →
+      </Link>
+    </div>
+  );
 }

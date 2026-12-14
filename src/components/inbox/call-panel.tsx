@@ -3,8 +3,8 @@
 /**
  * Appel audio WebRTC + partage d'écran complet à la demande (côté conseiller).
  *
- * - Zéro prestataire tiers payant : WebRTC natif navigateur + STUN publics +
- *   signalisation sécurisée via le canal privé Supabase `conv:{id}`.
+ * - WebRTC natif navigateur + STUN publics + TURN éventuel à identifiants
+ *   éphémères (/api/agent/turn) ; signalisation sécurisée via le canal privé Supabase `conv:{id}`.
  * - Micro acquis uniquement à la demande, libéré immédiatement au raccrochage ou
  *   au changement de conversation.
  * - Partage d'écran déclenché uniquement sur accord explicite du visiteur.
@@ -13,9 +13,27 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
-import { formatCallDuration, RTC_CONFIG, type SerializedIceCandidate, type SerializedSdp } from '@/lib/webrtc';
+import {
+  agentMessageForReason,
+  fetchRtcConfig,
+  formatCallDuration,
+  measureCallQuality,
+  watchConnection,
+  type CallQuality,
+  type CallReason,
+  type QualitySample,
+  type SerializedIceCandidate,
+  type SerializedSdp
+} from '@/lib/webrtc';
 
 export type CallStatus = 'idle' | 'ringing' | 'connecting' | 'connected';
+
+/** Délais (ms) : sonnerie, établissement de la connexion après acceptation, réponse à une demande d'écran. */
+const RING_TIMEOUT_MS = 45000;
+// Couvre aussi le choix dans le sélecteur natif : `accept` ne part qu'après getDisplayMedia.
+const SCREEN_ONLY_RING_TIMEOUT_MS = 60000;
+const CONNECT_TIMEOUT_MS = 20000;
+const SCREEN_REQUEST_TIMEOUT_MS = 30000;
 
 export interface AgentCallController {
   status: CallStatus;
@@ -24,6 +42,10 @@ export interface AgentCallController {
   muted: boolean;
   durationSec: number;
   screenRequested: boolean;
+  /** Connexion momentanément instable (reprise ICE en cours). */
+  unstable: boolean;
+  /** Qualité mesurée toutes les 2 s pendant l'appel (null tant qu'inconnue). */
+  quality: CallQuality | null;
   remoteAudioStream: MediaStream | null;
   remoteScreenStream: MediaStream | null;
   notice: string | null;
@@ -44,6 +66,8 @@ export function useAgentCall(conversationId: string): AgentCallController {
   const [muted, setMuted] = useState(false);
   const [durationSec, setDurationSec] = useState(0);
   const [screenRequested, setScreenRequested] = useState(false);
+  const [unstable, setUnstable] = useState(false);
+  const [quality, setQuality] = useState<CallQuality | null>(null);
   const [remoteAudioStream, setRemoteAudioStream] = useState<MediaStream | null>(null);
   const [remoteScreenStream, setRemoteScreenStream] = useState<MediaStream | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -56,6 +80,15 @@ export function useAgentCall(conversationId: string): AgentCallController {
   const outboundIceRef = useRef<SerializedIceCandidate[]>([]);
   const iceFlushTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const ringTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const connectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const screenReqTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const qualityTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const qualitySampleRef = useRef<QualitySample | null>(null);
+  const disposeWatchRef = useRef<(() => void) | null>(null);
+  const rtcConfigRef = useRef<Promise<RTCConfiguration> | null>(null);
+  // Incrémenté quand le composant est démonté ou que la conversation change : permet
+  // à un `await` en vol (micro, invitation) de savoir que son résultat est périmé.
+  const epochRef = useRef(0);
 
   const postSignal = useCallback(
     async (action: string, extra: Record<string, unknown> = {}, keepalive = false) => {
@@ -79,22 +112,41 @@ export function useAgentCall(conversationId: string): AgentCallController {
     [conversationId]
   );
 
+  const clearScreenRequestTimer = useCallback(() => {
+    if (screenReqTimerRef.current) {
+      clearTimeout(screenReqTimerRef.current);
+      screenReqTimerRef.current = null;
+    }
+  }, []);
+
   const cleanupLocal = useCallback(() => {
     if (ringTimerRef.current) {
       clearTimeout(ringTimerRef.current);
       ringTimerRef.current = null;
     }
+    if (connectTimerRef.current) {
+      clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+    clearScreenRequestTimer();
+    if (qualityTimerRef.current) {
+      clearInterval(qualityTimerRef.current);
+      qualityTimerRef.current = null;
+    }
+    qualitySampleRef.current = null;
     if (iceFlushTimerRef.current) {
       clearTimeout(iceFlushTimerRef.current);
       iceFlushTimerRef.current = null;
     }
+    disposeWatchRef.current?.();
+    disposeWatchRef.current = null;
+    rtcConfigRef.current = null;
     outboundIceRef.current = [];
     pendingIceRef.current = [];
     if (pcRef.current) {
       try {
         pcRef.current.onicecandidate = null;
         pcRef.current.ontrack = null;
-        pcRef.current.onconnectionstatechange = null;
         pcRef.current.close();
       } catch {}
       pcRef.current = null;
@@ -102,6 +154,7 @@ export function useAgentCall(conversationId: string): AgentCallController {
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((t) => {
         try {
+          t.onended = null;
           t.stop();
         } catch {}
       });
@@ -112,22 +165,35 @@ export function useAgentCall(conversationId: string): AgentCallController {
     modeRef.current = 'audio';
     setMode('audio');
     setStatus('idle');
+    setBusy(false);
     setMuted(false);
     setDurationSec(0);
     setScreenRequested(false);
+    setUnstable(false);
+    setQuality(null);
     setRemoteAudioStream(null);
     setRemoteScreenStream(null);
-  }, []);
+  }, [clearScreenRequestTimer]);
 
-  const hangup = useCallback(async () => {
-    const activeCallId = callIdRef.current;
-    const activeMode = modeRef.current;
-    const wasActive = statusRef.current !== 'idle';
-    cleanupLocal();
-    if (wasActive) {
-      await postSignal('hangup', { ...(activeCallId ? { callId: activeCallId } : {}), mode: activeMode }, true);
-    }
-  }, [cleanupLocal, postSignal]);
+  /** Termine l'appel et prévient le visiteur (avec un motif si l'échec vient de notre côté). */
+  const endCall = useCallback(
+    async (reason?: CallReason) => {
+      const activeCallId = callIdRef.current;
+      const activeMode = modeRef.current;
+      const wasActive = statusRef.current !== 'idle';
+      cleanupLocal();
+      if (wasActive) {
+        await postSignal(
+          'hangup',
+          { ...(activeCallId ? { callId: activeCallId } : {}), mode: activeMode, ...(reason ? { reason } : {}) },
+          true
+        );
+      }
+    },
+    [cleanupLocal, postSignal]
+  );
+
+  const hangup = useCallback(() => endCall(), [endCall]);
 
   const flushOutboundIce = useCallback(() => {
     iceFlushTimerRef.current = null;
@@ -146,60 +212,100 @@ export function useAgentCall(conversationId: string): AgentCallController {
     }
   }, []);
 
-  const createPeerConnection = useCallback(() => {
-    const pc = new RTCPeerConnection(RTC_CONFIG);
-    pcRef.current = pc;
+  const createPeerConnection = useCallback(
+    (config: RTCConfiguration) => {
+      const pc = new RTCPeerConnection(config);
+      pcRef.current = pc;
 
-    if (localStreamRef.current) {
-      for (const track of localStreamRef.current.getTracks()) {
-        pc.addTrack(track, localStreamRef.current);
-      }
-    }
-
-    pc.onicecandidate = (e) => {
-      if (!e.candidate) return;
-      outboundIceRef.current.push({
-        candidate: e.candidate.candidate,
-        sdpMid: e.candidate.sdpMid,
-        sdpMLineIndex: e.candidate.sdpMLineIndex,
-        usernameFragment: e.candidate.usernameFragment
-      });
-      if (!iceFlushTimerRef.current) {
-        iceFlushTimerRef.current = setTimeout(flushOutboundIce, 120);
-      }
-    };
-
-    pc.ontrack = (e) => {
-      const stream = e.streams[0] ?? new MediaStream([e.track]);
-      if (e.track.kind === 'audio') {
-        setRemoteAudioStream(stream);
-      } else if (e.track.kind === 'video') {
-        setScreenRequested(false);
-        setRemoteScreenStream(stream);
-        e.track.onended = () => {
-          setRemoteScreenStream(null);
-        };
-      }
-    };
-
-    pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') {
-        statusRef.current = 'connected';
-        setStatus('connected');
-      } else if (pc.connectionState === 'failed' || pc.connectionState === 'closed') {
-        if (statusRef.current !== 'idle') {
-          setNotice(
-            modeRef.current === 'screen_only'
-              ? 'Le partage d’écran a été interrompu.'
-              : 'La connexion audio a été interrompue.'
-          );
-          cleanupLocal();
+      if (localStreamRef.current) {
+        for (const track of localStreamRef.current.getTracks()) {
+          pc.addTrack(track, localStreamRef.current);
         }
       }
-    };
 
-    return pc;
-  }, [cleanupLocal, flushOutboundIce]);
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) return;
+        outboundIceRef.current.push({
+          candidate: e.candidate.candidate,
+          sdpMid: e.candidate.sdpMid,
+          sdpMLineIndex: e.candidate.sdpMLineIndex,
+          usernameFragment: e.candidate.usernameFragment
+        });
+        if (!iceFlushTimerRef.current) {
+          iceFlushTimerRef.current = setTimeout(flushOutboundIce, 120);
+        }
+      };
+
+      pc.ontrack = (e) => {
+        const stream = e.streams[0] ?? new MediaStream([e.track]);
+        if (e.track.kind === 'audio') {
+          setRemoteAudioStream(stream);
+        } else if (e.track.kind === 'video') {
+          clearScreenRequestTimer();
+          setScreenRequested(false);
+          setRemoteScreenStream(stream);
+          e.track.onended = () => {
+            setRemoteScreenStream(null);
+          };
+        }
+      };
+
+      // Le conseiller est l'offreur : c'est lui qui relance l'ICE (offre avec iceRestart).
+      disposeWatchRef.current?.();
+      disposeWatchRef.current = watchConnection(pc, {
+        onConnected: () => {
+          if (connectTimerRef.current) {
+            clearTimeout(connectTimerRef.current);
+            connectTimerRef.current = null;
+          }
+          if (statusRef.current === 'connecting') {
+            statusRef.current = 'connected';
+            setStatus('connected');
+          }
+        },
+        onUnstable: () => setUnstable(true),
+        onRecovered: () => setUnstable(false),
+        onRestartOffer: () => {
+          if (pc.signalingState !== 'stable') return;
+          pc.createOffer({ iceRestart: true })
+            .then(async (offer) => {
+              await pc.setLocalDescription(offer);
+              await postSignal('offer', { sdp: { type: offer.type, sdp: offer.sdp } });
+            })
+            .catch(() => {});
+        },
+        onGiveUp: () => {
+          if (statusRef.current === 'idle') return;
+          setNotice(
+            modeRef.current === 'screen_only'
+              ? 'Le partage d’écran a été interrompu : la connexion n’a pas pu être rétablie.'
+              : 'La connexion audio a été perdue et n’a pas pu être rétablie.'
+          );
+          endCall('connection_failed').catch(() => {});
+        }
+      });
+
+      return pc;
+    },
+    [clearScreenRequestTimer, endCall, flushOutboundIce, postSignal]
+  );
+
+  /** Libère un micro/une invitation obtenus après un démontage ou un changement de conversation. */
+  const abandonStale = useCallback((stream: MediaStream | null, staleCallId?: string | null, staleConv?: string) => {
+    stream?.getTracks().forEach((t) => {
+      try {
+        t.stop();
+      } catch {}
+    });
+    if (staleCallId && staleConv) {
+      fetch('/api/agent/call', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: staleConv, callId: staleCallId, action: 'hangup' }),
+        keepalive: true
+      }).catch(() => {});
+    }
+  }, []);
 
   const startCall = useCallback(async () => {
     if (statusRef.current !== 'idle' || busy) return;
@@ -208,19 +314,45 @@ export function useAgentCall(conversationId: string): AgentCallController {
       return;
     }
 
+    const epoch = epochRef.current;
     setBusy(true);
     setNotice(null);
+    // Le micro est ouvert avant l'invitation : un refus se détecte tout de suite, sans
+    // faire sonner le visiteur pour rien.
+    let stream: MediaStream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
-      localStreamRef.current = stream;
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
     } catch {
-      setNotice('Accès au microphone refusé ou indisponible.');
-      setBusy(false);
+      if (epoch === epochRef.current) {
+        setNotice('Accès au microphone refusé ou indisponible.');
+        setBusy(false);
+      }
       return;
     }
+    if (epoch !== epochRef.current) {
+      abandonStale(stream);
+      return;
+    }
+    localStreamRef.current = stream;
+    // Micro débranché en cours d'appel : on le dit et on termine proprement.
+    stream.getAudioTracks().forEach((t) => {
+      t.onended = () => {
+        if (statusRef.current === 'idle') return;
+        setNotice('Votre micro a été déconnecté : l’appel a pris fin.');
+        endCall('device_lost').catch(() => {});
+      };
+    });
+
+    // Préchargement de la config TURN pendant que ça sonne (évite d'attendre à l'acceptation).
+    rtcConfigRef.current = fetchRtcConfig(() => fetch('/api/agent/turn', { cache: 'no-store' }));
 
     const res = await postSignal('invite');
     const data = res ? await res.json().catch(() => ({})) : null;
+    if (epoch !== epochRef.current) {
+      // Démonté ou conversation changée pendant l'invitation : micro coupé, visiteur prévenu.
+      abandonStale(stream, data?.callId, conversationId);
+      return;
+    }
     if (!res?.ok || !data?.callId) {
       cleanupLocal();
       setNotice('Impossible de lancer l’appel pour le moment.');
@@ -238,10 +370,10 @@ export function useAgentCall(conversationId: string): AgentCallController {
     ringTimerRef.current = setTimeout(() => {
       if (statusRef.current === 'ringing') {
         setNotice('Le visiteur n’a pas répondu à l’appel.');
-        hangup().catch(() => {});
+        endCall('no_answer').catch(() => {});
       }
-    }, 45000);
-  }, [busy, cleanupLocal, hangup, postSignal]);
+    }, RING_TIMEOUT_MS);
+  }, [abandonStale, busy, cleanupLocal, conversationId, endCall, postSignal]);
 
   /** Demande au correspondant de partager son écran en direct SANS appel audio. */
   const startScreenOnly = useCallback(async () => {
@@ -250,10 +382,16 @@ export function useAgentCall(conversationId: string): AgentCallController {
       setNotice('Votre navigateur ne prend pas en charge WebRTC.');
       return;
     }
+    const epoch = epochRef.current;
     setBusy(true);
     setNotice(null);
+    rtcConfigRef.current = fetchRtcConfig(() => fetch('/api/agent/turn', { cache: 'no-store' }));
     const res = await postSignal('invite', { mode: 'screen_only' });
     const data = res ? await res.json().catch(() => ({})) : null;
+    if (epoch !== epochRef.current) {
+      abandonStale(null, data?.callId, conversationId);
+      return;
+    }
     if (!res?.ok || !data?.callId) {
       cleanupLocal();
       setNotice('Impossible d’envoyer la demande de partage d’écran.');
@@ -270,10 +408,10 @@ export function useAgentCall(conversationId: string): AgentCallController {
     ringTimerRef.current = setTimeout(() => {
       if (statusRef.current === 'ringing') {
         setNotice('Le visiteur n’a pas répondu à la demande de partage d’écran.');
-        hangup().catch(() => {});
+        endCall('no_answer').catch(() => {});
       }
-    }, 60000);
-  }, [busy, cleanupLocal, hangup, postSignal]);
+    }, SCREEN_ONLY_RING_TIMEOUT_MS);
+  }, [abandonStale, busy, cleanupLocal, conversationId, endCall, postSignal]);
 
   const toggleMute = useCallback(() => {
     if (!localStreamRef.current) return;
@@ -292,24 +430,49 @@ export function useAgentCall(conversationId: string): AgentCallController {
     if (!res?.ok) {
       setScreenRequested(false);
       setNotice('Impossible d’envoyer la demande de partage d’écran.');
+      return;
     }
-  }, [postSignal]);
+    // Sans réponse du visiteur, on libère le bouton plutôt que de rester en « Demande envoyée… ».
+    clearScreenRequestTimer();
+    screenReqTimerRef.current = setTimeout(() => {
+      screenReqTimerRef.current = null;
+      setScreenRequested(false);
+      setNotice('Le visiteur n’a pas répondu à la demande de partage d’écran.');
+    }, SCREEN_REQUEST_TIMEOUT_MS);
+  }, [clearScreenRequestTimer, postSignal]);
 
   const handleSignal = useCallback(
     async (event: string, payload: any) => {
       if (!payload || typeof payload !== 'object') return;
       if (callIdRef.current && payload.call_id && payload.call_id !== callIdRef.current) return;
+      const who = payload.visitor_name || 'Le visiteur';
 
       if (event === 'call:accept') {
         if (statusRef.current !== 'ringing') return;
+        const acceptedCallId = callIdRef.current;
         if (ringTimerRef.current) {
           clearTimeout(ringTimerRef.current);
           ringTimerRef.current = null;
         }
         statusRef.current = 'connecting';
         setStatus('connecting');
+        // Si la connexion n'aboutit pas en ~20 s, on échoue proprement (pas de « Connexion… » éternel).
+        connectTimerRef.current = setTimeout(() => {
+          connectTimerRef.current = null;
+          if (statusRef.current === 'connecting') {
+            setNotice(
+              modeRef.current === 'screen_only'
+                ? 'La connexion au partage d’écran a échoué (délai dépassé).'
+                : 'La connexion audio a échoué (délai dépassé).'
+            );
+            endCall('timeout').catch(() => {});
+          }
+        }, CONNECT_TIMEOUT_MS);
         try {
-          const pc = createPeerConnection();
+          const config = await (rtcConfigRef.current ?? fetchRtcConfig(() => fetch('/api/agent/turn', { cache: 'no-store' })));
+          // L'appel a pu être raccroché pendant la récupération de la config.
+          if (statusRef.current !== 'connecting' || callIdRef.current !== acceptedCallId) return;
+          const pc = createPeerConnection(config);
           if (modeRef.current === 'screen_only') {
             pc.addTransceiver('video', { direction: 'recvonly' });
           }
@@ -318,25 +481,24 @@ export function useAgentCall(conversationId: string): AgentCallController {
             offerToReceiveVideo: true
           });
           await pc.setLocalDescription(offer);
-          await postSignal('offer', { sdp: { type: offer.type, sdp: offer.sdp } });
+          const res = await postSignal('offer', { sdp: { type: offer.type, sdp: offer.sdp } });
+          if (!res?.ok) throw new Error('offer_failed');
         } catch {
+          // Le statut a pu changer pendant les `await` (raccrochage) : TS l'ignore.
+          if ((statusRef.current as CallStatus) === 'idle') return;
           setNotice(
             modeRef.current === 'screen_only'
               ? 'Échec de la connexion au partage d’écran.'
               : 'Échec de l’établissement de l’appel audio.'
           );
-          hangup().catch(() => {});
+          endCall('error').catch(() => {});
         }
         return;
       }
 
       if (event === 'call:reject') {
         if (statusRef.current !== 'ringing') return;
-        setNotice(
-          modeRef.current === 'screen_only'
-            ? `${payload.visitor_name || 'Le visiteur'} a refusé le partage d’écran.`
-            : `${payload.visitor_name || 'Le visiteur'} a refusé l’appel.`
-        );
+        setNotice(agentMessageForReason(payload.reason, who, modeRef.current === 'screen_only'));
         cleanupLocal();
         return;
       }
@@ -384,12 +546,14 @@ export function useAgentCall(conversationId: string): AgentCallController {
       }
 
       if (event === 'call:screen_rejected') {
+        clearScreenRequestTimer();
         setScreenRequested(false);
-        setNotice(`${payload.visitor_name || 'Le visiteur'} a refusé le partage d’écran.`);
+        setNotice(agentMessageForReason(payload.reason, who, true));
         return;
       }
 
       if (event === 'call:screen_stopped') {
+        clearScreenRequestTimer();
         setScreenRequested(false);
         setRemoteScreenStream(null);
         return;
@@ -397,12 +561,18 @@ export function useAgentCall(conversationId: string): AgentCallController {
 
       if (event === 'call:hangup' && payload.by === 'visitor') {
         if (statusRef.current !== 'idle') {
-          setNotice(`${payload.visitor_name || 'Le visiteur'} a mis fin à l’appel.`);
+          setNotice(
+            payload.reason === 'connection_failed'
+              ? `${who} a perdu la connexion : l’appel a pris fin.`
+              : payload.reason === 'mic_denied'
+                ? agentMessageForReason('mic_denied', who, false)
+                : `${who} a mis fin à l’appel.`
+          );
           cleanupLocal();
         }
       }
     },
-    [cleanupLocal, createPeerConnection, flushPendingRemoteIce, hangup, postSignal]
+    [cleanupLocal, clearScreenRequestTimer, createPeerConnection, endCall, flushPendingRemoteIce, postSignal]
   );
 
   // Minuteur de durée d'appel
@@ -412,16 +582,43 @@ export function useAgentCall(conversationId: string): AgentCallController {
     return () => clearInterval(id);
   }, [status]);
 
-  // Raccrochage propre si le conseiller quitte la conversation
+  // Indicateur de qualité : getStats toutes les 2 s tant que l'appel est connecté.
+  useEffect(() => {
+    if (status !== 'connected') return;
+    let cancelled = false;
+    qualitySampleRef.current = null;
+    const id = setInterval(async () => {
+      const pc = pcRef.current;
+      if (!pc) return;
+      try {
+        const { quality: q, sample } = await measureCallQuality(pc, qualitySampleRef.current);
+        qualitySampleRef.current = sample;
+        if (!cancelled && q) setQuality(q);
+      } catch {}
+    }, 2000);
+    qualityTimerRef.current = id;
+    return () => {
+      cancelled = true;
+      clearInterval(id);
+      if (qualityTimerRef.current === id) qualityTimerRef.current = null;
+      setQuality(null);
+    };
+  }, [status]);
+
+  // Raccrochage propre (et micro libéré) si le conseiller quitte la conversation
   useEffect(() => {
     return () => {
-      if (statusRef.current !== 'idle') {
-        const activeCallId = callIdRef.current;
-        cleanupLocal();
+      epochRef.current += 1;
+      const wasActive = statusRef.current !== 'idle';
+      const activeCallId = callIdRef.current;
+      const activeMode = modeRef.current;
+      // Toujours nettoyer : le micro peut être ouvert alors que l'invitation est encore en vol.
+      cleanupLocal();
+      if (wasActive) {
         fetch('/api/agent/call', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ conversationId, callId: activeCallId ?? undefined, action: 'hangup' }),
+          body: JSON.stringify({ conversationId, callId: activeCallId ?? undefined, action: 'hangup', mode: activeMode }),
           keepalive: true
         }).catch(() => {});
       }
@@ -435,6 +632,8 @@ export function useAgentCall(conversationId: string): AgentCallController {
     muted,
     durationSec,
     screenRequested,
+    unstable,
+    quality,
     remoteAudioStream,
     remoteScreenStream,
     notice,
@@ -458,7 +657,22 @@ export function AgentCallPanel({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const inlineVideoRef = useRef<HTMLVideoElement | null>(null);
   const fullscreenVideoRef = useRef<HTMLVideoElement | null>(null);
+  const prevStreamRef = useRef<MediaStream | null>(null);
   const [screenFullscreen, setScreenFullscreen] = useState(false);
+  const [screenZoom, setScreenZoom] = useState<'fit' | 1 | 1.25 | 1.5 | 2>('fit');
+  // Autoplay bloqué (Safari/iOS, politiques strictes) : le son attend un geste de l'utilisateur.
+  const [audioBlocked, setAudioBlocked] = useState(false);
+
+  // Dès qu'un nouveau partage d'écran arrive, ouvrir d'emblée en plein écran complet.
+  useEffect(() => {
+    if (call.remoteScreenStream && prevStreamRef.current !== call.remoteScreenStream) {
+      setScreenFullscreen(true);
+      setScreenZoom('fit');
+    } else if (!call.remoteScreenStream) {
+      setScreenFullscreen(false);
+    }
+    prevStreamRef.current = call.remoteScreenStream;
+  }, [call.remoteScreenStream]);
 
   function captureScreenSnapshot() {
     const video = (screenFullscreen ? fullscreenVideoRef.current : inlineVideoRef.current) || inlineVideoRef.current || fullscreenVideoRef.current;
@@ -482,10 +696,18 @@ export function AgentCallPanel({
     const el = audioRef.current;
     if (!el) return;
     el.srcObject = call.remoteAudioStream;
+    setAudioBlocked(false);
     if (call.remoteAudioStream) {
-      el.play().catch(() => {});
+      el.play().catch(() => setAudioBlocked(true));
     }
   }, [call.remoteAudioStream]);
+
+  function enableSound() {
+    audioRef.current
+      ?.play()
+      .then(() => setAudioBlocked(false))
+      .catch(() => {});
+  }
 
   useEffect(() => {
     if (inlineVideoRef.current) {
@@ -519,13 +741,14 @@ export function AgentCallPanel({
                 <>
                   {call.status === 'ringing' && `Demande de partage d’écran envoyée à ${visitorLabel}…`}
                   {call.status === 'connecting' && 'Connexion au partage d’écran…'}
-                  {call.status === 'connected' && `Partage d’écran avec ${visitorLabel}`}
+                  {call.status === 'connected' &&
+                    (call.unstable ? 'Connexion instable…' : `Partage d’écran avec ${visitorLabel}`)}
                 </>
               ) : (
                 <>
                   {call.status === 'ringing' && `Appel vers ${visitorLabel}…`}
-                  {call.status === 'connecting' && 'Connexion audio en cours…'}
-                  {call.status === 'connected' && `En appel avec ${visitorLabel}`}
+                  {call.status === 'connecting' && 'Connexion audio…'}
+                  {call.status === 'connected' && (call.unstable ? 'Connexion instable…' : `En appel avec ${visitorLabel}`)}
                 </>
               )}
             </span>
@@ -534,9 +757,32 @@ export function AgentCallPanel({
                 {formatCallDuration(call.durationSec)}
               </span>
             )}
+            {call.status === 'connected' && call.quality && (
+              <span
+                title="Qualité de la connexion (délai et pertes de paquets)"
+                className={cn(
+                  'rounded-md px-1.5 py-0.5 text-2xs font-medium',
+                  call.quality === 'good' && 'bg-lagoon-600/30 text-lagoon-200',
+                  call.quality === 'fair' && 'bg-sun-500/20 text-sun-100',
+                  call.quality === 'poor' && 'bg-coral-600/30 text-coral-300'
+                )}
+              >
+                {call.quality === 'good' ? 'Bonne' : call.quality === 'fair' ? 'Moyenne' : 'Faible'}
+              </span>
+            )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+            {audioBlocked && call.remoteAudioStream && (
+              <button
+                type="button"
+                onClick={enableSound}
+                className="flex h-7 items-center gap-1.5 rounded-lg bg-sun-500/20 px-2.5 text-xs font-medium text-sun-100 transition-colors hover:bg-sun-500/30"
+              >
+                <span>Activer le son</span>
+              </button>
+            )}
+
             {call.status === 'connected' && (
               <>
                 {call.mode === 'audio' && (
@@ -554,14 +800,27 @@ export function AgentCallPanel({
                 )}
 
                 {call.remoteScreenStream ? (
-                  <button
-                    type="button"
-                    onClick={() => setScreenFullscreen(true)}
-                    className="flex h-7 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-lagoon-500"
-                  >
-                    <Icon name="monitor" className="h-3.5 w-3.5" />
-                    <span>Écran plein format</span>
-                  </button>
+                  <>
+                    <button
+                      type="button"
+                      onClick={captureScreenSnapshot}
+                      title="Enregistrer une capture PNG de l'écran du visiteur"
+                      className="flex h-7 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white transition-colors hover:bg-white/20"
+                    >
+                      <Icon name="camera" className="h-3.5 w-3.5" />
+                      <span>Capturer</span>
+                    </button>
+                    {!screenFullscreen && (
+                      <button
+                        type="button"
+                        onClick={() => setScreenFullscreen(true)}
+                        className="flex h-7 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-lagoon-700"
+                      >
+                        <Icon name="maximize" className="h-3.5 w-3.5" />
+                        <span>Plein écran</span>
+                      </button>
+                    )}
+                  </>
                 ) : call.mode === 'audio' ? (
                   <button
                     type="button"
@@ -579,7 +838,7 @@ export function AgentCallPanel({
             <button
               type="button"
               onClick={call.hangup}
-              className="flex h-7 items-center gap-1.5 rounded-lg bg-coral-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-coral-500"
+              className="flex h-7 items-center gap-1.5 rounded-lg bg-coral-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-coral-700"
             >
               <Icon
                 name={call.mode === 'screen_only' ? 'close' : 'phone'}
@@ -615,33 +874,15 @@ export function AgentCallPanel({
         </div>
       )}
 
-      {/* Aperçu intégré de l'écran partagé par le visiteur */}
+      {/* Aperçu réduit si l'agent a quitté le plein écran (aucune barre dupliquée) */}
       {call.remoteScreenStream && !screenFullscreen && (
         <div className="shrink-0 border-b border-mist-200 bg-ink-950 p-3">
-          <div className="mb-2 flex items-center justify-between text-xs text-white">
-            <span className="flex items-center gap-2 font-medium">
-              <span className="h-2 w-2 rounded-full bg-lagoon-400 animate-pulse" aria-hidden />
-              Écran partagé en direct · {visitorLabel}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={captureScreenSnapshot}
-                title="Enregistrer une capture PNG de l'écran du visiteur"
-                className="rounded-md bg-white/10 px-2.5 py-1 text-2xs font-medium text-white hover:bg-white/20"
-              >
-                📸 Capturer
-              </button>
-              <button
-                type="button"
-                onClick={() => setScreenFullscreen(true)}
-                className="rounded-md bg-white/10 px-2.5 py-1 text-2xs font-medium text-white hover:bg-white/20"
-              >
-                Agrandir en plein écran
-              </button>
-            </div>
-          </div>
-          <div className="relative mx-auto aspect-video max-h-[280px] w-full overflow-hidden rounded-lg border border-white/10 bg-black">
+          <button
+            type="button"
+            onClick={() => setScreenFullscreen(true)}
+            title="Cliquer pour agrandir en plein écran"
+            className="group relative mx-auto block aspect-video max-h-[300px] w-full overflow-hidden rounded-xl border border-white/10 bg-black"
+          >
             <video
               ref={inlineVideoRef}
               autoPlay
@@ -649,7 +890,11 @@ export function AgentCallPanel({
               muted
               className="h-full w-full object-contain"
             />
-          </div>
+            <span className="pointer-events-none absolute bottom-2.5 right-2.5 inline-flex items-center gap-1.5 rounded-lg bg-ink-900/85 px-2.5 py-1 text-2xs font-medium text-white opacity-90 shadow-pop transition group-hover:bg-lagoon-600 group-hover:opacity-100">
+              <Icon name="maximize" className="h-3.5 w-3.5" />
+              <span>Agrandir</span>
+            </span>
+          </button>
         </div>
       )}
 
@@ -662,58 +907,106 @@ export function AgentCallPanel({
           onKeyDown={(e) => {
             if (e.key === 'Escape') setScreenFullscreen(false);
           }}
-          className="fixed inset-0 z-50 flex flex-col bg-ink-950/90 p-3 backdrop-blur-sm sm:p-5"
+          className="fixed inset-0 z-50 flex flex-col bg-ink-950/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm sm:p-4"
         >
-          <div className="mb-3 flex items-center justify-between gap-3 rounded-xl bg-ink-900 px-4 py-2.5 text-white">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-ink-900 px-4 py-2 text-white">
             <div className="flex items-center gap-2.5 text-sm font-semibold">
               <span className="h-2.5 w-2.5 rounded-full bg-lagoon-400 animate-pulse" aria-hidden />
               <span>Écran de {visitorLabel}</span>
               <span className="rounded-md bg-white/10 px-2 py-0.5 font-mono text-xs tabular-nums text-lagoon-200">
                 {formatCallDuration(call.durationSec)}
               </span>
+              {call.quality && (
+                <span
+                  className={cn(
+                    'rounded-md px-2 py-0.5 text-2xs font-medium',
+                    call.quality === 'good' && 'bg-lagoon-600/30 text-lagoon-200',
+                    call.quality === 'fair' && 'bg-sun-500/20 text-sun-100',
+                    call.quality === 'poor' && 'bg-coral-600/30 text-coral-300'
+                  )}
+                >
+                  {call.quality === 'good' ? 'Connexion bonne' : call.quality === 'fair' ? 'Connexion moyenne' : 'Connexion faible'}
+                </span>
+              )}
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <div role="group" aria-label="Zoom de l’écran partagé" className="hidden items-center gap-0.5 rounded-lg bg-white/10 p-0.5 sm:flex">
+                {(
+                  [
+                    ['fit', 'Adapter'],
+                    [1, '100%'],
+                    [1.25, '125%'],
+                    [1.5, '150%'],
+                    [2, '200%']
+                  ] as const
+                ).map(([zVal, zLbl]) => (
+                  <button
+                    key={String(zVal)}
+                    type="button"
+                    onClick={() => setScreenZoom(zVal)}
+                    className={cn(
+                      'h-7 rounded-md px-2 text-2xs font-medium transition-colors',
+                      screenZoom === zVal ? 'bg-lagoon-600 text-white' : 'text-mist-300 hover:text-white'
+                    )}
+                  >
+                    {zLbl}
+                  </button>
+                ))}
+              </div>
               <button
                 type="button"
                 onClick={captureScreenSnapshot}
                 title="Enregistrer une capture PNG de l'écran du visiteur"
                 className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20"
               >
-                📸 Capturer
+                <Icon name="camera" className="h-3.5 w-3.5" />
+                <span>Capturer</span>
               </button>
-              <button
-                type="button"
-                onClick={call.toggleMute}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20"
-              >
-                <Icon name="mic" className="h-3.5 w-3.5" />
-                <span>{call.muted ? 'Micro coupé' : 'Couper micro'}</span>
-              </button>
+              {call.mode === 'audio' && (
+                <button
+                  type="button"
+                  onClick={call.toggleMute}
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-3 text-xs font-medium text-white hover:bg-white/20"
+                >
+                  <Icon name="mic" className="h-3.5 w-3.5" />
+                  <span>{call.muted ? 'Micro coupé' : 'Couper micro'}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={call.hangup}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-coral-600 px-3 text-xs font-semibold text-white hover:bg-coral-500"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-coral-600 px-3 text-xs font-semibold text-white hover:bg-coral-700"
               >
-                <Icon name="phone" className="h-3.5 w-3.5 rotate-[135deg]" />
-                <span>Raccrocher</span>
+                <Icon
+                  name={call.mode === 'screen_only' ? 'close' : 'phone'}
+                  className={cn('h-3.5 w-3.5', call.mode !== 'screen_only' && 'rotate-[135deg]')}
+                />
+                <span>{call.mode === 'screen_only' ? 'Arrêter le partage' : 'Raccrocher'}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setScreenFullscreen(false)}
+                title="Réduire l'écran partagé"
                 aria-label="Réduire le plein écran"
-                className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/10 text-white hover:bg-white/20"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-white/10 px-2.5 text-xs font-medium text-white hover:bg-white/20"
               >
-                <Icon name="close" className="h-4 w-4" />
+                <Icon name="minimize" className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Réduire</span>
               </button>
             </div>
           </div>
-          <div className="relative min-h-0 flex-1 overflow-hidden rounded-xl border border-white/10 bg-black">
+          <div className={cn('relative min-h-0 flex-1 rounded-xl border border-white/10 bg-black', screenZoom === 'fit' ? 'overflow-hidden' : 'overflow-auto')}>
             <video
               ref={fullscreenVideoRef}
               autoPlay
               playsInline
               muted
-              className="h-full w-full object-contain"
+              style={
+                screenZoom === 'fit'
+                  ? undefined
+                  : { width: `${screenZoom * 100}%`, height: `${screenZoom * 100}%`, maxWidth: 'none' }
+              }
+              className={cn(screenZoom === 'fit' ? 'h-full w-full object-contain' : 'block object-contain')}
             />
           </div>
         </div>

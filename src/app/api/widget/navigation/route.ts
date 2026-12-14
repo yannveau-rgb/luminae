@@ -5,25 +5,20 @@ import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { formatNavigationEvent, parseHttpUrl } from '@/lib/safe-url';
 import { stripSensitiveUrlParams } from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
 
 export const maxDuration = 30;
 
 /**
  * POST /api/widget/navigation
- * Enregistre le changement de page du visiteur (comme dans HubSpot Chat)
- * et insère un événement système discret dans le fil de conversation.
- *
- * Sécurité (SEC-2) :
- * - Contrôle de quota (60 événements / 10 min)
- * - Validation stricte du schéma de l'URL (HTTP/HTTPS uniquement, rejet de javascript:)
- * - Vérification d'appartenance : la conversation doit appartenir au porteur du token
- * - Assainissement du titre de page
+ * Enregistre le changement de page du visiteur sur sa conversation (scopée par bot).
  */
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, url, title } = body as {
+    const { token, contextToken, conversationId, url, title } = body as {
       token?: string;
+      contextToken?: string;
       conversationId?: string;
       url?: string;
       title?: string;
@@ -42,26 +37,28 @@ export async function POST(req: Request) {
     }
     const cleanUrl = stripSensitiveUrlParams(validatedUrl.toString());
 
-    const db = supabaseAdmin();
-
-    // 1. Résolution du visiteur et vérification stricte de l'appartenance de la conversation (anti-IDOR)
-    const [{ data: visitor }, { data: conv }] = await Promise.all([
-      db.from('visitors').select('id').eq('token', token).maybeSingle(),
-      db.from('conversations').select('id, visitor_id, status, source_url').eq('id', conversationId).maybeSingle()
-    ]);
-
-    if (!visitor || !conv || conv.visitor_id !== visitor.id) {
-      return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId,
+      requireExistingConversation: true
+    });
+    if (!auth.ok || !auth.conversation) {
+      return NextResponse.json(
+        { error: auth.ok ? 'Conversation introuvable.' : auth.error },
+        { status: auth.ok ? 404 : auth.status }
+      );
     }
 
-    // Si l'URL n'a pas changé, inutile de dupliquer l'événement
+    const conv = auth.conversation;
     if (conv.source_url === cleanUrl) {
       return NextResponse.json({ ok: true, unchanged: true });
     }
 
+    const db = supabaseAdmin();
     const eventText = formatNavigationEvent(cleanUrl, title);
 
-    // 2. Mettre à jour l'URL source sur la conversation
     await db
       .from('conversations')
       .update({
@@ -70,7 +67,6 @@ export async function POST(req: Request) {
       })
       .eq('id', conv.id);
 
-    // 3. Insérer le message système
     const { data: msg } = await db
       .from('messages')
       .insert({
@@ -91,7 +87,9 @@ export async function POST(req: Request) {
     });
 
     await broadcast('inbox:all', 'inbox:update', {
-      conversation_id: conv.id
+      conversation_id: conv.id,
+      brand_id: auth.ctx.brandId,
+      bot_id: auth.ctx.botId
     });
 
     return NextResponse.json({ ok: true });

@@ -24,6 +24,7 @@ export async function broadcast(topic: string, event: string, payload: unknown):
     // en août 2026, que le temps réel privé ne fonctionnait pas).
     const res = await fetch(`${url}/realtime/v1/api/broadcast`, {
       method: 'POST',
+      signal: AbortSignal.timeout(4000),
       headers: {
         'Content-Type': 'application/json',
         apikey: anon,

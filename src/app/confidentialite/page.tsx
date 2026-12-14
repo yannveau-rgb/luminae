@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { BotOrb } from '@/components/widget/parts';
+import { Icon } from '@/components/icons';
 
 export const metadata = {
   title: 'Politique de Confidentialité & RGPD — Luminae',
@@ -27,7 +28,7 @@ export default function PrivacyPage() {
 
       <div className="mx-auto max-w-4xl px-4 py-12 sm:px-6 sm:py-16">
         <div className="inline-flex items-center gap-2 rounded-full border border-aurora-500/30 bg-aurora-500/10 px-3.5 py-1 text-xs font-medium text-aurora-300 mb-6">
-          <span>⚖️</span>
+          <Icon name="shield" className="h-3.5 w-3.5" />
           <span>Protection des Données & Conformité RGPD</span>
         </div>
 

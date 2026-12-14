@@ -66,7 +66,21 @@ export const WIDGET_RULES = {
   /** Appel audio / partage d'écran : acceptation, refus, raccrochage. */
   call: { action: 'call', limit: 30, ipLimit: 200, windowSeconds: 600 },
   /** Signalisation WebRTC (SDP offer/answer + lots de candidats ICE). */
-  callSignal: { action: 'call_signal', limit: 240, ipLimit: 1200, windowSeconds: 600 }
+  callSignal: { action: 'call_signal', limit: 240, ipLimit: 1200, windowSeconds: 600 },
+  /**
+   * Fin d'appel ou de partage (raccrocher, arrêter le partage, refuser). Seau à
+   * part : dans le seau `call`, ces signaux pouvaient tomber en 429 et le
+   * conseiller continuait d'afficher un écran déjà arrêté.
+   */
+  callEnd: { action: 'call_end', limit: 120, ipLimit: 1200, windowSeconds: 600 },
+  /**
+   * Test de débit : pas de token (requêtes binaires brutes), quota par IP. Un test
+   * = ~6 requêtes. Auparavant une clé fixe partagée par TOUS les visiteurs
+   * bloquait la plateforme entière après ~5 tests en 10 min.
+   */
+  speedtest: { action: 'speedtest', limit: 60, ipLimit: 240, windowSeconds: 600 },
+  /** Envoi d'un bilan de diagnostic (micro/caméra, navigateur, débit) au conseiller. */
+  diagnostic: { action: 'diagnostic', limit: 30, ipLimit: 300, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
 /** Quotas appliqués aux routes agent / admin (back-office). */
@@ -91,6 +105,14 @@ export const AGENT_RULES = {
   /** Tests sortants (webhooks, verify-install). */
   adminOutbound: { action: 'admin_outbound', limit: 20, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
+
+/** Quota appliqué aux routes externes `/api/v1/*` authentifiées par clé API. */
+export const API_V1_RULE: RateRule = {
+  action: 'api_v1',
+  limit: 60,
+  ipLimit: 180,
+  windowSeconds: 60
+};
 
 /** Actions critiques et coûteuses (IA Mistral, effacement irréversible, auth) : fail-closed en cas de panne de base. */
 const FAIL_CLOSED_ACTIONS = new Set([
@@ -143,16 +165,35 @@ const DEFAULT_RUNTIME_SECURITY: RuntimeSecuritySettings = {
 
 let cachedSecuritySettings: { expiresAt: number; value: RuntimeSecuritySettings } | null = null;
 
+export function invalidateSecuritySettingsCache(): void {
+  cachedSecuritySettings = null;
+}
+
 export async function getRuntimeSecuritySettings(): Promise<RuntimeSecuritySettings> {
   if (cachedSecuritySettings && cachedSecuritySettings.expiresAt > Date.now()) {
     return cachedSecuritySettings.value;
   }
   try {
-    const { data } = await supabaseAdmin().from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-    const store =
-      data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
-        ? (data.suggestions as Record<string, unknown>)
-        : {};
+    const db = supabaseAdmin();
+    const { data: org } = await db
+      .from('organizations')
+      .select('settings')
+      .order('created_at', { ascending: true })
+      .limit(1)
+      .maybeSingle();
+    const orgStore =
+      org?.settings && typeof org.settings === 'object' && !Array.isArray(org.settings)
+        ? (org.settings as Record<string, unknown>)
+        : null;
+
+    let store: Record<string, unknown> = orgStore ?? {};
+    if (!orgStore?.security) {
+      const { data } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
+      store =
+        data?.suggestions && typeof data.suggestions === 'object' && !Array.isArray(data.suggestions)
+          ? (data.suggestions as Record<string, unknown>)
+          : {};
+    }
     const sec =
       store.security && typeof store.security === 'object' && !Array.isArray(store.security)
         ? (store.security as Record<string, unknown>)
@@ -208,14 +249,17 @@ export function isDisposableEmail(email: string): boolean {
 
 /**
  * Adresse de l'appelant.
- * Priorité absolue aux headers injectés de manière fiable par l'infrastructure :
- * 1. `x-vercel-forwarded-for` (défini par Vercel, non falsifiable par le client)
+ * Priorité aux headers injectés de manière fiable par l'infrastructure :
+ * 1. `x-vercel-forwarded-for` uniquement sous Vercel (`process.env.VERCEL` défini) —
+ *    hors Vercel (auto-hébergement), cet en-tête est ignoré car falsifiable par le client.
  * 2. Première IP de `x-forwarded-for`
  * 3. `x-real-ip`
  */
 export function clientIp(req: Request): string {
-  const vercelIp = req.headers.get('x-vercel-forwarded-for')?.trim();
-  if (vercelIp) return vercelIp;
+  if (process.env.VERCEL) {
+    const vercelIp = req.headers.get('x-vercel-forwarded-for')?.trim();
+    if (vercelIp) return vercelIp;
+  }
 
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {

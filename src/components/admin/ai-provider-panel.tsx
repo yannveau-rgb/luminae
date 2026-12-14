@@ -11,6 +11,11 @@ import { Icon, type IconName } from '@/components/icons';
 import { Badge, Button, Card, Field, Input, Notice, SkeletonCard, Switch } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { AI_PROVIDER_IDS, AI_PROVIDER_PRESETS, type AiProviderId } from '@/lib/ai-provider';
+import {
+  DEFAULT_AI_BUDGET_CONFIG,
+  type AiBudgetConfig,
+  type AiBudgetStatus
+} from '@/lib/ai-budget-pure';
 
 const PROVIDER_ICON: Record<AiProviderId, IconName> = {
   mistral: 'sparkles',
@@ -21,8 +26,9 @@ const PROVIDER_ICON: Record<AiProviderId, IconName> = {
   disabled: 'shield'
 };
 
-export function AiProviderPanel() {
+export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
   const [loading, setLoading] = useState(true);
+  const [hasOverride, setHasOverride] = useState(false);
   const [provider, setProvider] = useState<AiProviderId>('mistral');
   const [model, setModel] = useState(AI_PROVIDER_PRESETS.mistral.defaultModel);
   const [baseUrl, setBaseUrl] = useState(AI_PROVIDER_PRESETS.mistral.defaultBaseUrl);
@@ -34,12 +40,22 @@ export function AiProviderPanel() {
   const [savedProvider, setSavedProvider] = useState<AiProviderId | null>(null);
   const [maskedKey, setMaskedKey] = useState('');
   const [serverHasMistralKey, setServerHasMistralKey] = useState(true);
-  const [modelOptsOpen, setModelOptsOpen] = useState(false);
+  const [modelOptsOpen, setModelOptsOpen] = useState(true);
 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
+
+  const [budgetConfig, setBudgetConfig] = useState<AiBudgetConfig>({ ...DEFAULT_AI_BUDGET_CONFIG });
+  const [budgetUsage, setBudgetUsage] = useState<{
+    usedTokens: number;
+    estimatedCostEur: number;
+    callsCount: number;
+    status: AiBudgetStatus;
+    limitTokens: number;
+    percent: number;
+  } | null>(null);
 
   const preset = AI_PROVIDER_PRESETS[provider];
   // La clé enregistrée n'appartient qu'au fournisseur enregistré.
@@ -47,21 +63,35 @@ export function AiProviderPanel() {
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     (async () => {
       try {
-        const res = await fetch('/api/admin/ai-provider', { cache: 'no-store' });
+        const qs = botId ? `?botId=${encodeURIComponent(botId)}` : '';
+        const res = await fetch(`/api/admin/ai-provider${qs}`, { cache: 'no-store' });
         if (!res.ok || cancelled) return;
         const j = await res.json().catch(() => ({}));
         if (cancelled) return;
         const p: AiProviderId = AI_PROVIDER_IDS.includes(j.provider) ? j.provider : 'mistral';
         setProvider(p);
         setSavedProvider(p);
+        setHasOverride(Boolean(j.has_override));
         setModel(j.model || AI_PROVIDER_PRESETS[p].defaultModel);
         setBaseUrl(j.base_url || AI_PROVIDER_PRESETS[p].defaultBaseUrl);
         setDisableMistral(Boolean(j.disable_mistral));
         setHasSavedKey(Boolean(j.has_api_key));
         setMaskedKey(j.api_key_masked || '');
         setServerHasMistralKey(Boolean(j.server_has_mistral_key));
+        if (j.budget && typeof j.budget === 'object') {
+          if (j.budget.config) setBudgetConfig(j.budget.config);
+          setBudgetUsage({
+            usedTokens: Number(j.budget.usedTokens ?? 0),
+            estimatedCostEur: Number(j.budget.estimatedCostEur ?? 0),
+            callsCount: Number(j.budget.callsCount ?? 0),
+            status: (j.budget.status as AiBudgetStatus) || 'ok',
+            limitTokens: Number(j.budget.limitTokens ?? 0),
+            percent: Number(j.budget.percent ?? 0)
+          });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -69,7 +99,7 @@ export function AiProviderPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [botId]);
 
   function selectProvider(next: AiProviderId) {
     const nextPreset = AI_PROVIDER_PRESETS[next];
@@ -89,6 +119,7 @@ export function AiProviderPanel() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(botId ? { botId } : {}),
           provider,
           model,
           base_url: baseUrl,
@@ -116,7 +147,7 @@ export function AiProviderPanel() {
     }
   }
 
-  async function saveConfig(clearKey = false) {
+  async function saveConfig(clearKey = false, useOrgDefault = false) {
     setSaving(true);
     setNotice(null);
     try {
@@ -124,27 +155,43 @@ export function AiProviderPanel() {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(botId ? { botId } : {}),
+          ...(useOrgDefault ? { use_org_default: true } : {}),
           provider,
           model,
           base_url: baseUrl,
           disable_mistral: disableMistral,
           api_key: clearKey ? '' : apiKeyInput.trim(),
           keep_existing_key: !clearKey && !apiKeyInput.trim() && keyForProvider,
-          clear_api_key: clearKey
+          clear_api_key: clearKey,
+          budget: budgetConfig
         })
       });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setNotice({ kind: 'error', text: j.error || 'Échec de l’enregistrement.' });
       } else {
+        setHasOverride(Boolean(j.has_override));
         setHasSavedKey(Boolean(j.has_api_key));
         setMaskedKey(j.api_key_masked || '');
         setSavedProvider(AI_PROVIDER_IDS.includes(j.provider) ? j.provider : provider);
         setApiKeyInput('');
+        if (j.budget && typeof j.budget === 'object') {
+          if (j.budget.config) setBudgetConfig(j.budget.config);
+          setBudgetUsage({
+            usedTokens: Number(j.budget.usedTokens ?? 0),
+            estimatedCostEur: Number(j.budget.estimatedCostEur ?? 0),
+            callsCount: Number(j.budget.callsCount ?? 0),
+            status: (j.budget.status as AiBudgetStatus) || 'ok',
+            limitTokens: Number(j.budget.limitTokens ?? 0),
+            percent: Number(j.budget.percent ?? 0)
+          });
+        }
         setNotice({
           kind: 'ok',
-          text:
-            provider === 'disabled'
+          text: useOrgDefault
+            ? 'Cet assistant utilise désormais le moteur IA par défaut de l’organisation.'
+            : provider === 'disabled'
               ? 'Moteur IA désactivé : seules vos règles et le transfert conseiller sont actifs.'
               : `Moteur IA mis à jour : ${preset.shortLabel}${j.model ? ` (${j.model})` : ''}.`
         });
@@ -163,11 +210,22 @@ export function AiProviderPanel() {
   return (
     <div className="max-w-4xl space-y-4">
       <Card className="space-y-3 p-5">
-        <div>
-          <h3 className="text-sm font-semibold text-ink">Fournisseur IA</h3>
-          <p className="mt-0.5 text-xs text-ink-500">
-            Gardez Mistral par défaut, branchez votre propre clé API, ou désactivez l’IA.
-          </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Fournisseur IA</h3>
+            <p className="mt-0.5 text-xs text-ink-500">
+              {botId
+                ? hasOverride
+                  ? 'Cet assistant utilise une configuration IA dédiée.'
+                  : 'Hérite actuellement du moteur IA par défaut de l’organisation.'
+                : 'Gardez Mistral par défaut, branchez votre propre clé API, ou désactivez l’IA.'}
+            </p>
+          </div>
+          {botId && hasOverride && (
+            <Button size="sm" variant="ghost" onClick={() => saveConfig(false, true)} disabled={saving}>
+              Revenir au réglage global
+            </Button>
+          )}
         </div>
 
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
@@ -265,7 +323,52 @@ export function AiProviderPanel() {
 
             {(modelOptsOpen || preset.needsBaseUrl) && (
               <div className="space-y-3 border-t border-mist-200 bg-white p-3">
-                <Field label="Nom du modèle" htmlFor="ai-model-name">
+                {preset.modelCatalog.length > 0 && (
+                  <div className="space-y-1.5">
+                    <p className="text-2xs font-semibold uppercase tracking-wide text-ink-500">
+                      Derniers modèles {preset.shortLabel}
+                    </p>
+                    <div className="grid gap-1.5 sm:grid-cols-2">
+                      {preset.modelCatalog.map((m) => {
+                        const selected = model === m.id;
+                        const tierBadgeCls =
+                          m.tier === 'eco'
+                            ? 'bg-lagoon-50 text-lagoon-700 border-lagoon-200'
+                            : m.tier === 'balanced'
+                              ? 'bg-aurora-100/70 text-aurora-600 border-aurora-300'
+                              : 'bg-sun-50 text-sun-700 border-sun-300';
+                        const tierLabel = m.tier === 'eco' ? 'Éco' : m.tier === 'balanced' ? 'Équilibré' : 'Avancé';
+                        return (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => setModel(m.id)}
+                            className={cn(
+                              'flex flex-col items-start rounded-xl border p-2.5 text-left transition',
+                              selected
+                                ? 'border-lagoon-500 bg-lagoon-50/70 ring-1 ring-lagoon-500/20'
+                                : 'border-mist-200 bg-mist-50/50 hover:border-mist-300 hover:bg-white'
+                            )}
+                          >
+                            <div className="flex w-full items-center justify-between gap-2">
+                              <span className="truncate text-xs font-semibold text-ink">{m.label}</span>
+                              <span className={cn('shrink-0 rounded-full border px-1.5 py-0.5 text-[10px] font-semibold', tierBadgeCls)}>
+                                {tierLabel}
+                              </span>
+                            </div>
+                            <code className="mt-0.5 truncate font-mono text-[10px] text-ink-500">{m.id}</code>
+                            <span className="mt-1 text-[11px] leading-snug text-ink-600">{m.note}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <Field
+                  label="Identifiant exact du modèle (modifiable librement)"
+                  htmlFor="ai-model-name"
+                >
                   <Input
                     id="ai-model-name"
                     type="text"
@@ -275,26 +378,6 @@ export function AiProviderPanel() {
                     className="font-mono text-xs"
                   />
                 </Field>
-                {preset.suggestedModels.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="text-2xs text-ink-500">Modèles conseillés :</span>
-                    {preset.suggestedModels.map((m) => (
-                      <button
-                        key={m}
-                        type="button"
-                        onClick={() => setModel(m)}
-                        className={cn(
-                          'rounded-full border px-2.5 py-0.5 font-mono text-2xs transition',
-                          model === m
-                            ? 'border-lagoon-500 bg-lagoon-50 font-semibold text-lagoon-700'
-                            : 'border-mist-200 bg-mist-50 text-ink-600 hover:border-mist-300'
-                        )}
-                      >
-                        {m}
-                      </button>
-                    ))}
-                  </div>
-                )}
 
                 {preset.needsBaseUrl && (
                   <Field
@@ -328,6 +411,128 @@ export function AiProviderPanel() {
           )}
         </Card>
       )}
+
+      <Card className="space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Plafond mensuel &amp; consommation IA</h3>
+            <p className="mt-0.5 text-xs text-ink-500">
+              Suivi mensuel de l’organisation et passage automatique en transfert conseiller si la limite est atteinte.
+            </p>
+          </div>
+          {budgetUsage && budgetConfig.enabled && budgetConfig.monthly_token_limit > 0 && (
+            <Badge
+              tone={
+                budgetUsage.status === 'exceeded'
+                  ? 'danger'
+                  : budgetUsage.status === 'warning'
+                    ? 'warning'
+                    : 'success'
+              }
+            >
+              {budgetUsage.status === 'exceeded'
+                ? 'Plafond atteint'
+                : budgetUsage.status === 'warning'
+                  ? `Alerte (${budgetUsage.percent} %)`
+                  : `${budgetUsage.percent} % utilisé`}
+            </Badge>
+          )}
+        </div>
+
+        {budgetUsage && (
+          <div className="space-y-2 rounded-xl border border-mist-200 bg-mist-50/70 p-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+              <span className="font-semibold text-ink">
+                {budgetUsage.usedTokens.toLocaleString('fr-FR')} tokens ce mois-ci
+                {budgetConfig.enabled && budgetConfig.monthly_token_limit > 0 && (
+                  <span className="font-normal text-ink-500">
+                    {' '}
+                    / {budgetConfig.monthly_token_limit.toLocaleString('fr-FR')}
+                  </span>
+                )}
+              </span>
+              <span className="text-ink-600">
+                {budgetUsage.callsCount.toLocaleString('fr-FR')} appel{budgetUsage.callsCount > 1 ? 's' : ''} ·{' '}
+                {budgetUsage.estimatedCostEur.toLocaleString('fr-FR', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 4
+                })}{' '}
+                € estimés
+              </span>
+            </div>
+            {budgetConfig.enabled && budgetConfig.monthly_token_limit > 0 && (
+              <div className="h-2 w-full overflow-hidden rounded-full bg-mist-200">
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-all',
+                    budgetUsage.status === 'exceeded'
+                      ? 'bg-coral-500'
+                      : budgetUsage.status === 'warning'
+                        ? 'bg-sun-500'
+                        : 'bg-lagoon-600'
+                  )}
+                  style={{ width: `${Math.min(100, Math.max(2, budgetUsage.percent))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-lg border border-mist-200 bg-white px-3 py-2.5">
+          <Switch
+            checked={budgetConfig.enabled}
+            onChange={(checked) => setBudgetConfig((prev) => ({ ...prev, enabled: checked }))}
+            label="Activer un plafond mensuel de tokens"
+            description="Les règles exactes et salutations restent actives ; les questions RAG basculent directement vers un conseiller au dépassement."
+          />
+        </div>
+
+        {budgetConfig.enabled && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Limite mensuelle (tokens)" htmlFor="ai-budget-limit" hint="Ex. 500 000 ≈ 300 à 600 conversations IA">
+              <Input
+                id="ai-budget-limit"
+                type="number"
+                min={1000}
+                step={10000}
+                value={budgetConfig.monthly_token_limit}
+                onChange={(e) =>
+                  setBudgetConfig((prev) => ({
+                    ...prev,
+                    monthly_token_limit: Math.max(0, Number(e.target.value) || 0)
+                  }))
+                }
+              />
+            </Field>
+            <Field label="Seuil d’alerte (%)" htmlFor="ai-budget-alert" hint="Entre 50 % et 99 %">
+              <Input
+                id="ai-budget-alert"
+                type="number"
+                min={50}
+                max={99}
+                value={budgetConfig.alert_threshold_pct}
+                onChange={(e) =>
+                  setBudgetConfig((prev) => ({
+                    ...prev,
+                    alert_threshold_pct: Math.max(50, Math.min(99, Number(e.target.value) || 80))
+                  }))
+                }
+              />
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Message envoyé au visiteur en cas de dépassement" htmlFor="ai-budget-fallback">
+                <Input
+                  id="ai-budget-fallback"
+                  type="text"
+                  value={budgetConfig.fallback_message}
+                  onChange={(e) => setBudgetConfig((prev) => ({ ...prev, fallback_message: e.target.value }))}
+                  maxLength={500}
+                />
+              </Field>
+            </div>
+          </div>
+        )}
+      </Card>
 
       {testResult && <Notice kind={testResult.ok ? 'ok' : 'error'}>{testResult.text}</Notice>}
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}

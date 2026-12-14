@@ -61,24 +61,30 @@ export async function sendReplyNotificationEmail(params: {
   conversationId: string;
   replyText: string;
   resumeUrl?: string | null;
+  brandName?: string | null;
+  brandColor?: string | null;
+  siteKey?: string | null;
 }) {
   const ref = formatTicketRef(params.ticketNumber, params.conversationId);
-  const resumeLink = params.resumeUrl || `${APP_URL()}/widget`;
+  const resumeLink =
+    params.resumeUrl || `${APP_URL()}/widget${params.siteKey ? `?key=${encodeURIComponent(params.siteKey)}` : ''}`;
   const greeting = params.visitorName ? `Bonjour ${params.visitorName},` : 'Bonjour,';
   const sender = params.agentName || 'Votre conseiller';
+  const brandLabel = params.brandName?.trim() || 'Luminae';
+  const accent = /^#[0-9a-fA-F]{6}$/.test(params.brandColor ?? '') ? params.brandColor! : '#0B7A6E';
   const excerpt = params.replyText.slice(0, 1200);
 
-  const subject = `[${ref}] Nouvelle réponse de ${sender}`;
-  const text = `${greeting}\n\n${sender} vous a répondu sur votre demande ${ref} :\n\n"${excerpt}"\n\nReprendre la conversation : ${resumeLink}\n`;
+  const subject = `[${ref}] Nouvelle réponse de ${sender} (${brandLabel})`;
+  const text = `${greeting}\n\n${sender} vous a répondu sur votre demande ${ref} (${brandLabel}) :\n\n"${excerpt}"\n\nReprendre la conversation : ${resumeLink}\n`;
   const html = `
     <div style="font-family:system-ui,-apple-system,sans-serif;max-width:560px;margin:0 auto;color:#0F2233;line-height:1.5">
       <p style="font-size:14px">${escapeHtml(greeting)}</p>
       <p style="font-size:14px"><strong>${escapeHtml(sender)}</strong> vient de répondre à votre dossier <strong>${escapeHtml(ref)}</strong> :</p>
-      <blockquote style="margin:16px 0;padding:12px 16px;background:#F4F8FA;border-left:3px solid #0B7A6E;border-radius:8px;white-space:pre-wrap;font-size:14px">${escapeHtml(excerpt)}</blockquote>
+      <blockquote style="margin:16px 0;padding:12px 16px;background:#F4F8FA;border-left:3px solid ${escapeHtml(accent)};border-radius:8px;white-space:pre-wrap;font-size:14px">${escapeHtml(excerpt)}</blockquote>
       <p style="margin-top:20px">
-        <a href="${escapeHtml(resumeLink)}" style="display:inline-block;background:#0B7A6E;color:#fff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:600;font-size:14px">Reprendre la conversation</a>
+        <a href="${escapeHtml(resumeLink)}" style="display:inline-block;background:${escapeHtml(accent)};color:#fff;text-decoration:none;padding:10px 18px;border-radius:10px;font-weight:600;font-size:14px">Reprendre la conversation</a>
       </p>
-      <p style="margin-top:24px;font-size:12px;color:#5A7794">Luminae · Support client</p>
+      <p style="margin-top:24px;font-size:12px;color:#5A7794">${escapeHtml(brandLabel)} · Support client</p>
     </div>
   `;
 
@@ -92,8 +98,10 @@ export async function sendTranscriptEmail(params: {
   ticketNumber?: number | null;
   conversationId: string;
   messages: Array<{ sender: string; content: string; created_at: string }>;
+  brandName?: string | null;
 }) {
   const ref = formatTicketRef(params.ticketNumber, params.conversationId);
+  const brandLabel = params.brandName?.trim() || 'Luminae';
   const greeting = params.visitorName ? `Bonjour ${params.visitorName},` : 'Bonjour,';
   const lines = params.messages.map((m) => {
     const who = m.sender === 'visitor' ? 'Vous' : m.sender === 'agent' ? 'Conseiller' : m.sender === 'bot' ? 'Assistant IA' : 'Système';
@@ -101,7 +109,7 @@ export async function sendTranscriptEmail(params: {
     return `[${time}] ${who} : ${m.content}`;
   });
 
-  const subject = `[${ref}] Transcription de votre échange support`;
+  const subject = `[${ref}] Transcription de votre échange support (${brandLabel})`;
   const text = `${greeting}\n\nVoici la transcription de votre dossier ${ref} :\n\n${lines.join('\n\n')}\n`;
   const htmlRows = params.messages
     .map((m) => {
@@ -116,7 +124,7 @@ export async function sendTranscriptEmail(params: {
       <p style="font-size:14px">${escapeHtml(greeting)}</p>
       <p style="font-size:14px">Voici la transcription complète de votre dossier <strong>${escapeHtml(ref)}</strong> :</p>
       <div style="margin-top:16px">${htmlRows}</div>
-      <p style="margin-top:24px;font-size:12px;color:#5A7794">Luminae · Support client</p>
+      <p style="margin-top:24px;font-size:12px;color:#5A7794">${escapeHtml(brandLabel)} · Support client</p>
     </div>
   `;
 

@@ -20,11 +20,14 @@ import {
   TypingDots
 } from '@/components/widget/parts';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { parseMarkdownMedia } from '@/lib/markdown-media';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { playVisitorMessageSound } from '@/lib/browser-notify';
 import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
 import { useVisitorCall, VisitorCallOverlay } from '@/components/widget/call-overlay';
 import { MediaAssistOverlay } from '@/components/widget/media-assist-overlay';
+import { Icon } from '@/components/icons';
+import { setWidgetContextToken, widgetFetch } from '@/lib/widget-client';
 
 interface UiAttachment {
   id: string;
@@ -58,17 +61,41 @@ function uuid(): string {
   });
 }
 
-function getVisitorToken(): string {
+function getSiteKeyFromUrl(): string {
+  if (typeof window === 'undefined') return '';
   try {
-    let t = localStorage.getItem(TOKEN_KEY);
+    return (new URLSearchParams(window.location.search).get('key') ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+function getVisitorToken(siteKey?: string): string {
+  const storageKey = siteKey ? `${TOKEN_KEY}:${siteKey}` : TOKEN_KEY;
+  try {
+    let t = localStorage.getItem(storageKey);
     if (!t) {
       t = uuid();
-      localStorage.setItem(TOKEN_KEY, t);
+      localStorage.setItem(storageKey, t);
     }
     return t;
   } catch {
     return uuid();
   }
+}
+
+function getSeenAgentMsgId(siteKey?: string): string | null {
+  try {
+    return sessionStorage.getItem(`luminae:last-agent-msg-id:${siteKey || 'default'}`);
+  } catch {
+    return null;
+  }
+}
+
+function rememberSeenAgentMsgId(siteKey: string | undefined, msgId: string) {
+  try {
+    sessionStorage.setItem(`luminae:last-agent-msg-id:${siteKey || 'default'}`, msgId);
+  } catch {}
 }
 
 function claimedUrlFrom(event: MessageEvent): string | null {
@@ -127,6 +154,7 @@ interface PrechatConfig {
 
 export default function WidgetPage() {
   const [phase, setPhase] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [isEmbedded, setIsEmbedded] = useState(false);
   const [settings, setSettings] = useState<WidgetSettings | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
@@ -173,7 +201,18 @@ export default function WidgetPage() {
     button_label?: string;
     widget_display?: string;
   } | null>(null);
-  const [availability, setAvailability] = useState<{ open: boolean; waitPhrase: string } | null>(null);
+  const [availability, setAvailability] = useState<{
+    open: boolean;
+    state?: 'open' | 'busy' | 'offline';
+    waitPhrase: string;
+    expectedReplyTime?: string;
+    offlineMode?: string;
+    offlineBanner?: string;
+    collectEmailOffline?: boolean;
+    showNextOpening?: boolean;
+    hideHumanButtonOffline?: boolean;
+  } | null>(null);
+  const [offlineEmailDraft, setOfflineEmailDraft] = useState('');
   const [incident, setIncident] = useState<{
     enabled: boolean;
     title: string;
@@ -203,9 +242,28 @@ export default function WidgetPage() {
   const [mediaAgentName, setMediaAgentName] = useState('Votre conseiller');
   const [speedTestOpen, setSpeedTestOpen] = useState(false);
   const [speedAgentName, setSpeedAgentName] = useState('Votre conseiller');
+  const [screenshotModalOpen, setScreenshotModalOpen] = useState(false);
+  const [screenshotAgentName, setScreenshotAgentName] = useState('Votre conseiller');
+  const [screenshotBusy, setScreenshotBusy] = useState(false);
+  const [screenshotError, setScreenshotError] = useState<string | null>(null);
+  const screenshotFallbackInputRef = useRef<HTMLInputElement | null>(null);
+  const handledScreenshotIdsRef = useRef<Set<string>>(new Set());
   const [quickAssist, setQuickAssist] = useState<{ agentName: string; code: string } | null>(null);
   // Dernière synchronisation envoyée au serveur (voir quota `cobrowseSync`).
   const lastCobrowseSyncRef = useRef(0);
+  // Synchro « trailing » : le dernier état capturé part toujours, même s'il
+  // arrive pendant la fenêtre de 1,2 s ou une pause après un 429.
+  const cobrowsePendingRef = useRef<{ conversationId: string; vp: Record<string, unknown> } | null>(null);
+  const cobrowseSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cobrowseBackoffRef = useRef(0);
+  const cobrowseBlockedUntilRef = useRef(0);
+  // Dernier signe de vie du conseiller (pointeur, clic, défilement, ping) :
+  // sans lui pendant ~10 min, la session est considérée abandonnée.
+  const lastAgentSignalRef = useRef(0);
+  const endCobrowseAsVisitorRef = useRef<() => void>(() => {});
+  const declineDiagRef = useRef<() => void>(() => {});
+  const declineScreenshotRef = useRef<() => void>(() => {});
+  const rejectCobrowseRef = useRef<() => void>(() => {});
 
   // Dictée vocale « gérée par IA » : enregistrement → transcription Mistral
   // (Voxtral, UE) + nettoyage LLM. L'audio n'est jamais conservé.
@@ -217,7 +275,9 @@ export default function WidgetPage() {
   const micStreamRef = useRef<MediaStream | null>(null);
   const maxRecordTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const tokenRef = useRef<string>(getVisitorToken());
+  const initialSiteKey = getSiteKeyFromUrl();
+  const siteKeyRef = useRef<string>(initialSiteKey);
+  const tokenRef = useRef<string>(getVisitorToken(initialSiteKey));
   const accessTokenRef = useRef<string | null>(null);
   const parentOriginRef = useRef<string | null>(null);
   // En mode embarqué (?embed=1), le widget démarre fermé : on n'envoie pas d'accusé de lecture tant qu'il n'est pas réellement ouvert.
@@ -229,7 +289,35 @@ export default function WidgetPage() {
   const endRef = useRef<HTMLDivElement>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastTypingSent = useRef(0);
+  const isTypingActiveRef = useRef(false);
+  const lastSessionSyncRef = useRef(0);
   const channelRef = useRef<any>(null);
+  const lastAgentMsgIdRef = useRef<string | null>(null);
+  const lastReceiptSentRef = useRef<{ convId: string; kind: 'delivered' | 'read'; msgId: string | null } | null>(null);
+
+  useEffect(() => {
+    const lastAgent = [...messages].reverse().find((m) => m.sender === 'agent');
+    lastAgentMsgIdRef.current = lastAgent?.id ?? null;
+  }, [messages]);
+
+  const sendVisitorReceipt = useCallback(
+    (kind: 'delivered' | 'read', targetMsgId?: string | null) => {
+      if (!conversationId) return;
+      const msgId = targetMsgId ?? lastAgentMsgIdRef.current;
+      if (!msgId) return;
+      const prev = lastReceiptSentRef.current;
+      if (prev && prev.convId === conversationId && prev.msgId === msgId) {
+        if (prev.kind === kind || prev.kind === 'read') return;
+      }
+      lastReceiptSentRef.current = { convId: conversationId, kind, msgId };
+      widgetFetch('/api/widget/read', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: tokenRef.current, conversationId, kind })
+      }).catch(() => {});
+    },
+    [conversationId]
+  );
 
   useEffect(() => {
     soundMutedRef.current = soundMuted;
@@ -239,19 +327,295 @@ export default function WidgetPage() {
     statusRef.current = status;
   }, [status]);
 
-  // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing / Diagnostic).
+  function resetCobrowseSync() {
+    if (cobrowseSyncTimerRef.current) clearTimeout(cobrowseSyncTimerRef.current);
+    cobrowseSyncTimerRef.current = null;
+    cobrowsePendingRef.current = null;
+    cobrowseBackoffRef.current = 0;
+    cobrowseBlockedUntilRef.current = 0;
+  }
+
+  function scheduleCobrowseSync() {
+    if (cobrowseSyncTimerRef.current) return;
+    const now = Date.now();
+    const wait = Math.max(0, 1200 - (now - lastCobrowseSyncRef.current), cobrowseBlockedUntilRef.current - now);
+    cobrowseSyncTimerRef.current = setTimeout(flushCobrowseSync, wait);
+  }
+
+  function flushCobrowseSync() {
+    cobrowseSyncTimerRef.current = null;
+    const pending = cobrowsePendingRef.current;
+    cobrowsePendingRef.current = null;
+    if (!pending || !isCobrowsingRef.current) return;
+    lastCobrowseSyncRef.current = Date.now();
+    widgetFetch('/api/widget/cobrowse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: tokenRef.current,
+        conversationId: pending.conversationId,
+        action: 'sync',
+        viewport: pending.vp
+      })
+    })
+      .then((res) => {
+        if (res.ok) {
+          cobrowseBackoffRef.current = 0;
+          return;
+        }
+        if (res.status === 429) {
+          // Quota atteint : on ralentit (délai doublé, 5 à 30 s) au lieu d'insister,
+          // puis on renvoie une seule fois l'état le plus récent.
+          const retryAfter = Number(res.headers.get('Retry-After')) || 0;
+          cobrowseBackoffRef.current = Math.min(30000, Math.max(cobrowseBackoffRef.current * 2, retryAfter * 1000, 5000));
+          cobrowseBlockedUntilRef.current = Date.now() + cobrowseBackoffRef.current;
+          if (!cobrowsePendingRef.current) cobrowsePendingRef.current = pending;
+          scheduleCobrowseSync();
+        }
+      })
+      .catch(() => {});
+  }
+
+  // Fin de session décidée côté visiteur (bouton, expiration) : coupe l'hôte,
+  // les synchros en attente et prévient le conseiller.
+  function endCobrowseAsVisitor() {
+    isCobrowsingRef.current = false;
+    setIsCobrowsing(false);
+    resetCobrowseSync();
+    postToParent({ type: 'luminae:cobrowse_stop' });
+    if (!conversationId) return;
+    widgetFetch('/api/widget/cobrowse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tokenRef.current, conversationId, action: 'stop' }),
+      keepalive: true
+    }).catch(() => {});
+  }
+
+  // Refus de la demande (bouton « Refuser » ou touche Échap).
+  async function rejectCobrowse() {
+    setCobrowseBusy(true);
+    try {
+      await widgetFetch('/api/widget/cobrowse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          token: tokenRef.current,
+          conversationId,
+          action: 'reject'
+        })
+      });
+    } catch {}
+    setCobrowseBusy(false);
+    setCobrowseModalOpen(false);
+  }
+
+  // Refus du diagnostic : le conseiller en est informé (note interne).
+  function declineDiag() {
+    setDiagModalOpen(false);
+    if (!conversationId) return;
+    widgetFetch('/api/widget/media-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tokenRef.current, conversationId, declined: 'diagnostic' })
+    }).catch(() => {});
+  }
+
+  function declineScreenshot() {
+    setScreenshotModalOpen(false);
+    setScreenshotError(null);
+    if (!conversationId) return;
+    widgetFetch('/api/widget/media-report', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: tokenRef.current, conversationId, declined: 'screenshot' })
+    }).catch(() => {});
+  }
+
+  async function sendCapturedImageFile(file: File) {
+    if (!conversationId) return;
+    const form = new FormData();
+    form.append('file', file);
+    form.append('token', tokenRef.current);
+    form.append('conversationId', conversationId);
+    const upRes = await widgetFetch('/api/widget/attachments', { method: 'POST', body: form });
+    const upData = await upRes.json().catch(() => ({}));
+    if (!upRes.ok || !upData.attachment) {
+      throw new Error(upData.error || 'L’envoi de la capture a échoué.');
+    }
+
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (accessTokenRef.current) {
+      headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
+    }
+    const msgRes = await widgetFetch('/api/widget/messages', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        conversationId,
+        content: 'Capture d’écran envoyée',
+        token: tokenRef.current,
+        context: contextRef.current,
+        attachments: [upData.attachment]
+      })
+    });
+    const msgData = await msgRes.json().catch(() => ({}));
+    if (!msgRes.ok) {
+      throw new Error(msgData.error || 'La capture n’a pas pu être publiée dans le chat.');
+    }
+    if (Array.isArray(msgData.messages) && msgData.messages.length > 0) {
+      setMessages(msgData.messages);
+    }
+    if (msgData.conversationId && msgData.conversationId !== conversationId) {
+      setConversationId(msgData.conversationId);
+    }
+    if (msgData.status) {
+      setStatus(msgData.status);
+    }
+    setConversationStarted(true);
+    setScreenshotModalOpen(false);
+    setScreenshotError(null);
+    scrollBottom();
+  }
+
+  async function captureAndSendScreenshot() {
+    if (!conversationId || screenshotBusy) return;
+    setScreenshotError(null);
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getDisplayMedia) {
+      screenshotFallbackInputRef.current?.click();
+      return;
+    }
+
+    setScreenshotBusy(true);
+
+    let stream: MediaStream | null = null;
+    try {
+      stream = await navigator.mediaDevices.getDisplayMedia({
+        video: { displaySurface: 'monitor' },
+        audio: false
+      } as MediaStreamConstraints);
+
+      const video = document.createElement('video');
+      video.muted = true;
+      video.playsInline = true;
+      video.srcObject = stream;
+
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('Délai dépassé lors de la capture.')), 5000);
+        video.onloadedmetadata = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        video.onerror = () => {
+          clearTimeout(timer);
+          reject(new Error('Flux vidéo illisible.'));
+        };
+      });
+
+      await video.play();
+      await new Promise<void>((r) => requestAnimationFrame(() => setTimeout(r, 120)));
+
+      const vw = video.videoWidth || 1280;
+      const vh = video.videoHeight || 720;
+      const maxWidth = 1920;
+      const scale = vw > maxWidth ? maxWidth / vw : 1;
+      const cw = Math.max(1, Math.round(vw * scale));
+      const ch = Math.max(1, Math.round(vh * scale));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = cw;
+      canvas.height = ch;
+      const ctx2d = canvas.getContext('2d');
+      if (!ctx2d) throw new Error('Impossible de préparer la capture.');
+      ctx2d.drawImage(video, 0, 0, cw, ch);
+
+      // Arrêt immédiat de la capture dès l'image prise
+      stream.getTracks().forEach((t) => t.stop());
+      stream = null;
+      video.srcObject = null;
+
+      let blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/jpeg', 0.86));
+      if (!blob) {
+        blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
+      }
+      if (!blob) throw new Error('Impossible de générer le fichier image.');
+
+      const ext = blob.type === 'image/png' ? 'png' : 'jpg';
+      const stamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+      const file = new File([blob], `capture-ecran-${stamp}.${ext}`, { type: blob.type || 'image/jpeg' });
+      await sendCapturedImageFile(file);
+    } catch (err: any) {
+      if (err?.name === 'NotAllowedError' || err?.name === 'AbortError') {
+        setScreenshotError('Capture annulée. Cliquez sur « Prendre et envoyer la capture » ou importez une image.');
+      } else {
+        setScreenshotError(err?.message || 'Impossible de prendre la capture d’écran.');
+      }
+    } finally {
+      if (stream) {
+        stream.getTracks().forEach((t) => t.stop());
+      }
+      setScreenshotBusy(false);
+    }
+  }
+
+  async function onPickFallbackScreenshot(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || screenshotBusy) return;
+    setScreenshotBusy(true);
+    setScreenshotError(null);
+    try {
+      await sendCapturedImageFile(file);
+    } catch (err: any) {
+      setScreenshotError(err?.message || 'Impossible d’envoyer cette image.');
+    } finally {
+      setScreenshotBusy(false);
+    }
+  }
+
   useEffect(() => {
-    if (!rgpdModalOpen && !cobrowseModalOpen && !diagModalOpen) return;
+    endCobrowseAsVisitorRef.current = endCobrowseAsVisitor;
+    rejectCobrowseRef.current = rejectCobrowse;
+    declineDiagRef.current = declineDiag;
+    declineScreenshotRef.current = declineScreenshot;
+  });
+
+  useEffect(() => () => resetCobrowseSync(), []);
+
+  // Session fantôme : le conseiller a fermé son onglet sans arrêt propre.
+  useEffect(() => {
+    if (!isCobrowsing) return;
+    lastAgentSignalRef.current = Date.now();
+    const id = setInterval(() => {
+      if (Date.now() - lastAgentSignalRef.current > 10 * 60 * 1000) endCobrowseAsVisitorRef.current();
+    }, 30000);
+    return () => clearInterval(id);
+  }, [isCobrowsing]);
+
+  // Touche Échap pour fermer les modales accessibles (RGPD / Co-browsing / Diagnostic / Capture).
+  useEffect(() => {
+    if (!rgpdModalOpen && !cobrowseModalOpen && !diagModalOpen && !screenshotModalOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (rgpdModalOpen && !rgpdBusy) setRgpdModalOpen(false);
-        if (cobrowseModalOpen && !cobrowseBusy) setCobrowseModalOpen(false);
-        if (diagModalOpen && !diagBusy) setDiagModalOpen(false);
+        if (cobrowseModalOpen && !cobrowseBusy) rejectCobrowseRef.current();
+        if (diagModalOpen && !diagBusy) declineDiagRef.current();
+        if (screenshotModalOpen && !screenshotBusy) declineScreenshotRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [rgpdModalOpen, rgpdBusy, cobrowseModalOpen, cobrowseBusy, diagModalOpen, diagBusy]);
+  }, [
+    rgpdModalOpen,
+    rgpdBusy,
+    cobrowseModalOpen,
+    cobrowseBusy,
+    diagModalOpen,
+    diagBusy,
+    screenshotModalOpen,
+    screenshotBusy
+  ]);
 
   // Libère le micro et le MediaRecorder si le widget est démonté en cours d'enregistrement.
   useEffect(() => {
@@ -283,7 +647,7 @@ export default function WidgetPage() {
       const fd = new FormData();
       fd.append('token', tokenRef.current);
       fd.append('audio', blob, `dictee.${ext}`);
-      const res = await fetch('/api/widget/transcribe', { method: 'POST', body: fd });
+      const res = await widgetFetch('/api/widget/transcribe', { method: 'POST', body: fd });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setDictationError(j.error ?? 'La transcription a échoué.');
@@ -387,8 +751,23 @@ export default function WidgetPage() {
     requestAnimationFrame(() => endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }));
   }, []);
 
+  const openScreenshotRequest = useCallback(
+    (reqId: string | null | undefined, agentName?: string | null) => {
+      if (reqId) {
+        if (handledScreenshotIdsRef.current.has(reqId)) return;
+        handledScreenshotIdsRef.current.add(reqId);
+      }
+      setScreenshotAgentName(agentName || 'Votre conseiller');
+      setScreenshotError(null);
+      setScreenshotModalOpen(true);
+      postToParent({ type: 'luminae:open' });
+    },
+    [postToParent]
+  );
+
   const refreshMessages = useCallback(async () => {
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    lastSessionSyncRef.current = Date.now();
     // Une conversation résolue reste affichée pour permettre le CSAT et la lecture :
     // ne jamais l'écraser par le tableau vide renvoyé par /api/widget/session.
     if (statusRef.current === 'resolved') return;
@@ -397,20 +776,37 @@ export default function WidgetPage() {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
     try {
-      const res = await fetch('/api/widget/session', {
+      const res = await widgetFetch('/api/widget/session', {
         method: 'POST',
         headers,
-        body: JSON.stringify({ token: tokenRef.current, context: contextRef.current })
+        body: JSON.stringify({
+          token: tokenRef.current,
+          siteKey: siteKeyRef.current || undefined,
+          embedded: typeof window !== 'undefined' && window.self !== window.top,
+          context: contextRef.current
+        })
       });
       if (res.ok) {
         const data = await res.json();
+        if (typeof data.contextToken === 'string') setWidgetContextToken(data.contextToken);
         if (data.telephony) setTelephony(data.telephony);
         if (data.prechat) setPrechat(data.prechat);
         if (data.availability) setAvailability(data.availability);
         setIncident(data.incident ?? null);
+        if (data.pendingScreenshot?.id) {
+          openScreenshotRequest(data.pendingScreenshot.id, data.pendingScreenshot.agentName);
+        }
         if (data.conversation && Array.isArray(data.messages)) {
+          const serverMsgs = data.messages as UiMessage[];
+          const latestAgent = [...serverMsgs].reverse().find((m) => m.sender === 'agent');
+          if (latestAgent && latestAgent.id !== lastAgentMsgIdRef.current) {
+            lastAgentMsgIdRef.current = latestAgent.id;
+            rememberSeenAgentMsgId(siteKeyRef.current, latestAgent.id);
+            if (!widgetOpenRef.current && data.conversation.status !== 'resolved') {
+              postToParent({ type: 'luminae:open' });
+            }
+          }
           setMessages((prev) => {
-            const serverMsgs = data.messages as UiMessage[];
             if (serverMsgs.length > prev.filter((m) => !m.failed && !m.id.startsWith('sys_rgpd_')).length) {
               const last = serverMsgs[serverMsgs.length - 1];
               if ((last?.sender === 'bot' || last?.sender === 'agent') && !soundMutedRef.current) {
@@ -426,7 +822,7 @@ export default function WidgetPage() {
         if (data.conversation?.status) setStatus(data.conversation.status);
       }
     } catch {}
-  }, []);
+  }, [openScreenshotRequest, postToParent]);
 
   useEffect(() => {
     let cancelled = false;
@@ -452,14 +848,22 @@ export default function WidgetPage() {
       }
 
       try {
-        const res = await fetch('/api/widget/session', {
+        const res = await widgetFetch('/api/widget/session', {
           method: 'POST',
           headers,
-          body: JSON.stringify({ token: tokenRef.current, context: contextRef.current })
+          body: JSON.stringify({
+            token: tokenRef.current,
+            siteKey: siteKeyRef.current || undefined,
+            embedded: typeof window !== 'undefined' && window.self !== window.top,
+            context: contextRef.current
+          })
         });
         const data = await res.json();
         if (!res.ok) throw new Error(data.error ?? 'Session impossible');
         if (cancelled) return;
+        if (typeof data.contextToken === 'string') {
+          setWidgetContextToken(data.contextToken);
+        }
         setSettings(data.settings);
       if (data.settings) {
         postToParent({
@@ -472,10 +876,14 @@ export default function WidgetPage() {
         if (data.prechat) setPrechat(data.prechat);
         if (data.availability) setAvailability(data.availability);
         setIncident(data.incident ?? null);
+        if (data.pendingScreenshot?.id) {
+          openScreenshotRequest(data.pendingScreenshot.id, data.pendingScreenshot.agentName);
+        }
         if (data.triggers) {
           postToParent({ type: 'luminae:triggers', triggers: data.triggers });
         }
-        setMessages(data.messages ?? []);
+        const loadedMsgs = (data.messages ?? []) as UiMessage[];
+        setMessages(loadedMsgs);
         setFeedbacks(data.feedback ?? {});
         if (data.conversationId) setConversationId(data.conversationId);
         setVisitorName(data.visitorName ?? null);
@@ -483,15 +891,51 @@ export default function WidgetPage() {
           setConversationStarted(true);
           setStatus(data.conversation.status);
         }
+        const latestAgent = [...loadedMsgs].reverse().find((m) => m.sender === 'agent');
+        if (latestAgent) {
+          const lastMsg = loadedMsgs[loadedMsgs.length - 1];
+          const hasVisitorMsg = loadedMsgs.some((m) => m.sender === 'visitor');
+          const seenAgentId = getSeenAgentMsgId(siteKeyRef.current);
+          lastAgentMsgIdRef.current = latestAgent.id;
+          const isFreshReplyWhileClosed =
+            lastMsg?.sender === 'agent' &&
+            hasVisitorMsg &&
+            data.conversation?.status !== 'resolved' &&
+            seenAgentId !== latestAgent.id &&
+            (seenAgentId !== null || Date.now() - new Date(latestAgent.created_at).getTime() < 30 * 60 * 1000);
+          if (isFreshReplyWhileClosed && !widgetOpenRef.current) {
+            postToParent({ type: 'luminae:open' });
+          }
+          rememberSeenAgentMsgId(siteKeyRef.current, latestAgent.id);
+        }
         setPhase('ready');
-      } catch {
-        if (!cancelled) setPhase('error');
+      } catch (err) {
+        if (!cancelled) {
+          setLoadError(err instanceof Error ? err.message : null);
+          setPhase('error');
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, [postToParent]);
+  }, [postToParent, openScreenshotRequest]);
+
+  // Resynchronise le bandeau d'urgence et les messages au retour sur l'onglet/fenêtre
+  useEffect(() => {
+    if (phase !== 'ready') return;
+    const syncOnReturn = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (Date.now() - lastSessionSyncRef.current < 5000) return;
+      void refreshMessages();
+    };
+    document.addEventListener('visibilitychange', syncOnReturn);
+    window.addEventListener('focus', syncOnReturn);
+    return () => {
+      document.removeEventListener('visibilitychange', syncOnReturn);
+      window.removeEventListener('focus', syncOnReturn);
+    };
+  }, [phase, refreshMessages]);
 
   // Écoute des messages provenant du site hôte (navigation, co-browsing) avec validation d'origine (SEC-H03)
   useEffect(() => {
@@ -513,7 +957,7 @@ export default function WidgetPage() {
           contextRef.current.url = href;
           if (title) contextRef.current.title = title;
           if (conversationId && conversationStarted) {
-            fetch('/api/widget/navigation', {
+            widgetFetch('/api/widget/navigation', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
@@ -545,26 +989,16 @@ export default function WidgetPage() {
             ...(safeElements ? { elementsSummary: safeElements } : {})
           };
 
-          const nowMs = Date.now();
-          if (nowMs - lastCobrowseSyncRef.current < 1200) return;
-          lastCobrowseSyncRef.current = nowMs;
-          fetch('/api/widget/cobrowse', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              token: tokenRef.current,
-              conversationId,
-              action: 'sync',
-              viewport: vp
-            })
-          }).catch(() => {});
+          cobrowsePendingRef.current = { conversationId, vp };
+          scheduleCobrowseSync();
         }
       } else if (e.data.type === 'luminae:cobrowse_stop_from_host') {
         // Le visiteur a cliqué sur "Arrêter l'assistance" depuis la bannière hôte
         isCobrowsingRef.current = false;
         setIsCobrowsing(false);
+        resetCobrowseSync();
         if (conversationId) {
-          fetch('/api/widget/cobrowse', {
+          widgetFetch('/api/widget/cobrowse', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -576,7 +1010,7 @@ export default function WidgetPage() {
         }
       } else if (e.data.type === 'luminae:diagnostic_data' && e.data.diagnostic) {
         if (conversationId) {
-          fetch('/api/widget/diagnostic', {
+          widgetFetch('/api/widget/diagnostic', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
@@ -593,7 +1027,7 @@ export default function WidgetPage() {
         }
       } else if (e.data.type === 'luminae:identify' && e.data.identity && typeof e.data.identity === 'object') {
         const idObj = e.data.identity as Record<string, unknown>;
-        fetch('/api/widget/identify', {
+        widgetFetch('/api/widget/identify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
@@ -623,11 +1057,7 @@ export default function WidgetPage() {
         const opened = Boolean(e.data.open);
         widgetOpenRef.current = opened;
         if (opened && conversationId && typeof document !== 'undefined' && document.visibilityState === 'visible') {
-          fetch('/api/widget/read', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ token: tokenRef.current, conversationId })
-          }).catch(() => {});
+          sendVisitorReceipt('read');
         }
       } else if (e.data.type === 'luminae:proactive_open') {
         const promptHint = typeof e.data.suggestedPrompt === 'string' ? e.data.suggestedPrompt.trim() : '';
@@ -638,7 +1068,23 @@ export default function WidgetPage() {
     };
     window.addEventListener('message', onHostMessage);
     return () => window.removeEventListener('message', onHostMessage);
-  }, [conversationId, conversationStarted]);
+  }, [conversationId, conversationStarted, sendVisitorReceipt]);
+
+  // Accusé « Lu » dès que l'onglet redevient visible et que le widget est ouvert
+  useEffect(() => {
+    if (!conversationId) return;
+    const onVisible = () => {
+      if (widgetOpenRef.current && typeof document !== 'undefined' && document.visibilityState === 'visible') {
+        sendVisitorReceipt('read');
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onVisible);
+    };
+  }, [conversationId, sendVisitorReceipt]);
 
   // Temps réel conversationnel avec écoute privée et token
   useEffect(() => {
@@ -665,17 +1111,19 @@ export default function WidgetPage() {
           if (msg.sender === 'bot') {
             setStreamingBotText('');
           }
-          if (
-            msg.sender === 'agent' &&
-            widgetOpenRef.current &&
-            typeof document !== 'undefined' &&
-            document.visibilityState === 'visible'
-          ) {
-            fetch('/api/widget/read', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: tokenRef.current, conversationId })
-            }).catch(() => {});
+          if (msg.sender === 'agent') {
+            const canSeeNow =
+              widgetOpenRef.current &&
+              typeof document !== 'undefined' &&
+              document.visibilityState === 'visible';
+            sendVisitorReceipt(canSeeNow ? 'read' : 'delivered', msg.id);
+            if (lastAgentMsgIdRef.current !== msg.id) {
+              lastAgentMsgIdRef.current = msg.id;
+              rememberSeenAgentMsgId(siteKeyRef.current, msg.id);
+              if (!widgetOpenRef.current && statusRef.current !== 'resolved') {
+                postToParent({ type: 'luminae:open' });
+              }
+            }
           }
           setMessages((prev) => {
             if (prev.some((m) => m.id === msg.id)) return prev;
@@ -734,16 +1182,47 @@ export default function WidgetPage() {
           // invisible et le conseiller attendrait indéfiniment.
           postToParent({ type: 'luminae:open' });
         })
+        .on('broadcast', { event: 'cobrowse:ping' }, () => {
+          lastAgentSignalRef.current = Date.now();
+        })
         .on('broadcast', { event: 'cobrowse:cursor' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
           postToParent({ type: 'luminae:cobrowse_cursor', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:click' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
           postToParent({ type: 'luminae:cobrowse_click', ...payload });
         })
         .on('broadcast', { event: 'cobrowse:scroll' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
           postToParent({ type: 'luminae:cobrowse_scroll', ...payload });
         })
+        .on('broadcast', { event: 'cobrowse:scroll_top' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_scroll_top', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:draw' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_draw', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:clear_draw' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_clear_draw', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:fill' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_fill', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:navigate' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_navigate', ...payload });
+        })
+        .on('broadcast', { event: 'cobrowse:refresh' }, ({ payload }: { payload: any }) => {
+          lastAgentSignalRef.current = Date.now();
+          postToParent({ type: 'luminae:cobrowse_refresh', ...payload });
+        })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
+          resetCobrowseSync();
           isCobrowsingRef.current = false;
           setIsCobrowsing(false);
           setCobrowseModalOpen(false);
@@ -782,6 +1261,13 @@ export default function WidgetPage() {
           setSpeedTestOpen(true);
           postToParent({ type: 'luminae:open' });
         })
+        .on('broadcast', { event: 'assist:screenshot' }, ({ payload }: { payload: any }) => {
+          openScreenshotRequest(payload?.id ?? null, payload?.agent_name);
+        })
+        .on('broadcast', { event: 'incident:update' }, ({ payload }: { payload: any }) => {
+          const inc = payload?.incident;
+          setIncident(inc && inc.enabled ? inc : null);
+        })
         .on('broadcast', { event: 'assist:quick_assist' }, ({ payload }: { payload: any }) => {
           if (typeof payload?.code === 'string' && payload.code.trim()) {
             setQuickAssist({
@@ -793,17 +1279,12 @@ export default function WidgetPage() {
         })
         .subscribe((st) => {
           setRealtimeConnected(st === 'SUBSCRIBED');
-          if (
-            st === 'SUBSCRIBED' &&
-            widgetOpenRef.current &&
-            typeof document !== 'undefined' &&
-            document.visibilityState === 'visible'
-          ) {
-            fetch('/api/widget/read', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ token: tokenRef.current, conversationId })
-            }).catch(() => {});
+          if (st === 'SUBSCRIBED' && lastAgentMsgIdRef.current) {
+            const canSeeNow =
+              widgetOpenRef.current &&
+              typeof document !== 'undefined' &&
+              document.visibilityState === 'visible';
+            sendVisitorReceipt(canSeeNow ? 'read' : 'delivered', lastAgentMsgIdRef.current);
           }
         });
     })();
@@ -814,7 +1295,7 @@ export default function WidgetPage() {
       channelRef.current = null;
       if (channel) supabase.removeChannel(channel);
     };
-  }, [conversationId, scrollBottom, postToParent]);
+  }, [conversationId, scrollBottom, postToParent, sendVisitorReceipt, openScreenshotRequest]);
 
   // Filet de sécurité anti-429 (SEC-H05) : polling espacé uniquement si la conversation a démarré
   useEffect(() => {
@@ -853,7 +1334,7 @@ export default function WidgetPage() {
       form.append('file', file);
       form.append('token', tokenRef.current);
       form.append('conversationId', conversationId);
-      const res = await fetch('/api/widget/attachments', { method: 'POST', body: form });
+      const res = await widgetFetch('/api/widget/attachments', { method: 'POST', body: form });
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data.attachment) {
         setActionError(data.error || 'Le fichier n’a pas pu être envoyé.');
@@ -867,10 +1348,29 @@ export default function WidgetPage() {
     }
   }
 
+  const stopTypingPing = useCallback(() => {
+    if (typingTimer.current) {
+      clearTimeout(typingTimer.current);
+      typingTimer.current = null;
+    }
+    if (!isTypingActiveRef.current || !conversationId || !conversationStarted) {
+      isTypingActiveRef.current = false;
+      return;
+    }
+    isTypingActiveRef.current = false;
+    lastTypingSent.current = 0;
+    widgetFetch('/api/widget/typing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId, typing: false, preview: '', token: tokenRef.current })
+    }).catch(() => {});
+  }, [conversationId, conversationStarted]);
+
   async function send(content: string) {
     const text = content.trim();
     const attsToSend = pendingAttachments;
     if ((!text && attsToSend.length === 0) || sending || sendingRef.current) return;
+    stopTypingPing();
     sendingRef.current = true;
     setSending(true);
     setActionError(null);
@@ -880,7 +1380,7 @@ export default function WidgetPage() {
     const optimistic: UiMessage = {
       id: tempId,
       sender: 'visitor',
-      content: text || '📎 Pièce jointe',
+      content: text || 'Pièce jointe',
       created_at: new Date().toISOString(),
       attachments: attsToSend.map((a, idx) => ({
         id: `tmp-att-${idx}`,
@@ -899,7 +1399,7 @@ export default function WidgetPage() {
     }
 
     try {
-      const res = await fetch('/api/widget/messages', {
+      const res = await widgetFetch('/api/widget/messages', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -953,7 +1453,7 @@ export default function WidgetPage() {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
     try {
-      const res = await fetch('/api/widget/escalate', {
+      const res = await widgetFetch('/api/widget/escalate', {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -983,6 +1483,7 @@ export default function WidgetPage() {
 
   async function restartConversation() {
     if (isCobrowsing) {
+      resetCobrowseSync();
       isCobrowsingRef.current = false;
       setIsCobrowsing(false);
       setCobrowseModalOpen(false);
@@ -1009,17 +1510,20 @@ export default function WidgetPage() {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
     try {
-      const res = await fetch('/api/widget/session', {
+      const res = await widgetFetch('/api/widget/session', {
         method: 'POST',
         headers,
         body: JSON.stringify({
           token: tokenRef.current,
+          siteKey: siteKeyRef.current || undefined,
+          embedded: typeof window !== 'undefined' && window.self !== window.top,
           forceNewConversation: true,
           context: contextRef.current
         })
       });
       if (res.ok) {
         const data = await res.json();
+        if (typeof data.contextToken === 'string') setWidgetContextToken(data.contextToken);
         if (data.conversationId) setConversationId(data.conversationId);
       }
     } catch {}
@@ -1031,7 +1535,7 @@ export default function WidgetPage() {
     if (accessTokenRef.current) {
       headers['Authorization'] = `Bearer ${accessTokenRef.current}`;
     }
-    fetch('/api/widget/feedback', {
+    widgetFetch('/api/widget/feedback', {
       method: 'POST',
       headers,
       body: JSON.stringify({ messageId, value, token: tokenRef.current })
@@ -1043,7 +1547,7 @@ export default function WidgetPage() {
     if (!n) return;
     setVisitorName(n);
     setNameDraft('');
-    fetch('/api/widget/identify', {
+    widgetFetch('/api/widget/identify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ name: n, token: tokenRef.current })
@@ -1056,7 +1560,7 @@ export default function WidgetPage() {
     setPrechatBusy(true);
     setActionError(null);
     try {
-      const res = await fetch('/api/widget/identify', {
+      const res = await widgetFetch('/api/widget/identify', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1095,7 +1599,7 @@ export default function WidgetPage() {
     setRgpdBusy(true);
     setActionError(null);
     try {
-      const res = await fetch('/api/widget/erase-request', {
+      const res = await widgetFetch('/api/widget/erase-request', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1120,7 +1624,7 @@ export default function WidgetPage() {
     setCsatBusy(true);
     setActionError(null);
     try {
-      const res = await fetch('/api/widget/csat', {
+      const res = await widgetFetch('/api/widget/csat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1148,33 +1652,65 @@ export default function WidgetPage() {
     (val: string) => {
       setInput(val);
       if (!conversationId || !conversationStarted) return;
-      const ping = (typing: boolean) =>
-        fetch('/api/widget/typing', {
+      const trimmed = val.trim();
+      if (!trimmed) {
+        stopTypingPing();
+        return;
+      }
+
+      const ping = (typing: boolean, previewText = '') =>
+        widgetFetch('/api/widget/typing', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ conversationId, typing, token: tokenRef.current })
+          body: JSON.stringify({
+            conversationId,
+            typing,
+            preview: previewText,
+            token: tokenRef.current
+          })
         }).catch(() => {});
 
       const now = Date.now();
-      if (now - lastTypingSent.current > 1500) {
+      if (!isTypingActiveRef.current || now - lastTypingSent.current > 900) {
         lastTypingSent.current = now;
-        ping(true);
+        isTypingActiveRef.current = true;
+        ping(true, trimmed.slice(0, 160));
       }
       if (typingTimer.current) clearTimeout(typingTimer.current);
-      typingTimer.current = setTimeout(() => ping(false), 2000);
+      typingTimer.current = setTimeout(() => {
+        isTypingActiveRef.current = false;
+        lastTypingSent.current = 0;
+        ping(false, '');
+      }, 2500);
     },
-    [conversationId, conversationStarted]
+    [conversationId, conversationStarted, stopTypingPing]
   );
 
   const accent = settings?.accent_color ?? '#0B7A6E';
   const botName = settings?.bot_name ?? 'Assistant Luminae';
   const hasVisitorMessage = messages.some((m) => m.sender === 'visitor');
 
+  const availState = availability?.state ?? (availability ? (availability.open ? 'open' : 'offline') : 'open');
+  const isTeamOffline = availState === 'offline';
+  const isChatPausedOffline = isTeamOffline && availability?.offlineMode === 'pause_chat';
+  const chatPaused = Boolean(incident?.enabled && incident?.pause_new_messages) || isChatPausedOffline;
+  const hideHumanButton = isTeamOffline && Boolean(availability?.hideHumanButtonOffline);
+
   const statusLine =
     status === 'bot'
-      ? 'Assistant IA · En ligne'
+      ? availState === 'offline'
+        ? availability?.showNextOpening !== false && availability?.waitPhrase
+          ? availability.waitPhrase
+          : 'Équipe actuellement fermée'
+        : availState === 'busy'
+          ? 'Conseillers occupés · Bot disponible'
+          : availability?.expectedReplyTime
+            ? `Répond en ${availability.expectedReplyTime}`
+            : 'Assistant IA · En ligne'
       : status === 'waiting'
-        ? 'Conseiller notifié'
+        ? isTeamOffline
+          ? availability?.waitPhrase || 'Message enregistré pour notre retour'
+          : 'Conseiller notifié'
         : status === 'assigned'
           ? 'Conseiller en ligne'
           : 'Terminée';
@@ -1205,7 +1741,9 @@ export default function WidgetPage() {
           )}
         >
           <p className="font-display text-sm font-bold text-ink">L’assistant n’a pas pu être chargé.</p>
-          <p className="text-xs text-ink-500">Vérifiez votre connexion Internet puis réessayez.</p>
+          <p className="text-xs text-ink-500">
+            {loadError || 'Vérifiez votre connexion Internet puis réessayez.'}
+          </p>
           <button
             onClick={() => window.location.reload()}
             className="btn-moment btn-moment-primary mt-2 rounded-xl px-5 py-2.5 text-xs font-semibold"
@@ -1224,7 +1762,6 @@ export default function WidgetPage() {
       : telephony?.phone_number
         ? `tel:${telephony.phone_number.replace(/[\s.-]/g, '')}`
         : undefined;
-  const isTeamOffline = availability ? !availability.open : false;
   const showPrechat =
     Boolean(prechat?.enabled) &&
     !visitorName &&
@@ -1242,7 +1779,7 @@ export default function WidgetPage() {
       >
       {/* ── En-tête de chat coloré et contrasté ──────────────────────────────── */}
       <header
-        className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-4 py-3 text-white shadow-sm"
+        className="relative z-10 flex shrink-0 items-center justify-between gap-2 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] text-white shadow-sm sm:pt-3"
         style={{ background: `linear-gradient(135deg, ${accent} 0%, #091E28 165%)` }}
       >
         <div className="flex min-w-0 items-center gap-2.5">
@@ -1330,14 +1867,48 @@ export default function WidgetPage() {
         <div
           role="alert"
           className={cn(
-            'shrink-0 border-b px-4 py-2.5 text-xs leading-relaxed',
+            'relative shrink-0 animate-slide-up border-b px-4 py-3 text-white shadow-pop',
             incident.severity === 'critical'
-              ? 'border-coral-300 bg-coral-50 text-coral-600'
-              : 'border-sun-300 bg-sun-50 text-ink'
+              ? 'border-coral-300/60 bg-gradient-to-r from-coral-700 via-coral-600 to-coral-700'
+              : 'border-sun-300/80 bg-gradient-to-r from-sun-700 via-sun-600 to-sun-700'
           )}
         >
-          <p className="font-bold">{incident.title}</p>
-          <p className="mt-0.5 text-[11px] opacity-90">{incident.message}</p>
+          <div className="flex items-start gap-2.5">
+            <span className="relative mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/20 ring-1 ring-white/30">
+              <Icon name="alert" className="h-4 w-4 text-white" />
+              <span
+                className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-white opacity-80"
+                aria-hidden
+              />
+              <span
+                className={cn(
+                  'absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-white ring-2',
+                  incident.severity === 'critical' ? 'ring-coral-700' : 'ring-sun-700'
+                )}
+                aria-hidden
+              />
+            </span>
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="inline-flex items-center rounded bg-white/20 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-white">
+                  {incident.severity === 'critical' ? 'Incident critique' : 'Incident en cours'}
+                </span>
+                <p className="text-xs font-bold leading-snug text-white">{incident.title}</p>
+              </div>
+              <p className="mt-1 text-[11.5px] leading-snug text-white/95">{incident.message}</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Bandeau Hors horaires / Fermeture (configurable dans Admin -> Horaires) ── */}
+      {isTeamOffline && availability?.offlineBanner && (
+        <div
+          role="status"
+          className="flex shrink-0 items-center gap-2 border-b border-mist-200 bg-mist-50 px-4 py-2 text-[11px] font-medium text-ink-600"
+        >
+          <Icon name="clock" className="h-3.5 w-3.5 shrink-0 text-ink-500" />
+          <span className="truncate">{availability.offlineBanner}</span>
         </div>
       )}
 
@@ -1362,7 +1933,7 @@ export default function WidgetPage() {
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 rounded-xl border border-lagoon-200 bg-white px-3 py-2 text-xs font-semibold text-lagoon-700 shadow-card transition hover:bg-lagoon-50"
                   >
-                    <span>📞</span>
+                    <Icon name="phone" className="h-3.5 w-3.5" />
                     <span>{telephony.button_label || 'Appeler notre équipe'}</span>
                     {telephony.phone_number && <span className="font-mono text-[11px] text-ink-500">{telephony.phone_number}</span>}
                   </a>
@@ -1553,7 +2124,7 @@ export default function WidgetPage() {
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2 py-1 text-[10.5px] font-medium text-white hover:bg-white/25"
                             >
-                              <span>📎</span>
+                              <Icon name="paperclip" className="h-3 w-3 shrink-0" />
                               <span className="max-w-[140px] truncate">{a.file_name ?? 'Fichier'}</span>
                             </a>
                           )
@@ -1576,19 +2147,10 @@ export default function WidgetPage() {
               );
             }
 
-            const markdownLinks =
-              !m.content_html && m.content
-                ? Array.from(m.content.matchAll(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[+\d\s.-]{6,25})\)/g))
-                    .map((match) => ({
-                      label: match[1],
-                      url: match[2].startsWith('tel:') ? match[2].replace(/\s+/g, '') : (safeHref(match[2]) ?? '')
-                    }))
-                    .filter((lnk) => Boolean(lnk.url))
-                : [];
-            const displayText =
-              markdownLinks.length > 0 && m.content
-                ? m.content.replace(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[+\d\s.-]{6,25})\)/g, '$1')
-                : m.content;
+            const parsedMedia = !m.content_html && m.content ? parseMarkdownMedia(m.content) : null;
+            const markdownImages = parsedMedia?.images ?? [];
+            const markdownLinks = parsedMedia?.links ?? [];
+            const displayText = parsedMedia ? parsedMedia.text : m.content;
 
             // Détecte les choix de nœuds `buttons` de workflow (« • Libellé ») pour les rendre cliquables.
             const rawLines = !m.content_html && m.sender === 'bot' && displayText ? displayText.split('\n') : [];
@@ -1613,13 +2175,29 @@ export default function WidgetPage() {
                   visibleBodyText
                 )}
 
+                {markdownImages.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {markdownImages.map((img, idx) => (
+                      <a key={idx} href={img.url} target="_blank" rel="noopener noreferrer" className="block">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={img.url}
+                          alt={img.alt || 'Image'}
+                          loading="lazy"
+                          className="max-h-48 max-w-full rounded-xl border border-mist-300 bg-white object-contain"
+                        />
+                      </a>
+                    ))}
+                  </div>
+                )}
+
                 {hasClickableChoices && (
                   <div className="mt-2.5 flex flex-wrap gap-1.5">
                     {workflowChoices.map((choice) => (
                       <button
                         key={choice}
                         type="button"
-                        disabled={sending || Boolean(incident?.enabled && incident?.pause_new_messages)}
+                        disabled={sending || chatPaused}
                         onClick={() => send(choice)}
                         className="inline-flex items-center rounded-xl border border-lagoon-300 bg-white px-3 py-1.5 text-left text-[11px] font-semibold text-lagoon-700 shadow-sm transition hover:border-lagoon-500 hover:bg-lagoon-50 active:scale-[0.99] disabled:opacity-40"
                       >
@@ -1670,7 +2248,8 @@ export default function WidgetPage() {
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 px-2.5 py-1.5 text-xs text-ink-600 transition hover:bg-mist"
                         >
-                          📄 {a.file_name ?? 'Fichier'}
+                          <Icon name="file" className="h-3.5 w-3.5 shrink-0" />
+                          <span>{a.file_name ?? 'Fichier'}</span>
                         </a>
                       )
                     )}
@@ -1678,8 +2257,19 @@ export default function WidgetPage() {
                 )}
 
                 {m.sender === 'bot' && (
-                  <div className="mt-2.5 flex items-center justify-between border-t border-mist-200/80 pt-2 text-[11px] text-ink-400">
-                    <span className="text-[10px] font-semibold text-aurora-600">{botName}</span>
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-mist-200/80 pt-2 text-[11px] text-ink-400">
+                    <div className="flex items-center gap-2">
+                      <span className="text-[10px] font-semibold text-aurora-600">{botName}</span>
+                      {status === 'bot' && !hideHumanButton && m.id === messages.filter((x) => x.sender === 'bot').slice(-1)[0]?.id && (
+                        <button
+                          type="button"
+                          onClick={askHuman}
+                          className="rounded-md bg-mist-100 px-2 py-0.5 text-[10px] font-semibold text-ink-600 transition hover:bg-lagoon-50 hover:text-lagoon-700"
+                        >
+                          Parler à un conseiller
+                        </button>
+                      )}
+                    </div>
                     <div className="flex items-center gap-1.5">
                       {feedbacks[m.id] ? (
                         <span className="font-semibold text-lagoon-600">Merci pour votre retour !</span>
@@ -1766,23 +2356,8 @@ export default function WidgetPage() {
           </div>
           <button
             type="button"
-            onClick={async () => {
-              isCobrowsingRef.current = false;
-              setIsCobrowsing(false);
-              postToParent({ type: 'luminae:cobrowse_stop' });
-              try {
-                await fetch('/api/widget/cobrowse', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    token: tokenRef.current,
-                    conversationId,
-                    action: 'stop'
-                  })
-                });
-              } catch {}
-            }}
-            className="rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-coral-500 transition"
+            onClick={endCobrowseAsVisitor}
+            className="rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-coral-700 transition"
           >
             Arrêter
           </button>
@@ -1792,8 +2367,23 @@ export default function WidgetPage() {
       {/* ── Composeur flottant ────────────────────────────────────────────── */}
       <footer className="border-t border-mist-300/80 bg-white/95 px-3.5 pb-2.5 pt-3 backdrop-blur-md">
         {status === 'waiting' && (
-          <p className="mb-2 text-center text-xs font-semibold text-sun-600 animate-pulse">
-            Un conseiller prépare sa réponse — vous pouvez ajouter des précisions ci-dessous.
+          <p
+            className={cn(
+              'mb-2 text-center text-xs font-semibold',
+              isTeamOffline
+                ? 'text-ink-600'
+                : availState === 'busy'
+                  ? 'text-sun-600'
+                  : 'text-sun-600 animate-pulse'
+            )}
+          >
+            {isTeamOffline
+              ? availability?.waitPhrase
+                ? `Équipe actuellement fermée · ${availability.waitPhrase} Vous pouvez laisser vos précisions ci-dessous.`
+                : 'Équipe actuellement fermée — vous pouvez laisser vos précisions ci-dessous pour notre retour.'
+              : availState === 'busy'
+                ? 'Équipe très sollicitée — votre demande est bien enregistrée, vous pouvez ajouter des précisions ci-dessous.'
+                : 'Un conseiller prépare sa réponse — vous pouvez ajouter des précisions ci-dessous.'}
           </p>
         )}
 
@@ -1801,13 +2391,39 @@ export default function WidgetPage() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
+              if (isTeamOffline && availability?.collectEmailOffline && offlineEmailDraft.trim()) {
+                const email = offlineEmailDraft.trim();
+                const name = nameDraft.trim() || email.split('@')[0] || 'Visiteur';
+                setVisitorName(name);
+                setNameDraft('');
+                setOfflineEmailDraft('');
+                widgetFetch('/api/widget/identify', {
+                  method: 'POST',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ name, email, token: tokenRef.current })
+                }).catch(() => {});
+                return;
+              }
               submitName();
             }}
-            className="mb-2.5 animate-slide-up rounded-xl border border-lagoon-300 bg-lagoon-50/70 p-3 shadow-sm"
+            className="mb-2.5 animate-slide-up space-y-1.5 rounded-xl border border-lagoon-300 bg-lagoon-50/70 p-3 shadow-sm"
           >
             <label htmlFor="luminae-prenom" className="block text-xs font-semibold text-lagoon-700">
-              Quel est votre prénom ? (pour personnaliser l&apos;échange)
+              {isTeamOffline && availability?.collectEmailOffline
+                ? 'Laissez vos coordonnées pour recevoir notre réponse par e-mail'
+                : 'Quel est votre prénom ? (pour personnaliser l’échange)'}
             </label>
+            {isTeamOffline && availability?.collectEmailOffline && (
+              <input
+                type="email"
+                value={offlineEmailDraft}
+                onChange={(e) => setOfflineEmailDraft(e.target.value)}
+                maxLength={80}
+                placeholder="Votre adresse e-mail"
+                aria-label="Votre adresse e-mail"
+                className="w-full rounded-xl border border-mist-300 bg-white px-3 py-1.5 text-xs outline-none transition focus:border-lagoon-400"
+              />
+            )}
             <div className="mt-1.5 flex items-center gap-1.5">
               <input
                 id="luminae-prenom"
@@ -1820,7 +2436,7 @@ export default function WidgetPage() {
               />
               <button
                 type="submit"
-                disabled={!nameDraft.trim()}
+                disabled={!nameDraft.trim() && !offlineEmailDraft.trim()}
                 className="shrink-0 rounded-xl px-3.5 py-1.5 text-xs font-semibold text-white transition disabled:opacity-40 shadow-glow-sm"
                 style={{ background: accent }}
               >
@@ -1842,42 +2458,50 @@ export default function WidgetPage() {
           <div className="mb-3 rounded-2xl border border-aurora-300/80 bg-gradient-to-b from-white to-aurora-100/40 p-3.5 shadow-panel text-center animate-slide-up">
             {!csatSent ? (
               <>
-                <p className="font-display text-xs font-bold text-ink-800">
-                  ✨ Comment évaluez-vous notre réponse ?
+                <p className="inline-flex items-center justify-center gap-1.5 font-display text-xs font-bold text-ink-800">
+                  <Icon name="sparkles" className="h-3.5 w-3.5 text-lagoon-600" />
+                  <span>Comment évaluez-vous notre réponse ?</span>
                 </p>
                 <p className="mt-0.5 text-[10.5px] text-ink-500">
                   Votre avis nous aide à améliorer la qualité de notre assistance.
                 </p>
 
-                <div className="mt-2.5 flex items-center justify-center gap-2">
+                <div className="mt-2.5 flex items-center justify-center gap-1.5">
                   {[
-                    { val: 1, emoji: '😡', label: 'Décevant' },
-                    { val: 2, emoji: '🙁', label: 'Moyen' },
-                    { val: 3, emoji: '😐', label: 'Correct' },
-                    { val: 4, emoji: '😊', label: 'Très bien' },
-                    { val: 5, emoji: '😍', label: 'Parfait !' }
-                  ].map((s) => (
-                    <button
-                      key={s.val}
-                      type="button"
-                      aria-label={`Note ${s.val} sur 5 — ${s.label}`}
-                      aria-pressed={csatRating === s.val}
-                      onClick={() => {
-                        setCsatRating(s.val);
-                        if (s.val >= 4) {
-                          submitCsat(s.val);
-                        }
-                      }}
-                      title={`${s.val}/5 — ${s.label}`}
-                      className={cn(
-                        'flex flex-col items-center gap-0.5 rounded-xl p-1.5 transition transform hover:scale-125 active:scale-95',
-                        csatRating === s.val ? 'bg-aurora-100 scale-110 shadow-sm border border-aurora-300' : 'hover:bg-mist-100'
-                      )}
-                    >
-                      <span className="text-lg">{s.emoji}</span>
-                      <span className="text-2xs font-bold text-ink-600">{s.val}</span>
-                    </button>
-                  ))}
+                    { val: 1, label: 'Décevant' },
+                    { val: 2, label: 'Moyen' },
+                    { val: 3, label: 'Correct' },
+                    { val: 4, label: 'Très bien' },
+                    { val: 5, label: 'Parfait !' }
+                  ].map((s) => {
+                    const selected = csatRating !== null && s.val <= csatRating;
+                    return (
+                      <button
+                        key={s.val}
+                        type="button"
+                        aria-label={`Note ${s.val} sur 5 — ${s.label}`}
+                        aria-pressed={csatRating === s.val}
+                        onClick={() => {
+                          setCsatRating(s.val);
+                          if (s.val >= 4) {
+                            submitCsat(s.val);
+                          }
+                        }}
+                        title={`${s.val}/5 — ${s.label}`}
+                        className={cn(
+                          'flex flex-col items-center gap-0.5 rounded-xl border px-2.5 py-1.5 transition active:scale-95',
+                          csatRating === s.val
+                            ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700 shadow-sm'
+                            : selected
+                              ? 'border-sun-300 bg-sun-50 text-sun-700'
+                              : 'border-mist-200 bg-white text-ink-500 hover:border-lagoon-300 hover:bg-mist-50'
+                        )}
+                      >
+                        <Icon name="star" className={cn('h-4 w-4', selected ? 'text-sun-600' : 'text-ink-400')} />
+                        <span className="text-2xs font-bold tabular-nums">{s.val}</span>
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {csatRating && csatRating < 4 && (
@@ -1894,7 +2518,7 @@ export default function WidgetPage() {
                       type="button"
                       disabled={csatBusy}
                       onClick={() => submitCsat(csatRating, csatComment)}
-                      className="w-full rounded-xl bg-lagoon-600 py-1.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                      className="w-full rounded-xl bg-lagoon-600 py-1.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-700 disabled:opacity-50"
                     >
                       {csatBusy ? 'Envoi…' : 'Envoyer mon avis'}
                     </button>
@@ -1903,7 +2527,9 @@ export default function WidgetPage() {
               </>
             ) : (
               <div className="py-1 text-center animate-fade-in">
-                <span className="text-xl block mb-0.5">🙏</span>
+                <span className="mx-auto mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-lagoon-50 text-lagoon-600">
+                  <Icon name="check" className="h-4 w-4" />
+                </span>
                 <p className="text-xs font-bold text-ink-800">Merci pour votre retour !</p>
                 <p className="text-[10.5px] text-ink-500">Votre avis est précieux pour notre équipe.</p>
               </div>
@@ -1947,14 +2573,17 @@ export default function WidgetPage() {
                 key={a.storage_path}
                 className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-2 py-1 text-[10.5px] font-medium text-ink-700"
               >
-                <span className="max-w-[130px] truncate">📎 {a.file_name}</span>
+                <span className="inline-flex max-w-[130px] items-center gap-1 truncate">
+                  <Icon name="paperclip" className="h-3 w-3 shrink-0" />
+                  <span className="truncate">{a.file_name}</span>
+                </span>
                 <button
                   type="button"
                   aria-label={`Retirer ${a.file_name}`}
                   onClick={() => setPendingAttachments((prev) => prev.filter((_, i) => i !== idx))}
                   className="text-ink-400 hover:text-coral-600"
                 >
-                  ✕
+                  <Icon name="close" className="h-3 w-3" />
                 </button>
               </span>
             ))}
@@ -1972,7 +2601,7 @@ export default function WidgetPage() {
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            disabled={uploadingFile || sending || pendingAttachments.length >= 3}
+            disabled={chatPaused || uploadingFile || sending || pendingAttachments.length >= 3}
             aria-label="Joindre un fichier"
             title="Joindre une image ou un document (max 5 Mo)"
             className="btn-moment-icon flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-mist-300 bg-white text-ink-500 shadow-card hover:border-mist-400 hover:bg-mist-50 hover:text-ink disabled:opacity-40"
@@ -1986,8 +2615,9 @@ export default function WidgetPage() {
             <textarea
               value={input}
               maxLength={2000}
-              disabled={Boolean(incident?.enabled && incident?.pause_new_messages)}
+              disabled={chatPaused}
               onChange={(e) => onInput(e.target.value)}
+              onBlur={stopTypingPing}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
@@ -1998,9 +2628,13 @@ export default function WidgetPage() {
               placeholder={
                 incident?.enabled && incident?.pause_new_messages
                   ? 'Messagerie momentanément en pause pendant l’incident…'
-                  : status === 'resolved'
-                    ? 'Conversation terminée — écrivez pour rouvrir'
-                    : 'Écrivez votre message…'
+                  : isChatPausedOffline
+                    ? availability?.waitPhrase
+                      ? `Chat fermé — ${availability.waitPhrase}`
+                      : 'Chat fermé en dehors des horaires d’ouverture…'
+                    : status === 'resolved'
+                      ? 'Conversation terminée — écrivez pour rouvrir'
+                      : 'Écrivez votre message…'
               }
               aria-label="Votre message"
               className="max-h-32 w-full resize-none rounded-xl border border-mist-300 bg-mist-50/50 px-3.5 py-2.5 text-xs leading-relaxed text-ink outline-none transition focus:border-lagoon-400 focus:bg-white focus:ring-2 focus:ring-lagoon-400/20"
@@ -2019,7 +2653,7 @@ export default function WidgetPage() {
           <button
             type="button"
             onClick={toggleVoiceDictation}
-            disabled={transcribing}
+            disabled={transcribing || chatPaused}
             aria-label={isRecording ? 'Arrêter la dictée vocale' : 'Dicter un message à la voix'}
             title={
               isRecording
@@ -2046,7 +2680,7 @@ export default function WidgetPage() {
           <button
             onClick={() => send(input)}
             disabled={
-              Boolean(incident?.enabled && incident?.pause_new_messages) ||
+              chatPaused ||
               (!input.trim() && pendingAttachments.length === 0) ||
               sending ||
               uploadingFile
@@ -2061,7 +2695,7 @@ export default function WidgetPage() {
       </footer>
 
       {/* ── Lien confidentialité & Droit à l'effacement RGPD (toujours accessible) ──────── */}
-      <div className="bg-white px-3 pb-2 text-center text-2xs text-ink-400">
+      <div className="bg-white px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-center text-2xs text-ink-400">
         <a
           href={(settings?.privacy_url && safeHref(settings.privacy_url)) || '/confidentialite'}
           target="_blank"
@@ -2097,8 +2731,8 @@ export default function WidgetPage() {
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 shadow-panel text-left">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-aurora-100 text-sm">
-                🔒
+              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-aurora-100 text-aurora-600">
+                <Icon name="lock" className="h-4 w-4" />
               </span>
               <div>
                 <h3 id="rgpd-title" className="font-display text-sm font-bold text-ink">
@@ -2111,7 +2745,10 @@ export default function WidgetPage() {
             {rgpdSent ? (
               <div className="mt-4 space-y-3">
                 <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-3.5 text-xs text-lagoon-700 leading-relaxed">
-                  <p className="font-bold text-ink-900">✓ Demande enregistrée</p>
+                  <p className="flex items-center gap-1.5 font-bold text-ink-900">
+                    <Icon name="check" className="h-3.5 w-3.5 text-lagoon-600" />
+                    <span>Demande enregistrée</span>
+                  </p>
                   <p className="mt-1">
                     Votre demande d&apos;effacement a été transmise à notre équipe. Vos coordonnées personnelles seront purgées manuellement par un conseiller.
                   </p>
@@ -2187,7 +2824,7 @@ export default function WidgetPage() {
               <button
                 type="button"
                 disabled={diagBusy}
-                onClick={() => setDiagModalOpen(false)}
+                onClick={declineDiag}
                 className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-600 hover:bg-mist disabled:opacity-50"
               >
                 Refuser
@@ -2201,7 +2838,7 @@ export default function WidgetPage() {
                     postToParent({ type: 'luminae:diagnostic_capture' });
                     setTimeout(() => setDiagBusy(false), 3000);
                   } else if (conversationId) {
-                    await fetch('/api/widget/diagnostic', {
+                    await widgetFetch('/api/widget/diagnostic', {
                       method: 'POST',
                       headers: { 'Content-Type': 'application/json' },
                       body: JSON.stringify({
@@ -2222,10 +2859,102 @@ export default function WidgetPage() {
                     setDiagModalOpen(false);
                   }
                 }}
-                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm hover:bg-lagoon-500 disabled:opacity-50"
+                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm hover:bg-lagoon-700 disabled:opacity-50"
               >
                 {diagBusy ? 'Envoi…' : 'Envoyer le diagnostic'}
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Modale Capture d'écran 1-clic (RGPD) ───────────────────────────── */}
+      {screenshotModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="screenshot-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/50 p-4 backdrop-blur-xs"
+        >
+          <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 text-left shadow-panel">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700">
+                  <Icon name="camera" className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 id="screenshot-title" className="font-display text-sm font-bold text-ink">
+                    Partager une capture d’écran
+                  </h3>
+                  <p className="text-[11px] text-ink-400">Image unique · Envoi direct dans le chat</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                disabled={screenshotBusy}
+                onClick={declineScreenshot}
+                aria-label="Fermer"
+                className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-ink-400 hover:bg-mist-100 hover:text-ink disabled:opacity-40"
+              >
+                <Icon name="close" className="h-4 w-4" />
+              </button>
+            </div>
+
+            <p className="mt-3 text-xs leading-relaxed text-ink-600">
+              <span className="font-semibold text-ink">{screenshotAgentName}</span> vous propose d’envoyer une capture de votre écran.{' '}
+              {typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+                ? 'Une seule image fixe est capturée puis le partage s’arrête immédiatement.'
+                : 'Sélectionnez ou prenez une capture d’écran depuis votre appareil pour l’envoyer dans le chat.'}
+            </p>
+
+            {screenshotError && (
+              <p role="alert" className="mt-2.5 rounded-lg bg-coral-50 px-3 py-2 text-[11px] font-medium text-coral-600">
+                {screenshotError}
+              </p>
+            )}
+
+            <input
+              ref={screenshotFallbackInputRef}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              onChange={onPickFallbackScreenshot}
+              className="hidden"
+            />
+
+            <div className="mt-4 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={screenshotBusy}
+                onClick={captureAndSendScreenshot}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-700 disabled:opacity-50"
+              >
+                <Icon name="camera" className="h-4 w-4" />
+                <span>
+                  {screenshotBusy
+                    ? 'Envoi de la capture…'
+                    : typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getDisplayMedia === 'function'
+                      ? 'Prendre et envoyer la capture'
+                      : 'Choisir une capture d’écran'}
+                </span>
+              </button>
+              <div className="flex items-center justify-between gap-2 pt-0.5">
+                <button
+                  type="button"
+                  disabled={screenshotBusy}
+                  onClick={() => screenshotFallbackInputRef.current?.click()}
+                  className="text-[11px] font-medium text-lagoon-700 underline underline-offset-2 hover:text-lagoon-600 disabled:opacity-50"
+                >
+                  Ou importer une image
+                </button>
+                <button
+                  type="button"
+                  disabled={screenshotBusy}
+                  onClick={declineScreenshot}
+                  className="rounded-xl border border-mist-300 px-3.5 py-1.5 text-xs font-medium text-ink-600 hover:bg-mist disabled:opacity-50"
+                >
+                  Refuser
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -2241,8 +2970,8 @@ export default function WidgetPage() {
         >
           <div className="w-full max-w-sm animate-scale-in rounded-2xl bg-white p-5 shadow-panel text-left">
             <div className="flex items-center gap-2.5">
-              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lagoon-100 text-lg">
-                🖥️
+              <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-lagoon-100 text-lagoon-700">
+                <Icon name="monitor" className="h-5 w-5" />
               </span>
               <div>
                 <h3 id="cobrowse-title" className="font-display text-sm font-bold text-ink">
@@ -2258,11 +2987,13 @@ export default function WidgetPage() {
               </p>
               <div className="rounded-xl border border-lagoon-200 bg-lagoon-50/70 p-3 text-[11.5px] space-y-1.5 text-lagoon-700">
                 <div className="flex items-center gap-1.5 font-semibold text-ink-900">
-                  <span>🛡️</span>
+                  <Icon name="shield" className="h-3.5 w-3.5 text-lagoon-700" />
                   <span>Garanties de confidentialité :</span>
                 </div>
-                <p>• Vos mots de passe et données bancaires sont automatiquement masqués.</p>
-                <p>• Le conseiller peut pointer et suggérer des actions sans accéder à vos fichiers privés.</p>
+                <p>• Le conseiller voit une représentation simplifiée de votre page (titres, boutons, liens), pas une copie d’écran.</p>
+                <p>• Mots de passe et données bancaires sont masqués autant que possible : évitez de les saisir pendant la session.</p>
+                <p>• Il peut pointer des éléments et, s’il active l’option, cliquer sur des liens et boutons. Il ne peut pas valider un formulaire.</p>
+                <p>• Il n’accède pas à vos fichiers.</p>
                 <p>• Vous pouvez interrompre la session à tout instant en un clic.</p>
               </div>
 
@@ -2276,22 +3007,7 @@ export default function WidgetPage() {
                 <button
                   type="button"
                   disabled={cobrowseBusy}
-                  onClick={async () => {
-                    setCobrowseBusy(true);
-                    try {
-                      await fetch('/api/widget/cobrowse', {
-                        method: 'POST',
-                        headers: { 'Content-Type': 'application/json' },
-                        body: JSON.stringify({
-                          token: tokenRef.current,
-                          conversationId,
-                          action: 'reject'
-                        })
-                      });
-                    } catch {}
-                    setCobrowseBusy(false);
-                    setCobrowseModalOpen(false);
-                  }}
+                  onClick={() => rejectCobrowse()}
                   className="rounded-xl border border-mist-300 px-3.5 py-2 text-xs font-medium text-ink-600 transition hover:bg-mist disabled:opacity-50"
                 >
                   Refuser
@@ -2303,7 +3019,7 @@ export default function WidgetPage() {
                     setCobrowseBusy(true);
                     setCobrowseError(null);
                     try {
-                      const res = await fetch('/api/widget/cobrowse', {
+                      const res = await widgetFetch('/api/widget/cobrowse', {
                         method: 'POST',
                         headers: { 'Content-Type': 'application/json' },
                         body: JSON.stringify({
@@ -2317,6 +3033,7 @@ export default function WidgetPage() {
                       if (!res.ok) throw new Error(String(res.status));
                       isCobrowsingRef.current = true;
                       lastCobrowseSyncRef.current = 0;
+                      lastAgentSignalRef.current = Date.now();
                       setIsCobrowsing(true);
                       postToParent({ type: 'luminae:cobrowse_start' });
                       setCobrowseModalOpen(false);
@@ -2325,7 +3042,7 @@ export default function WidgetPage() {
                     }
                     setCobrowseBusy(false);
                   }}
-                  className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                  className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-700 disabled:opacity-50"
                 >
                   {cobrowseBusy ? 'Connexion…' : 'Autoriser l’assistance'}
                 </button>

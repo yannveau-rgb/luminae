@@ -167,23 +167,99 @@ export async function GET() {
     });
   }
 
-  // 4. Diagnostic Domaines autorisés & Sécurité Widget
-  const allowedOriginsEnv = (process.env.WIDGET_ALLOWED_ORIGINS ?? '').trim();
-  // `*` (ou une liste qui le contient) laisse le widget intégrable partout :
-  // l'afficher « Opérationnel » laissait croire à une restriction.
-  const openToAll = !allowedOriginsEnv || allowedOriginsEnv.split(',').some((o) => o.trim() === '*');
+  // 4. Diagnostic Domaines autorisés & Sécurité Widget (CSP fail-closed dans src/proxy.ts)
+  const { data: activeSites } = await db.from('brand_sites').select('name, allowed_origins').eq('is_active', true);
+  const envRaw = (process.env.WIDGET_ALLOWED_ORIGINS ?? '').trim();
+  const envOrigins = envRaw
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+  const envHasWildcard = envOrigins.some((o) => o === '*');
+  const sitesList = activeSites ?? [];
+  const sitesWithWildcard = sitesList.filter(
+    (s) => Array.isArray(s.allowed_origins) && s.allowed_origins.some((o: string) => o.trim() === '*')
+  );
+  const sitesWithOriginsCount = sitesList.filter(
+    (s) => Array.isArray(s.allowed_origins) && s.allowed_origins.some((o: string) => o.trim() && o.trim() !== '*')
+  ).length;
+
+  let originsStatus: DiagnosticCheck['status'];
+  let originsMessage: string;
+  if (sitesWithWildcard.length > 0) {
+    originsStatus = 'warning';
+    originsMessage = `Site(s) avec origine « * » : ${sitesWithWildcard.map((s) => s.name).join(', ')} (remplacer par des domaines explicites).`;
+  } else if (envHasWildcard) {
+    originsStatus = 'warning';
+    originsMessage =
+      "WIDGET_ALLOWED_ORIGINS contient « * » (ignoré par la CSP fail-closed : seul 'self' est autorisé sans clé site).";
+  } else if (sitesWithOriginsCount > 0 || envOrigins.length > 0) {
+    originsStatus = 'healthy';
+    const envNote = envOrigins.length > 0 ? ` ; env : ${envOrigins.join(', ')}` : '';
+    originsMessage = `CSP fail-closed active — ${sitesWithOriginsCount} site(s) configuré(s)${envNote}.`;
+  } else {
+    originsStatus = 'warning';
+    originsMessage = "Aucune origine externe configurée : le widget est restreint à son propre domaine ('self').";
+  }
+
   checks.push({
     id: 'security_origins',
     name: 'Sécurité d’intégration & Origines (Iframe)',
     category: 'security',
-    status: openToAll ? 'warning' : 'healthy',
+    status: originsStatus,
     latencyMs: 1,
-    message: !allowedOriginsEnv
-      ? 'WIDGET_ALLOWED_ORIGINS non renseigné : intégration ouverte à tous les domaines hôtes.'
-      : openToAll
-        ? 'WIDGET_ALLOWED_ORIGINS vaut « * » : intégration ouverte à tous les domaines hôtes.'
-        : `Domaines autorisés : ${allowedOriginsEnv}`
+    message: originsMessage
   });
+
+  // 5. Diagnostic qualité d'identification visiteur (`window.Luminae.identify()`) sur les 7 derniers jours
+  try {
+    const sinceIso = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+    const { data: recentVisitors, error: vErr } = await db
+      .from('visitors')
+      .select('identify_status')
+      .gte('last_seen_at', sinceIso)
+      .limit(500);
+
+    if (vErr) {
+      checks.push({
+        id: 'visitor_identify',
+        name: 'Identification visiteurs (identify)',
+        category: 'security',
+        status: 'warning',
+        latencyMs: 1,
+        message: 'Colonnes de diagnostic identify() absentes (migration 0031 requise).'
+      });
+    } else {
+      const rows = recentVisitors ?? [];
+      const total = rows.length;
+      const incomplete = rows.filter((r) => r.identify_status === 'incomplete').length;
+      const missing = rows.filter((r) => r.identify_status === 'missing').length;
+      let status: DiagnosticCheck['status'] = 'healthy';
+      let message =
+        total === 0
+          ? 'Aucun visiteur récent sur les 7 derniers jours.'
+          : `${total - incomplete - missing}/${total} visiteurs correctement identifiés sur les 7 derniers jours.`;
+
+      if (incomplete > 0) {
+        status = 'warning';
+        message = `${incomplete} visiteur(s) avec identification incomplète (valeurs « undefined » ou champs vides) sur les 7 derniers jours.`;
+      } else if (total >= 5 && missing / total >= 0.5) {
+        status = 'warning';
+        message = `${missing}/${total} visiteurs sans appel identify() sur les 7 derniers jours : vérifiez l’intégration widget sur vos pages connectées.`;
+      }
+
+      checks.push({
+        id: 'visitor_identify',
+        name: 'Identification visiteurs (identify)',
+        category: 'security',
+        status,
+        latencyMs: 1,
+        message,
+        details: { total, incomplete, missing }
+      });
+    }
+  } catch {
+    // Non bloquant
+  }
 
   // Évaluation de l'état global
   const isDown = checks.some((c) => c.status === 'down');

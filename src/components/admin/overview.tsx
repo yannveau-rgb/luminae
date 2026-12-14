@@ -10,10 +10,11 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Badge, Button, Card, InfoHint, Notice, Skeleton, Tabs, type BadgeTone } from '@/components/ui';
 import { Icon, type IconName } from '@/components/icons';
 import { ActivityChart, RingGauge, SERIES, Sparkline } from '@/components/charts';
+import { AnalyticsScopeBar, type AnalyticsBrandOption } from './analytics-scope-bar';
 import { cn } from '@/lib/utils';
 import type {
   AgentPerformance,
@@ -21,15 +22,18 @@ import type {
   BotVotes,
   Comparison,
   CsatSummary,
-  DayPoint
+  DayPoint,
+  WorkflowExecutionSummary
 } from '@/lib/support-metrics';
 
 /* ── Données ───────────────────────────────────────────────────────────────── */
 
 interface Cockpit {
+  level?: 'global' | 'brand' | 'bot';
+  scope?: { brandId: string | null; botId: string | null };
   range: { days: number; from: string; to: string };
   now: { waiting: number; assigned: number; botActive: number; botActiveHours: number };
-  volumes: { incoming: Comparison; resolved: Comparison; escalated: Comparison };
+  volumes: { incoming: Comparison; resolved: Comparison; escalated: Comparison; workflows?: Comparison };
   delays: {
     firstResponse: { current: AverageWithN; previous: AverageWithN; unanswered: number };
     resolution: { current: AverageWithN; previous: AverageWithN };
@@ -40,8 +44,20 @@ interface Cockpit {
     votes: BotVotes;
   };
   csat: { current: CsatSummary; previous: CsatSummary };
+  workflows?: WorkflowExecutionSummary;
   agents: AgentPerformance[];
   daily: DayPoint[];
+  breakdown?: Array<{
+    id: string;
+    kind: 'brand' | 'bot';
+    name: string;
+    color?: string;
+    conversations: number;
+    resolved: number;
+    escalated: number;
+    resolutionRate: number | null;
+    workflowTriggers: number;
+  }>;
 }
 
 type Severity = 'critical' | 'warning' | 'info';
@@ -137,7 +153,11 @@ const DEFAULT_INCIDENT: IncidentConfig = {
 
 export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => void }) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [days, setDays] = useState<'7' | '30' | '90'>('30');
+  const [brands, setBrands] = useState<AnalyticsBrandOption[]>([]);
+  const [brandId, setBrandId] = useState<string | null>(() => searchParams?.get('brandId') || null);
+  const [botId, setBotId] = useState<string | null>(() => searchParams?.get('botId') || null);
   const [cockpit, setCockpit] = useState<Cockpit | null>(null);
   const [cockpitError, setCockpitError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -151,10 +171,13 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
   const [incidentBusy, setIncidentBusy] = useState(false);
   const [incidentStatus, setIncidentStatus] = useState<string | null>(null);
 
-  const loadCockpit = useCallback(async (d: string) => {
+  const loadCockpit = useCallback(async (d: string, bId: string | null, btId: string | null) => {
     setLoading(true);
     try {
-      setCockpit(await getJson<Cockpit>(`/api/admin/stats/cockpit?days=${d}`));
+      const qs = new URLSearchParams({ days: d });
+      if (btId) qs.set('botId', btId);
+      else if (bId) qs.set('brandId', bId);
+      setCockpit(await getJson<Cockpit>(`/api/admin/stats/cockpit?${qs.toString()}`));
       setCockpitError(null);
     } catch {
       setCockpitError('Les indicateurs n’ont pas pu être calculés.');
@@ -165,11 +188,22 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
   }, []);
 
   const loadSide = useCallback(async () => {
-    const [articles, team, settings] = await Promise.allSettled([
+    const [articles, team, settings, brRes] = await Promise.allSettled([
       getJson<{ articles: Array<{ indexed: boolean }> }>('/api/admin/articles'),
       getJson<{ agents: { id: string }[] }>('/api/admin/agents'),
-      getJson<{ settings: { company_name?: string | null } }>('/api/admin/bot-settings')
+      getJson<{ settings: { company_name?: string | null } }>('/api/admin/bot-settings'),
+      getJson<{ brands: AnalyticsBrandOption[] }>('/api/admin/brands')
     ]);
+    if (brRes.status === 'fulfilled') {
+      setBrands(
+        (brRes.value.brands ?? []).map((b) => ({
+          id: b.id,
+          name: b.name,
+          primary_color: b.primary_color || '#0B7A6E',
+          bots: b.bots ?? []
+        }))
+      );
+    }
     setSide({
       articles:
         articles.status === 'fulfilled'
@@ -197,17 +231,22 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
   }, []);
 
   useEffect(() => {
-    loadCockpit(days);
-  }, [days, loadCockpit]);
+    loadCockpit(days, brandId, botId);
+  }, [days, brandId, botId, loadCockpit]);
+
+  const activeIncidentBotId = botId ?? (brandId ? brands.find((b) => b.id === brandId)?.bots[0]?.id : undefined);
 
   const loadIncident = useCallback(async () => {
     try {
-      const data = await getJson<{ incident?: IncidentConfig | null }>('/api/admin/advanced-settings?section=incident');
+      const qs = activeIncidentBotId ? `&botId=${encodeURIComponent(activeIncidentBotId)}` : '';
+      const data = await getJson<{ incident?: IncidentConfig | null }>(`/api/admin/advanced-settings?section=incident${qs}`);
       if (data.incident) {
         setIncident({ ...DEFAULT_INCIDENT, ...data.incident });
+      } else {
+        setIncident(DEFAULT_INCIDENT);
       }
     } catch {}
-  }, []);
+  }, [activeIncidentBotId]);
 
   async function saveIncident(next: IncidentConfig) {
     setIncidentBusy(true);
@@ -216,7 +255,11 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
       const res = await fetch('/api/admin/advanced-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ section: 'incident', data: next })
+        body: JSON.stringify({
+          section: 'incident',
+          ...(activeIncidentBotId ? { botId: activeIncidentBotId } : {}),
+          data: next
+        })
       });
       if (res.ok) {
         setIncident(next);
@@ -238,7 +281,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
   }, [loadSide, loadHealth, loadIncident]);
 
   function refresh() {
-    loadCockpit(days);
+    loadCockpit(days, brandId, botId);
     loadSide();
     loadHealth();
   }
@@ -318,7 +361,17 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
 
   return (
     <div className="space-y-5">
-      {/* Barre de pilotage : période + actualisation */}
+      {/* Barre de pilotage : lecture 3 niveaux + période + actualisation */}
+      <AnalyticsScopeBar
+        brands={brands}
+        brandId={brandId}
+        botId={botId}
+        onChange={({ brandId: nextB, botId: nextBt }) => {
+          setBrandId(nextB);
+          setBotId(nextBt);
+        }}
+      />
+
       <div className="flex flex-wrap items-center justify-between gap-3">
         <Tabs
           tabs={PERIODS.map((p) => ({ key: p.key, label: p.label }))}
@@ -339,7 +392,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
       </div>
 
       {cockpitError && (
-        <Notice kind="error" title="Indicateurs indisponibles" action={<Button size="sm" onClick={() => loadCockpit(days)}>Réessayer</Button>}>
+        <Notice kind="error" title="Indicateurs indisponibles" action={<Button size="sm" onClick={() => loadCockpit(days, brandId, botId)}>Réessayer</Button>}>
           {cockpitError}
         </Notice>
       )}
@@ -357,7 +410,7 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
               <Icon name="alert" className="h-4 w-4" />
             </span>
             <div className="min-w-0">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <p className="text-sm font-semibold text-ink">Mode Incident (bandeau widget)</p>
                 <Badge tone={incident.enabled ? 'danger' : 'neutral'}>
                   {incident.enabled ? 'Actif' : 'Inactif'}
@@ -588,6 +641,15 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
                     )}
                   </dd>
                 </div>
+                {c.workflows && (
+                  <div className="col-span-2 flex items-center justify-between border-t border-mist-200 pt-2.5">
+                    <dt className="text-ink-500">Workflows déclenchés</dt>
+                    <dd className="font-semibold tabular-nums text-ink">
+                      {c.workflows.total}
+                      {c.volumes.workflows && <CountDelta cmp={c.volumes.workflows} direction="neutral" compact />}
+                    </dd>
+                  </div>
+                )}
               </dl>
             </>
           ) : (
@@ -595,6 +657,73 @@ export function OverviewPanel({ onNavigate }: { onNavigate: (tab: string) => voi
           )}
         </Card>
       </div>
+
+      {/* 3bis. Ventilation cliquable par marque ou par assistant */}
+      {c && c.breakdown && c.breakdown.length > 0 && (
+        <Card className="overflow-hidden">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-mist-200 px-4 py-3 sm:px-5">
+            <CardTitle
+              title={c.level === 'brand' ? 'Détail par assistant' : 'Activité consolidée par marque'}
+              subtitle="Cliquez sur une ligne pour isoler les indicateurs à ce niveau"
+            />
+            <button
+              type="button"
+              onClick={() => onNavigate('stats')}
+              className="text-xs font-semibold text-lagoon-700 hover:underline"
+            >
+              Statistiques détaillées →
+            </button>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[520px] text-left text-xs">
+              <thead>
+                <tr className="bg-mist-50/70 text-2xs uppercase tracking-[0.06em] text-ink-500">
+                  <th className="px-4 py-2 font-medium sm:px-5">{c.level === 'brand' ? 'Assistant' : 'Marque'}</th>
+                  <th className="px-3 py-2 text-right font-medium">Conversations</th>
+                  <th className="px-3 py-2 text-right font-medium">Résolues</th>
+                  <th className="px-3 py-2 text-right font-medium">Escaladées</th>
+                  <th className="px-4 py-2 text-right font-medium sm:px-5">Workflows</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-mist-200/70">
+                {c.breakdown.map((row) => (
+                  <tr
+                    key={row.id}
+                    onClick={() => {
+                      if (row.kind === 'brand') {
+                        setBrandId(row.id);
+                        setBotId(null);
+                      } else {
+                        setBotId(row.id);
+                      }
+                    }}
+                    className="cursor-pointer transition-colors hover:bg-mist-50"
+                  >
+                    <td className="px-4 py-2.5 sm:px-5">
+                      <span className="flex items-center gap-2 font-medium text-ink">
+                        <span
+                          className="h-2.5 w-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: row.color || '#0B7A6E' }}
+                        />
+                        <span>{row.name}</span>
+                      </span>
+                    </td>
+                    <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-ink">{row.conversations}</td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-lagoon-700">
+                      {row.resolved}
+                      {row.resolutionRate !== null && (
+                        <span className="ml-1 text-2xs text-ink-500">({row.resolutionRate} %)</span>
+                      )}
+                    </td>
+                    <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">{row.escalated}</td>
+                    <td className="px-4 py-2.5 text-right tabular-nums text-ink-700 sm:px-5">{row.workflowTriggers}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
 
       {/* 4. Conseillers + satisfaction */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">

@@ -2,23 +2,21 @@ import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
+import { dispatchBrandWebhook } from '@/lib/integrations-dispatch';
 
 /**
  * POST /api/widget/feedback
- * Vote 👍/👎 sur une réponse du bot (un vote par message, modifiable).
- *
- * Le token visiteur est exigé et doit correspondre à la conversation du message
- * voté : l'upsert porte sur `onConflict: message_id`, donc sans ce contrôle
- * n'importe qui pouvait écraser le vote de n'importe quel message et corrompre
- * les statistiques de qualité (constat S-09).
+ * Vote 👍/👎 sur une réponse du bot (scopé sur le bot du visiteur).
  */
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { messageId, value, token } = body as {
+    const { messageId, value, token, contextToken } = body as {
       messageId?: string;
       value?: string;
       token?: string;
+      contextToken?: string;
     };
     if (!isUuid(messageId) || !isUuid(token) || (value !== 'up' && value !== 'down')) {
       return NextResponse.json({ error: 'Requête invalide.' }, { status: 400 });
@@ -26,6 +24,12 @@ export async function POST(req: Request) {
 
     const limited = await enforce(WIDGET_RULES.feedback, req, token);
     if (limited) return limited;
+
+    const auth = await authenticateWidgetAction({ req, token, contextToken });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
+    const { ctx } = auth;
 
     const db = supabaseAdmin();
     const { data: msg } = await db
@@ -37,20 +41,27 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Feedback possible uniquement sur une réponse du bot.' }, { status: 400 });
     }
 
-    // Le votant doit être le visiteur de la conversation qui contient ce message.
-    const [{ data: visitor }, { data: conv }] = await Promise.all([
-      db.from('visitors').select('id').eq('token', token).maybeSingle(),
-      db.from('conversations').select('id, visitor_id').eq('id', msg.conversation_id).maybeSingle()
-    ]);
-    if (!visitor || !conv || conv.visitor_id !== visitor.id) {
+    const { data: conv } = await db
+      .from('conversations')
+      .select('id, visitor_id, bot_id')
+      .eq('id', msg.conversation_id)
+      .maybeSingle();
+    if (!conv || conv.visitor_id !== ctx.visitorId || conv.bot_id !== ctx.botId) {
       return NextResponse.json({ error: 'Message introuvable.' }, { status: 404 });
     }
 
     const { error } = await db.from('message_feedback').upsert(
-      { message_id: messageId, value, visitor_id: visitor.id },
+      { message_id: messageId, value, visitor_id: ctx.visitorId },
       { onConflict: 'message_id' }
     );
     if (error) throw new Error(error.message);
+
+    void dispatchBrandWebhook(ctx.brandId, 'feedback.submitted', {
+      conversationId: conv.id,
+      messageId,
+      value,
+      botId: ctx.botId
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('[widget/feedback]', err);

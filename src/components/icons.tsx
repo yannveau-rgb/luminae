@@ -67,7 +67,48 @@ export type IconName =
   | 'download'
   | 'upload'
   | 'undo'
-  | 'redo';
+  | 'redo'
+  | 'video'
+  | 'camera'
+  | 'gauge'
+  | 'wifi'
+  | 'mail'
+  | 'flame'
+  | 'pause'
+  | 'moon'
+  | 'tag'
+  | 'pen'
+  | 'eraser'
+  | 'mouse'
+  | 'target'
+  | 'compass'
+  | 'laptop'
+  | 'smartphone'
+  | 'cpu'
+  | 'activity'
+  | 'graduation'
+  | 'briefcase'
+  | 'key'
+  | 'message'
+  | 'reply'
+  | 'bot'
+  | 'bolt'
+  | 'book'
+  | 'clipboard'
+  | 'thumbs-up'
+  | 'thumbs-down'
+  | 'zoom-in'
+  | 'zoom-out'
+  | 'maximize'
+  | 'minimize'
+  | 'file'
+  | 'help'
+  | 'bulb'
+  | 'rocket'
+  | 'arrow-up'
+  | 'arrow-down'
+  | 'arrow-up-to-line'
+  | 'check-double';
 
 const PATHS: Record<IconName, React.ReactNode> = {
   overview: (
@@ -297,7 +338,204 @@ const PATHS: Record<IconName, React.ReactNode> = {
   download: <path d="M12 4v11m-4.5-4.5L12 15l4.5-4.5M5 20h14" />,
   upload: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 20h14" />,
   undo: <path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11" />,
-  redo: <path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />
+  redo: <path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13" />,
+  video: (
+    <>
+      <rect x="2.5" y="6" width="13.5" height="12" rx="2.5" />
+      <path d="m16 10 5.5-3v10L16 14Z" />
+    </>
+  ),
+  camera: (
+    <>
+      <path d="M4 7.5h3l1.5-2.5h7L17 7.5h3a1.5 1.5 0 0 1 1.5 1.5v9.5A1.5 1.5 0 0 1 20 20H4a1.5 1.5 0 0 1-1.5-1.5V9A1.5 1.5 0 0 1 4 7.5Z" />
+      <circle cx="12" cy="13.5" r="3.2" />
+    </>
+  ),
+  gauge: (
+    <>
+      <path d="M4.5 16.5a8.5 8.5 0 1 1 15 0" />
+      <path d="m12 13 4-4" />
+      <circle cx="12" cy="13.5" r="1.2" />
+    </>
+  ),
+  wifi: (
+    <>
+      <path d="M3 9.5a13 13 0 0 1 18 0" />
+      <path d="M6.5 13a8.5 8.5 0 0 1 11 0" />
+      <path d="M10 16.5a4 4 0 0 1 4 0" />
+      <path d="M12 19.5h.01" />
+    </>
+  ),
+  mail: (
+    <>
+      <rect x="3" y="5" width="18" height="14" rx="2.2" />
+      <path d="m4 7 8 6 8-6" />
+    </>
+  ),
+  flame: (
+    <path d="M12 3s4.5 3.6 4.5 8a4.5 4.5 0 1 1-9 0c0-2.4 1.2-4.4 2.4-5.8 0 1.6.9 2.5 2.1 2.5C12 5.4 12 3 12 3Z" />
+  ),
+  pause: (
+    <>
+      <rect x="6.5" y="5" width="3.8" height="14" rx="1.2" />
+      <rect x="13.7" y="5" width="3.8" height="14" rx="1.2" />
+    </>
+  ),
+  moon: <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" />,
+  tag: (
+    <>
+      <path d="M4 12V5a1 1 0 0 1 1-1h7l8 8-7 7Z" />
+      <circle cx="8.5" cy="8.5" r="1" />
+    </>
+  ),
+  pen: <path d="M15.5 4.5 19.5 8.5 8 20H4v-4Z" />,
+  eraser: (
+    <>
+      <path d="m7 20 11-11a2.1 2.1 0 0 0 0-3l-2-2a2.1 2.1 0 0 0-3 0L3.5 13.5a2.1 2.1 0 0 0 0 3L7 20Z" />
+      <path d="M7 20h13" />
+    </>
+  ),
+  mouse: (
+    <>
+      <rect x="6" y="3" width="12" height="18" rx="6" />
+      <path d="M12 7v4" />
+    </>
+  ),
+  target: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <circle cx="12" cy="12" r="4.5" />
+      <circle cx="12" cy="12" r="1" />
+    </>
+  ),
+  compass: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="m15.2 8.8-2 5.2-5.2 2 2-5.2Z" />
+    </>
+  ),
+  laptop: (
+    <>
+      <rect x="4" y="5" width="16" height="11" rx="1.8" />
+      <path d="M2.5 19h19" />
+    </>
+  ),
+  smartphone: (
+    <>
+      <rect x="6.5" y="3" width="11" height="18" rx="2.2" />
+      <path d="M11 17.5h2" />
+    </>
+  ),
+  cpu: (
+    <>
+      <rect x="6.5" y="6.5" width="11" height="11" rx="2" />
+      <rect x="10" y="10" width="4" height="4" rx="0.5" />
+      <path d="M9.5 3.5v3M14.5 3.5v3M9.5 17.5v3M14.5 17.5v3M3.5 9.5h3M3.5 14.5h3M17.5 9.5h3M17.5 14.5h3" />
+    </>
+  ),
+  activity: <path d="M3 12h4l2.5-6.5L13 18.5l2.5-6.5H21" />,
+  graduation: (
+    <>
+      <path d="M2.5 9.5 12 5l9.5 4.5L12 14Z" />
+      <path d="M6.5 11.5v4.5c0 1.8 2.5 3 5.5 3s5.5-1.2 5.5-3v-4.5" />
+      <path d="M20.5 10v5.5" />
+    </>
+  ),
+  briefcase: (
+    <>
+      <rect x="3" y="7" width="18" height="13" rx="2" />
+      <path d="M8.5 7V5a1.5 1.5 0 0 1 1.5-1.5h4A1.5 1.5 0 0 1 15.5 5v2M3 12.5h18" />
+    </>
+  ),
+  key: (
+    <>
+      <circle cx="8" cy="14.5" r="4" />
+      <path d="M11.2 12 20 3.5M17.5 6l2.5 2.5M15 8.5l2 2" />
+    </>
+  ),
+  message: (
+    <>
+      <path d="M4 5.5A2.5 2.5 0 0 1 6.5 3h11A2.5 2.5 0 0 1 20 5.5v9A2.5 2.5 0 0 1 17.5 17H9l-5 4Z" />
+      <path d="M8 9h8M8 12.5h5" />
+    </>
+  ),
+  reply: (
+    <>
+      <path d="M9 8 4 12l5 4" />
+      <path d="M4 12h10a5 5 0 0 1 5 5v2" />
+    </>
+  ),
+  bot: (
+    <>
+      <rect x="4" y="7" width="16" height="12" rx="3.5" />
+      <path d="M12 3v4M9 12.5h.01M15 12.5h.01M9.5 16h5" />
+    </>
+  ),
+  bolt: <path d="M13 2.5 5 13h6l-1 8.5L18 11h-6Z" />,
+  book: (
+    <>
+      <path d="M4 5a2 2 0 0 1 2-2h5v17H6a2 2 0 0 0-2 2Z" />
+      <path d="M20 5a2 2 0 0 0-2-2h-5v17h5a2 2 0 0 1 2 2Z" />
+    </>
+  ),
+  clipboard: (
+    <>
+      <rect x="5" y="5" width="14" height="16" rx="2" />
+      <path d="M9 5V3.5h6V5M9 11h6M9 15h4" />
+    </>
+  ),
+  'thumbs-up': (
+    <path d="M7 10v10H4a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1Zm0 0 3.5-6.5a1.5 1.5 0 0 1 2.7.9V9h5.3a1.8 1.8 0 0 1 1.8 2.1l-1.2 6.5A2 2 0 0 1 17.1 20H7" />
+  ),
+  'thumbs-down': (
+    <path d="M7 14V4H4a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1Zm0 0 3.5 6.5a1.5 1.5 0 0 0 2.7-.9V15h5.3a1.8 1.8 0 0 0 1.8-2.1l-1.2-6.5A2 2 0 0 0 17.1 4H7" />
+  ),
+  'zoom-in': (
+    <>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="m15.5 15.5 4.5 4.5M10.5 8v5M8 10.5h5" />
+    </>
+  ),
+  'zoom-out': (
+    <>
+      <circle cx="10.5" cy="10.5" r="6.5" />
+      <path d="m15.5 15.5 4.5 4.5M8 10.5h5" />
+    </>
+  ),
+  maximize: (
+    <path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3" />
+  ),
+  minimize: (
+    <path d="M8 3v3a2 2 0 0 1-2 2H3m18 0h-3a2 2 0 0 1-2-2V3M3 16h3a2 2 0 0 1 2 2v3m8 0v-3a2 2 0 0 1 2-2h3" />
+  ),
+  file: (
+    <>
+      <path d="M6 3h8l5 5v12a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1Z" />
+      <path d="M14 3v5h5" />
+    </>
+  ),
+  help: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M9.5 9.2a2.6 2.6 0 0 1 4.9 1c0 1.8-2.4 2.2-2.4 3.8M12 17h.01" />
+    </>
+  ),
+  bulb: (
+    <>
+      <path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.7.5 1.1 1.3 1.2 2.1h4.6c.1-.8.5-1.6 1.2-2.1A6 6 0 0 0 12 3Z" />
+    </>
+  ),
+  rocket: (
+    <>
+      <path d="M12 3c4 2 6 6.5 6 11l-3 2-3-2-3 2-3-2c0-4.5 2-9 6-11Z" />
+      <circle cx="12" cy="10" r="1.5" />
+      <path d="M9 16v4l3-1.5L15 20v-4" />
+    </>
+  ),
+  'arrow-up': <path d="M12 19V5M6 11l6-6 6 6" />,
+  'arrow-down': <path d="M12 5v14M6 13l6 6 6-6" />,
+  'arrow-up-to-line': <path d="M5 5h14M12 19V9M7 14l5-5 5 5" />,
+  'check-double': <path d="m2.5 12.5 4.5 4.5 9-9M10 17l2.5 2 9-9" />
 };
 
 export function Icon({

@@ -1,8 +1,13 @@
 import { NextResponse } from 'next/server';
+import { runBotAfterDiagnostic } from '@/lib/bot-engine';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
+import type { BotDiagnosticAction } from '@/lib/ai-prompts';
+
+export const maxDuration = 60;
 
 function cleanList(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
@@ -21,9 +26,12 @@ function cleanList(raw: unknown): string[] {
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId, report, speedTest } = body as {
+    const { token, contextToken, conversationId, report, speedTest, declined } = body as {
       token?: string;
+      contextToken?: string;
       conversationId?: string;
+      /** Le visiteur a refusé un test ou une prise en main : seule une note interne est créée. */
+      declined?: 'media' | 'speed' | 'diagnostic' | 'quick_assist' | 'screenshot';
       report?: {
         micPermission?: string;
         camPermission?: string;
@@ -42,43 +50,78 @@ export async function POST(req: Request) {
         uploadMbps?: number;
         connectionType?: string;
         verdict?: string;
+        packetLossPct?: number;
+        serverLabel?: string;
       };
     };
 
-    if (!isUuid(token) || !isUuid(conversationId) || (!report && !speedTest)) {
+    if (!isUuid(token) || !isUuid(conversationId) || (!report && !speedTest && !declined)) {
       return NextResponse.json({ error: 'Rapport invalide.' }, { status: 400 });
     }
 
-    const limited = await enforce(WIDGET_RULES.cobrowse, req, token);
+    const limited = await enforce(WIDGET_RULES.diagnostic, req, token);
     if (limited) return limited;
 
-    const db = supabaseAdmin();
-    const [{ data: visitor }, { data: conv }] = await Promise.all([
-      db.from('visitors').select('id').eq('token', token).maybeSingle(),
-      db.from('conversations').select('id, visitor_id').eq('id', conversationId).maybeSingle()
-    ]);
-
-    if (!visitor || !conv || conv.visitor_id !== visitor.id) {
-      return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId,
+      requireExistingConversation: true
+    });
+    if (!auth.ok || !auth.conversation) {
+      return NextResponse.json(
+        { error: auth.ok ? 'Conversation introuvable.' : auth.error },
+        { status: auth.ok ? 404 : auth.status }
+      );
     }
+    const db = supabaseAdmin();
+    const conv = auth.conversation;
 
     const lines: string[] = [];
 
-    if (speedTest && typeof speedTest === 'object') {
+    if (declined) {
+      const what =
+        declined === 'media'
+          ? 'le test Micro & Caméra'
+          : declined === 'speed'
+            ? 'le test de débit'
+            : declined === 'quick_assist'
+              ? 'la prise en main à distance (Assistance rapide Windows)'
+              : declined === 'screenshot'
+                ? 'la capture d’écran'
+                : 'le partage du diagnostic technique';
+      lines.push(`Le visiteur a refusé ${what}.`);
+    } else if (speedTest && typeof speedTest === 'object') {
       const ping = typeof speedTest.pingMs === 'number' && Number.isFinite(speedTest.pingMs) ? Math.round(speedTest.pingMs) : null;
       const jitter = typeof speedTest.jitterMs === 'number' && Number.isFinite(speedTest.jitterMs) ? Math.round(speedTest.jitterMs) : null;
-      const down = typeof speedTest.downloadMbps === 'number' && Number.isFinite(speedTest.downloadMbps) ? Number(speedTest.downloadMbps.toFixed(1)) : null;
-      const up = typeof speedTest.uploadMbps === 'number' && Number.isFinite(speedTest.uploadMbps) ? Number(speedTest.uploadMbps.toFixed(1)) : null;
+      const down =
+        typeof speedTest.downloadMbps === 'number' && Number.isFinite(speedTest.downloadMbps)
+          ? speedTest.downloadMbps >= 100
+            ? Math.round(speedTest.downloadMbps)
+            : Number(speedTest.downloadMbps.toFixed(1))
+          : null;
+      const up =
+        typeof speedTest.uploadMbps === 'number' && Number.isFinite(speedTest.uploadMbps)
+          ? speedTest.uploadMbps >= 100
+            ? Math.round(speedTest.uploadMbps)
+            : Number(speedTest.uploadMbps.toFixed(1))
+          : null;
+      const loss =
+        typeof speedTest.packetLossPct === 'number' && Number.isFinite(speedTest.packetLossPct) && speedTest.packetLossPct > 0
+          ? Math.round(speedTest.packetLossPct)
+          : null;
       const verdict = typeof speedTest.verdict === 'string' ? speedTest.verdict.slice(0, 40) : '';
-      const connType = typeof speedTest.connectionType === 'string' ? speedTest.connectionType.slice(0, 24) : '';
+      const connType = typeof speedTest.connectionType === 'string' ? speedTest.connectionType.slice(0, 36) : '';
+      const srv = typeof speedTest.serverLabel === 'string' ? speedTest.serverLabel.trim().slice(0, 40) : '';
 
-      lines.push('📶 Rapport Test de débit internet :');
+      lines.push('Rapport Test de débit internet :');
       if (verdict) lines.push(`• Qualité audio/visio : ${verdict}`);
       lines.push(
         `• Débit descendant : ${down !== null ? `${down} Mbps` : 'N/A'} · Montant : ${up !== null ? `${up} Mbps` : 'N/A'}`
       );
       lines.push(
-        `• Latence (ping) : ${ping !== null ? `${ping} ms` : 'N/A'}${jitter !== null ? ` · Gigue : ${jitter} ms` : ''}${connType ? ` · Réseau : ${connType}` : ''}`
+        `• Latence (ping) : ${ping !== null ? `${ping} ms` : 'N/A'}${jitter !== null ? ` · Gigue : ${jitter} ms` : ''}${loss !== null ? ` · Perte : ${loss} %` : ''}${connType ? ` · Réseau : ${connType}` : ''}${srv ? ` · Serveur : ${srv}` : ''}`
       );
     } else if (report) {
       const mics = cleanList(report.mics);
@@ -86,11 +129,11 @@ export async function POST(req: Request) {
       const permLabel = (p?: string) =>
         p === 'granted' ? 'Autorisé' : p === 'denied' ? 'Bloqué' : p === 'prompt' ? 'À demander' : 'Inconnu';
 
-      lines.push('🎙️ Rapport Test Micro & Caméra :');
+      lines.push('Rapport Test Micro & Caméra :');
       lines.push(
         `• Micro : ${permLabel(report.micPermission)} (${mics.length} détecté${mics.length > 1 ? 's' : ''})${
           report.activeMic ? ` · Sélectionné : ${String(report.activeMic).slice(0, 80)}` : ''
-        }${report.audioDetected ? ' · Signal vocal capté ✓' : ''}`
+        }${report.audioDetected ? ' · Son capté' : ''}`
       );
       if (mics.length > 0) {
         lines.push(`  Liste micros : ${mics.join(' | ')}`);
@@ -121,6 +164,25 @@ export async function POST(req: Request) {
 
     if (sysMsg) {
       await broadcast(`conv:internal:${conv.id}`, 'note:new', sysMsg);
+    }
+
+    if (conv.status === 'bot') {
+      const diagKind: BotDiagnosticAction | null =
+        speedTest || declined === 'speed'
+          ? 'speed_test'
+          : report || declined === 'media'
+            ? 'media_test'
+            : declined === 'diagnostic'
+              ? 'technical_diagnostic'
+              : null;
+      if (diagKind) {
+        await runBotAfterDiagnostic({
+          conversationId: conv.id,
+          kind: diagKind,
+          reportText: lines.join('\n'),
+          declined: Boolean(declined)
+        }).catch((e) => console.error('[widget/media-report] continuation bot', e));
+      }
     }
 
     return NextResponse.json({ ok: true });

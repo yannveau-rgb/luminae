@@ -4,16 +4,15 @@ import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { chatCompletion, describeAiError } from '@/lib/mistral';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
+import { isUuid } from '@/lib/utils';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 /**
  * POST /api/admin/ai-coach
- * Analyse les dernières conversations (escaladées, résolues par un humain ou mal notées)
- * et propose :
- *  1) Des articles prêts à publier en 1 clic dans la base de connaissances RAG (avec audience suggérée)
- *  2) Des recommandations concrètes de règles « SI… ALORS… » ou consignes pour améliorer le bot
+ * Analyse les dernières conversations (filtrables par `brandId` ou `botId`)
+ * et propose des articles KB + recommandations d'amélioration cloisonnés au périmètre choisi.
  */
 export async function POST(req: Request) {
   try {
@@ -24,18 +23,46 @@ export async function POST(req: Request) {
     const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
     if (limited) return limited;
 
+    const url = new URL(req.url);
+    const body = (await req.json().catch(() => ({}))) as { brandId?: unknown; botId?: unknown };
+    const rawBotId = typeof body.botId === 'string' ? body.botId : url.searchParams.get('botId');
+    const rawBrandId = typeof body.brandId === 'string' ? body.brandId : url.searchParams.get('brandId');
+    const filterBot = rawBotId && isUuid(rawBotId) ? rawBotId : null;
+    const filterBrand = !filterBot && rawBrandId && isUuid(rawBrandId) ? rawBrandId : null;
+
     const db = supabaseAdmin();
     const since = new Date(Date.now() - 30 * 86400 * 1000).toISOString();
 
-    const [{ data: convs }, { data: existingArticles }] = await Promise.all([
-      db
-        .from('conversations')
-        .select('id, status, escalated_at, created_at')
-        .gte('created_at', since)
-        .order('updated_at', { ascending: false })
-        .limit(40),
-      db.from('articles').select('title, category').limit(100)
+    let targetBotIds: string[] = [];
+    if (filterBot) {
+      targetBotIds = [filterBot];
+    } else if (filterBrand) {
+      const { data: brandBots } = await db.from('bots').select('id').eq('brand_id', filterBrand);
+      targetBotIds = (brandBots ?? []).map((b) => b.id);
+    }
+
+    let convQuery = db
+      .from('conversations')
+      .select('id, status, escalated_at, created_at')
+      .gte('created_at', since)
+      .order('updated_at', { ascending: false })
+      .limit(40);
+    if (filterBot) convQuery = convQuery.eq('bot_id', filterBot);
+    else if (filterBrand) convQuery = convQuery.eq('brand_id', filterBrand);
+
+    const [{ data: convs }, { data: rawArticles }, { data: articleLinks }] = await Promise.all([
+      convQuery,
+      db.from('articles').select('id, title, category, scope').limit(150),
+      targetBotIds.length > 0
+        ? db.from('article_bots').select('article_id').in('bot_id', targetBotIds)
+        : Promise.resolve({ data: null as Array<{ article_id: string }> | null })
     ]);
+
+    const allowedArticleIds = articleLinks ? new Set(articleLinks.map((l) => l.article_id)) : null;
+    const existingArticles = (rawArticles ?? []).filter((a) => {
+      if (!filterBot && !filterBrand) return true;
+      return a.scope === 'global' || (allowedArticleIds ? allowedArticleIds.has(a.id) : false);
+    });
 
     const convList = convs ?? [];
     if (convList.length === 0) {
@@ -90,7 +117,7 @@ export async function POST(req: Request) {
       });
     }
 
-    const existingTitles = (existingArticles ?? []).map((a) => a.title).join(' ; ');
+    const existingTitles = existingArticles.map((a) => a.title).join(' ; ');
 
     const raw = await chatCompletion(
       [
@@ -118,7 +145,7 @@ export async function POST(req: Request) {
           content: `Articles déjà présents dans la base : ${existingTitles || 'Aucun'}\n\nConversations récentes à analyser :\n${transcripts}`
         }
       ],
-      { temperature: 0.25, maxTokens: 1600 }
+      { temperature: 0.25, maxTokens: 1600, botId: filterBot ?? undefined }
     );
 
     const clean = raw.replace(/```json/gi, '').replace(/```/g, '').trim();

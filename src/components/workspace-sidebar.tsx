@@ -18,6 +18,7 @@ import { LiquidIndicator } from '@/components/liquid';
 import { BotOrb } from '@/components/widget/parts';
 import { Avatar } from '@/components/inbox/parts';
 import { ProfileModal } from '@/components/profile-modal';
+import { PwaInstallButton } from '@/components/pwa-install-banner';
 import { Icon, type IconName } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import {
@@ -54,6 +55,7 @@ export function WorkspaceSidebar({
   collapsed,
   waitingCount,
   unreadCount = 0,
+  actionableCount,
   onNavigate,
   onToggleCollapse,
   onClose,
@@ -67,6 +69,7 @@ export function WorkspaceSidebar({
   collapsed: boolean;
   waitingCount: number;
   unreadCount?: number;
+  actionableCount?: number;
   onNavigate: (key: NavKey) => void;
   onToggleCollapse: () => void;
   onClose: () => void;
@@ -146,11 +149,13 @@ export function WorkspaceSidebar({
   }
 
   const navRef = useRef<HTMLElement>(null);
+  const badgeCount = typeof actionableCount === 'number' ? actionableCount : waitingCount;
+  const hasAlert = badgeCount > 0 || unreadCount > 0;
 
   return (
     <div
       className={cn(
-        'liquid-nav relative flex h-full w-64 flex-col text-white transition-[width] duration-200 ease-out-soft',
+        'liquid-nav relative flex h-full w-64 flex-col pt-[env(safe-area-inset-top)] text-white transition-[width] duration-200 ease-out-soft md:pt-0',
         // Liseré spéculaire vertical : la tranche éclairée du verre.
         'after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-gradient-to-b after:from-aurora-300/30 after:via-white/10 after:to-white/5',
         collapsed && 'md:w-[60px]'
@@ -160,30 +165,34 @@ export function WorkspaceSidebar({
       <div className="flex h-14 shrink-0 items-center gap-2 border-b border-white/10 px-3">
         <button
           type="button"
-          onClick={() => go(waitingCount + unreadCount > 0 ? 'inbox' : 'overview')}
+          onClick={() => go(hasAlert ? 'inbox' : 'overview')}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg py-1 text-left"
           title={
-            waitingCount + unreadCount > 0
-              ? `Luminae — ${waitingCount} en attente, ${unreadCount} non lu(s) à traiter`
+            hasAlert
+              ? `Luminae — ${badgeCount} conversation(s) à traiter${unreadCount > 0 ? `, ${unreadCount} non lu(s)` : ''}`
               : 'Luminae — Vue d’ensemble'
           }
         >
           <BotOrb
             size={30}
             glow
-            tone={waitingCount + unreadCount > 0 ? 'alert' : 'emerald'}
-            pulseKey={waitingCount + unreadCount}
-            speed={waitingCount + unreadCount > 0 ? 1.35 : 1}
+            tone={hasAlert ? 'alert' : 'emerald'}
+            pulseKey={badgeCount + unreadCount}
+            speed={hasAlert ? 1.35 : 1}
           />
           <span className={cn('flex min-w-0 flex-col', collapsed && 'md:hidden')}>
             <span className="truncate font-display text-sm font-semibold leading-tight tracking-tight">Luminae</span>
             <span
               className={cn(
                 'truncate text-2xs font-medium transition-colors',
-                waitingCount + unreadCount > 0 ? 'text-coral-300' : 'text-aurora-300'
+                hasAlert ? 'text-coral-300' : 'text-aurora-300'
               )}
             >
-              {waitingCount + unreadCount > 0 ? 'Messages à traiter' : 'Support Hub'}
+              {badgeCount > 0
+                ? `${badgeCount} à traiter`
+                : unreadCount > 0
+                  ? 'Messages à traiter'
+                  : 'Support Hub'}
             </span>
           </span>
         </button>
@@ -232,7 +241,8 @@ export function WorkspaceSidebar({
             item={CONVERSATIONS}
             active={current === 'inbox'}
             onClick={() => go('inbox')}
-            badge={waitingCount}
+            badge={badgeCount}
+            urgent={hasAlert}
           />
         </div>
 
@@ -251,8 +261,9 @@ export function WorkspaceSidebar({
               />
               <RailButton
                 icon="inbox"
-                label={`${CONVERSATIONS.label}${waitingCount > 0 ? ` — ${waitingCount} en attente` : ''}`}
-                badge={waitingCount}
+                label={`${CONVERSATIONS.label}${badgeCount > 0 ? ` — ${badgeCount} à traiter` : ''}`}
+                badge={badgeCount}
+                urgent={hasAlert}
                 active={current === 'inbox'}
                 onClick={() => {
                   setFlyout(null);
@@ -282,8 +293,9 @@ export function WorkspaceSidebar({
           {agent.role !== 'admin' && (
             <RailButton
               icon="inbox"
-              label={`${CONVERSATIONS.label}${waitingCount > 0 ? ` — ${waitingCount} en attente` : ''}`}
-              badge={waitingCount}
+              label={`${CONVERSATIONS.label}${badgeCount > 0 ? ` — ${badgeCount} à traiter` : ''}`}
+              badge={badgeCount}
+              urgent={hasAlert}
               active
               onClick={() => go('inbox')}
             />
@@ -376,7 +388,7 @@ export function WorkspaceSidebar({
       </nav>
 
       {/* Raccourcis rapides : Palette Cmd+K & Thème Lumen Nocturne + Compte connecté */}
-      <div className="shrink-0 space-y-2 border-t border-white/10 p-2.5">
+      <div className="shrink-0 space-y-2 border-t border-white/10 p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         <div className={cn('flex items-center gap-1.5', collapsed && 'md:flex-col')}>
           {onOpenCommandBar && (
             <button
@@ -410,6 +422,8 @@ export function WorkspaceSidebar({
             </button>
           )}
         </div>
+
+        <PwaInstallButton variant="sidebar" collapsed={collapsed} />
 
         {/* Bouton 1-clic En ligne / Hors ligne (impacte routage & hotline) */}
         <button
@@ -482,12 +496,14 @@ function SidebarLink({
   active,
   onClick,
   badge,
+  urgent,
   nested
 }: {
   item: NavItem;
   active: boolean;
   onClick: () => void;
   badge?: number;
+  urgent?: boolean;
   nested?: boolean;
 }) {
   return (
@@ -514,10 +530,14 @@ function SidebarLink({
       <span className="truncate">{item.label}</span>
       {typeof badge === 'number' && badge > 0 && (
         <span
-          className="ml-auto shrink-0 rounded-full bg-sun-500 px-1.5 text-2xs font-semibold leading-4 tabular-nums text-ink-950"
-          aria-label={`${badge} en attente`}
+          className={cn(
+            'ml-auto flex shrink-0 items-center gap-1 rounded-full bg-coral-500 px-1.5 text-2xs font-bold leading-4 tabular-nums text-white shadow-card',
+            urgent && 'ring-2 ring-coral-300/50'
+          )}
+          aria-label={`${badge} à traiter`}
         >
-          {badge}
+          {urgent && <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-white" aria-hidden />}
+          <span>{badge > 99 ? '99+' : badge}</span>
         </span>
       )}
     </button>
@@ -528,12 +548,14 @@ function RailButton({
   icon,
   label,
   badge,
+  urgent,
   active,
   onClick
 }: {
   icon: IconName;
   label: string;
   badge?: number;
+  urgent?: boolean;
   active: boolean;
   onClick: (e: React.MouseEvent<HTMLButtonElement>) => void;
 }) {
@@ -553,7 +575,10 @@ function RailButton({
       <Icon name={icon} className="h-[17px] w-[17px]" />
       {typeof badge === 'number' && badge > 0 && (
         <span
-          className="absolute -right-0.5 -top-0.5 flex min-w-[16px] items-center justify-center rounded-full bg-sun-500 px-1 text-2xs font-semibold leading-4 tabular-nums text-ink-950 shadow-card"
+          className={cn(
+            'absolute -right-0.5 -top-0.5 flex min-w-[17px] items-center justify-center rounded-full bg-coral-500 px-1 text-2xs font-bold leading-4 tabular-nums text-white shadow-card',
+            urgent && 'ring-2 ring-coral-300/60'
+          )}
           aria-hidden
         >
           {badge > 99 ? '99+' : badge}

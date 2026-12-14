@@ -37,6 +37,7 @@ export interface PendingAttachment {
 
 interface ComposerProps {
   conversationId: string;
+  botId?: string | null;
   visitorName: string;
   visitorEmail?: string | null;
   visitorCompany?: string | null;
@@ -46,6 +47,8 @@ interface ComposerProps {
   agentName: string;
   noteMode: boolean;
   onToggleNoteMode?: (note: boolean) => void;
+  replyingToNote?: { id: string; author: string; excerpt: string } | null;
+  onCancelReplyNote?: () => void;
   onRunCopilot?: () => void;
   copilotBusy?: boolean;
   sending: boolean;
@@ -81,6 +84,7 @@ function formatBytes(bytes: number): string {
 export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Composer(
   {
     conversationId,
+    botId,
     visitorName,
     visitorEmail,
     visitorCompany,
@@ -89,6 +93,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     agentName,
     noteMode,
     onToggleNoteMode,
+    replyingToNote,
+    onCancelReplyNote,
     onRunCopilot,
     copilotBusy,
     sending,
@@ -115,6 +121,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [pickerOpen, setPickerOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [highlight, setHighlight] = useState(0);
+  const cannedSearchRef = useRef<HTMLInputElement>(null);
 
   // Insertion rapide d'article de la base de connaissances (/kb — publics + procédures internes)
   const [kbOpen, setKbOpen] = useState(false);
@@ -122,7 +129,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
   const [kbArticles, setKbArticles] = useState<
     Array<{ id: string; title: string; content?: string; category: string | null; tags?: string[]; audiences?: string[] }>
   >([]);
-  const [kbLoaded, setKbLoaded] = useState(false);
+  const kbLoadedForBotRef = useRef<string | null>(null);
 
   // Liens et uploads
   const [linkDialogOpen, setLinkDialogOpen] = useState(false);
@@ -342,13 +349,26 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
     }
   }));
 
-  // Filtre des réponses prédéfinies sur le raccourci ou le titre.
+  // Filtre des réponses prédéfinies par mots-clés (insensible aux accents/casse) sur raccourci, titre et contenu.
+  const normalizeSearch = (s: string) =>
+    s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+
+  const searchTerms = normalizeSearch(query)
+    .replace(/^\/+/, '')
+    .split(/\s+/)
+    .filter(Boolean);
+
   const matches = canned
     .filter((c) => {
-      if (!query) return true;
-      return c.shortcode.startsWith(query) || c.title.toLowerCase().includes(query);
+      if (searchTerms.length === 0) return true;
+      const bodyText = decodeCannedContent(c.content).text;
+      const haystack = normalizeSearch(`${c.shortcode} ${c.title} ${bodyText}`);
+      return searchTerms.every((term) => haystack.includes(term));
     })
-    .slice(0, 6);
+    .slice(0, 50);
 
   /** Détecte un token « /xxx » juste avant le curseur pour ouvrir le picker. */
   function detectSlash() {
@@ -620,13 +640,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
   return (
     <div className="relative">
-      {/* Picker réponses prédéfinies flottant */}
+      {/* Picker réponses prédéfinies flottant avec recherche par mots-clés */}
       {pickerOpen && (
-        <div className="absolute bottom-full left-0 z-30 mb-2 w-88 max-w-full animate-pop-in overflow-hidden rounded-xl border border-mist-300/70 bg-white shadow-pop">
+        <div className="absolute inset-x-0 bottom-full z-30 mb-2 animate-pop-in overflow-hidden rounded-xl border border-mist-300/70 bg-white shadow-pop sm:inset-x-auto sm:left-0 sm:w-88">
           <div className="flex items-center justify-between border-b border-mist-200 px-3 py-2">
             <span className="flex items-center gap-1.5 text-xs font-semibold text-ink">
               <Icon name="canned" className="h-3.5 w-3.5 text-ink-500" />
-              Réponses rapides
+              <span>Réponses rapides</span>
+              {canned.length > 0 && (
+                <span className="rounded-full bg-mist-100 px-1.5 py-0.5 text-[10px] font-semibold text-ink-500 tabular-nums">
+                  {matches.length}/{canned.length}
+                </span>
+              )}
             </span>
             <button
               type="button"
@@ -637,12 +662,65 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               <Icon name="close" className="h-3.5 w-3.5" />
             </button>
           </div>
-          {matches.length === 0 ? (
+          {canned.length > 0 && (
+            <div className="border-b border-mist-200 bg-mist-50/70 p-2">
+              <div className="relative">
+                <Icon name="search" className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-400" />
+                <input
+                  ref={cannedSearchRef}
+                  type="search"
+                  value={query}
+                  onChange={(e) => {
+                    setQuery(e.target.value);
+                    setHighlight(0);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'ArrowDown') {
+                      e.preventDefault();
+                      setHighlight((h) => (matches.length ? (h + 1) % matches.length : 0));
+                    } else if (e.key === 'ArrowUp') {
+                      e.preventDefault();
+                      setHighlight((h) => (matches.length ? (h - 1 + matches.length) % matches.length : 0));
+                    } else if (e.key === 'Enter' && matches[highlight]) {
+                      e.preventDefault();
+                      pickCanned(matches[highlight]);
+                    } else if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setPickerOpen(false);
+                      editorRef.current?.focus();
+                    }
+                  }}
+                  placeholder="Rechercher par mot-clé, /raccourci ou contenu…"
+                  aria-label="Rechercher un modèle de réponse"
+                  className="h-8 w-full rounded-lg border border-mist-300 bg-white pl-8 pr-7 text-xs text-ink outline-none placeholder:text-ink-400 focus:border-lagoon-500 [&::-webkit-search-cancel-button]:hidden"
+                />
+                {query && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setQuery('');
+                      setHighlight(0);
+                      cannedSearchRef.current?.focus();
+                    }}
+                    aria-label="Effacer la recherche"
+                    className="absolute right-1.5 top-1/2 flex h-5 w-5 -translate-y-1/2 items-center justify-center rounded text-ink-400 hover:bg-mist-100 hover:text-ink"
+                  >
+                    <Icon name="close" className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+          {canned.length === 0 ? (
             <p className="px-3 py-4 text-center text-xs text-ink-500">
               Aucune réponse rapide enregistrée. Créez-en dans Support client → Réponses rapides.
             </p>
+          ) : matches.length === 0 ? (
+            <p className="px-3 py-4 text-center text-xs text-ink-500">
+              Aucun modèle ne correspond à « {query} ».
+            </p>
           ) : (
-            <ul role="listbox" aria-label="Réponses rapides" className="max-h-56 divide-y divide-mist-100 overflow-y-auto">
+            <ul role="listbox" aria-label="Réponses rapides" className="max-h-64 divide-y divide-mist-100 overflow-y-auto">
               {matches.map((c, i) => (
                 <li key={c.id}>
                   <button
@@ -717,7 +795,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
 
       {/* Picker mentions @collègue en mode Note interne */}
       {mentionOpen && noteMode && team && team.length > 0 && (
-        <div className="absolute bottom-full left-0 z-30 mb-2 w-64 animate-pop-in overflow-hidden rounded-xl border border-sun-300/80 bg-white shadow-pop">
+        <div className="absolute inset-x-0 bottom-full z-30 mb-2 animate-pop-in overflow-hidden rounded-xl border border-sun-300/80 bg-white shadow-pop sm:inset-x-auto sm:left-0 sm:w-64">
           <div className="border-b border-mist-200 px-3 py-1.5 text-2xs font-semibold text-sun-700">
             Mentionner un collègue
           </div>
@@ -853,18 +931,18 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
           if (e.dataTransfer.files?.length) uploadFiles(e.dataTransfer.files);
         }}
         className={cn(
-          'overflow-hidden rounded-2xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-[3px]',
+          'overflow-hidden rounded-2xl border shadow-card transition duration-150 ease-out-soft focus-within:ring-2',
           draggingOver
-            ? 'border-lagoon-500 bg-lagoon-50/40 ring-[3px] ring-lagoon-500/25'
+            ? 'border-lagoon-500 bg-lagoon-50/40 ring-2 ring-lagoon-500/20'
             : noteMode
               ? 'border-sun-300 bg-sun-50/40 focus-within:border-sun-500 focus-within:ring-sun-300/30'
-              : 'border-mist-300 bg-white focus-within:border-lagoon-500 focus-within:ring-lagoon-500/15'
+              : 'border-mist-300 bg-white focus-within:border-lagoon-500/80 focus-within:ring-lagoon-500/15'
         )}
       >
         {/* Barre supérieure : sélecteur Répondre / Note interne + Copilot IA + Agrandir */}
         <div
           className={cn(
-            'flex items-center justify-between gap-2 border-b px-3 py-2',
+            'flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b px-3 py-2',
             noteMode ? 'border-sun-300/60 bg-sun-50/70' : 'border-mist-200/70 bg-mist-50/50'
           )}
         >
@@ -874,13 +952,17 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 <button
                   type="button"
                   aria-pressed={!noteMode}
-                  onClick={() => onToggleNoteMode(false)}
+                  onClick={() => {
+                    onCancelReplyNote?.();
+                    onToggleNoteMode(false);
+                  }}
                   className={cn(
-                    'h-7 rounded-md px-2.5 text-xs font-medium transition-colors',
+                    'flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors sm:px-2.5',
                     !noteMode ? 'bg-white text-ink shadow-card' : 'text-ink-600 hover:text-ink'
                   )}
                 >
-                  Répondre
+                  <Icon name="reply" className="h-3 w-3" />
+                  <span>Répondre</span>
                 </button>
                 <button
                   type="button"
@@ -888,12 +970,13 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                   onClick={() => onToggleNoteMode(true)}
                   title="Note interne : visible uniquement par l’équipe"
                   className={cn(
-                    'flex h-7 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors',
+                    'flex h-7 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors sm:px-2.5',
                     noteMode ? 'bg-sun-600 text-white shadow-card' : 'text-ink-600 hover:text-ink'
                   )}
                 >
                   <Icon name="lock" className="h-3 w-3" />
-                  Note interne
+                  <span className="sm:hidden">Note</span>
+                  <span className="hidden sm:inline">Note interne</span>
                 </button>
               </div>
             )}
@@ -910,11 +993,12 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 type="button"
                 onClick={onRunCopilot}
                 disabled={copilotBusy}
-                className="flex h-7 items-center gap-1.5 rounded-lg border border-aurora-300/60 bg-aurora-100/40 px-2.5 text-xs font-medium text-aurora-600 transition-colors hover:bg-aurora-100/80 disabled:opacity-50"
+                className="flex h-7 items-center gap-1.5 rounded-lg border border-aurora-300/60 bg-aurora-100/40 px-2 text-xs font-medium text-aurora-600 transition-colors hover:bg-aurora-100/80 disabled:opacity-50 sm:px-2.5"
                 title="Proposer une réponse avec le Copilot IA"
               >
                 <Icon name="sparkles" className="h-3.5 w-3.5" />
-                <span>{copilotBusy ? 'Copilot…' : 'Copilot IA'}</span>
+                <span className="sm:hidden">{copilotBusy ? 'Copilot…' : 'Copilot'}</span>
+                <span className="hidden sm:inline">{copilotBusy ? 'Copilot…' : 'Copilot IA'}</span>
               </button>
             )}
             <button
@@ -929,6 +1013,27 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             </button>
           </div>
         </div>
+
+        {replyingToNote && (
+          <div className="flex items-center justify-between gap-2 border-b border-sun-300/60 bg-sun-100/60 px-4 py-1.5 text-2xs text-sun-700">
+            <div className="flex min-w-0 items-center gap-1.5">
+              <Icon name="lock" className="h-3 w-3 shrink-0" />
+              <span className="truncate">
+                Réponse en note interne à <strong className="text-ink">{replyingToNote.author}</strong> : « {replyingToNote.excerpt} »
+              </span>
+            </div>
+            {onCancelReplyNote && (
+              <button
+                type="button"
+                onClick={onCancelReplyNote}
+                aria-label="Annuler la réponse à cette note"
+                className="flex h-5 w-5 shrink-0 items-center justify-center rounded text-ink-500 hover:bg-sun-100 hover:text-ink"
+              >
+                <Icon name="close" className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+        )}
 
         {attachments.length > 0 && (
           <div className="flex flex-wrap gap-1.5 px-4 pt-2.5">
@@ -974,7 +1079,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             onPaste={onPaste}
             onBlur={() => onTyping(false)}
             className={cn(
-              'rich-content w-full overflow-y-auto bg-transparent px-4 pb-2 pt-3 text-sm leading-relaxed text-ink outline-none',
+              'composer-editor rich-content w-full overflow-y-auto bg-transparent px-4 pb-2 pt-3 text-sm leading-relaxed text-ink outline-none focus:outline-none focus-visible:outline-none',
               expanded ? 'min-h-[168px] max-h-[340px]' : 'min-h-[64px] max-h-44'
             )}
             suppressContentEditableWarning
@@ -1005,8 +1110,8 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
         )}
 
         {/* Barre inférieure épurée : actions essentielles à gauche, envoi à droite */}
-        <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-          <div className="flex min-w-0 items-center gap-1">
+        <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 px-3 pb-2.5 pt-1">
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
             <ToolButton label="Joindre un fichier ou une image" onClick={() => fileInputRef.current?.click()}>
               <Icon name="paperclip" className="h-4 w-4" />
             </ToolButton>
@@ -1042,9 +1147,14 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
             <button
               type="button"
               onClick={() => {
+                const nextOpen = !pickerOpen;
                 setQuery('');
-                setPickerOpen((o) => !o);
+                setHighlight(0);
+                setPickerOpen(nextOpen);
                 setKbOpen(false);
+                if (nextOpen) {
+                  setTimeout(() => cannedSearchRef.current?.focus(), 30);
+                }
               }}
               aria-expanded={pickerOpen}
               className={cn(
@@ -1054,7 +1164,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title="Réponses prédéfinies (/)"
             >
               <Icon name="canned" className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Modèles</span>
+              <span className="hidden 2xl:inline">Modèles</span>
             </button>
 
             <button
@@ -1063,9 +1173,10 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 const next = !kbOpen;
                 setKbOpen(next);
                 setPickerOpen(false);
-                if (next && !kbLoaded) {
-                  setKbLoaded(true);
-                  fetch('/api/agent/articles', { cache: 'no-store' })
+                if (next && kbLoadedForBotRef.current !== (botId ?? '')) {
+                  kbLoadedForBotRef.current = botId ?? '';
+                  const qs = botId ? `?botId=${encodeURIComponent(botId)}` : '';
+                  fetch(`/api/agent/articles${qs}`, { cache: 'no-store' })
                     .then((r) => (r.ok ? r.json() : null))
                     .then((j) => j && setKbArticles(j.articles ?? []))
                     .catch(() => {});
@@ -1079,7 +1190,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
               title="Insérer un lien vers un article du centre d’aide (/aide)"
             >
               <Icon name="knowledge" className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">Article</span>
+              <span className="hidden 2xl:inline">Article</span>
             </button>
 
             <button
@@ -1114,7 +1225,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 {charCount} / {MAX_MESSAGE_CHARS} car.
               </span>
             ) : (
-              <span className="hidden text-2xs text-ink-400 md:inline">Entrée ↵ pour envoyer</span>
+              <span className="hidden text-2xs text-ink-400 2xl:inline">Entrée ↵ pour envoyer</span>
             )}
 
             {onSubmitAndResolve && !noteMode && (
@@ -1123,7 +1234,7 @@ export const Composer = forwardRef<ComposerHandle, ComposerProps>(function Compo
                 onClick={() => submit(true)}
                 disabled={sending || charCount > MAX_MESSAGE_CHARS || (empty && attachments.length === 0)}
                 title="Envoyer et marquer la conversation comme résolue (Ctrl+Maj+Entrée)"
-                className="btn-moment hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-40 lg:flex"
+                className="btn-moment hidden h-8 items-center gap-1 rounded-xl border border-lagoon-300 bg-lagoon-50 px-2.5 text-xs font-medium text-lagoon-700 hover:bg-lagoon-100 disabled:opacity-40 2xl:flex"
               >
                 <Icon name="check" className="h-3.5 w-3.5" />
                 <span>Envoyer &amp; résoudre</span>

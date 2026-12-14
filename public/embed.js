@@ -20,6 +20,7 @@
     (script && script.src ? new URL(script.src).origin : window.location.origin);
   base = base.replace(/\/+$/, '');
 
+  var siteKey = ((script && script.getAttribute('data-luminae-key')) || '').trim();
   var rawAccent = (script && script.getAttribute('data-accent')) || '#0B7A6E';
   var accent = /^#[0-9a-fA-F]{6}$/.test(rawAccent.trim()) ? rawAccent.trim() : '#0B7A6E';
   var expectedOrigin = window.location.origin;
@@ -127,7 +128,7 @@
   frame.id = 'luminae-frame';
   frame.title = 'Assistant Luminae';
   frame.setAttribute('allow', 'clipboard-write; microphone; camera; display-capture; autoplay');
-  frame.src = base + '/widget?embed=1';
+  frame.src = base + '/widget?embed=1' + (siteKey ? '&key=' + encodeURIComponent(siteKey) : '');
 
   // ── Bulle d'accroche proactive (Trigger) ──────────────────────────────────
   var bubble = document.createElement('div');
@@ -249,7 +250,7 @@
         );
       } else {
         showProactiveBubble(
-          '👋 Vous n’avez pas trouvé ce que vous cherchiez ? Posez votre question à notre assistant !',
+          'Vous n’avez pas trouvé ce que vous cherchiez ? Posez votre question à notre assistant !',
           'Je cherche une information précise sur votre site'
         );
       }
@@ -276,7 +277,7 @@
   function sendInit() {
     try {
       frame.contentWindow.postMessage(
-        { type: 'luminae:init', href: window.location.href, title: document.title, open: isOpen },
+        { type: 'luminae:init', href: window.location.href, title: document.title, open: isOpen, siteKey: siteKey || null },
         expectedOrigin
       );
     } catch (e) {}
@@ -349,11 +350,35 @@
   var cobrowseBar = document.createElement('div');
   cobrowseBar.id = 'luminae-cobrowse-bar';
   cobrowseBar.innerHTML =
-    '<span>🤝 <strong>Assistance en direct active</strong> avec votre conseiller Luminae (co-navigation)</span>' +
+    '<span><strong>Assistance en direct active</strong> avec votre conseiller Luminae (co-navigation)</span>' +
     '<button type="button" id="luminae-cobrowse-stop">Arrêter l’assistance</button>';
+
+  var cobrowseCanvas = document.createElement('canvas');
+  cobrowseCanvas.id = 'luminae-cobrowse-canvas';
+  cobrowseCanvas.setAttribute('aria-hidden', 'true');
+  cobrowseCanvas.style.cssText =
+    'position:fixed;inset:0;width:100vw;height:100vh;pointer-events:none;z-index:2147483002;display:none;';
+
+  var cobrowseNavToast = document.createElement('div');
+  cobrowseNavToast.id = 'luminae-cobrowse-nav-toast';
+  cobrowseNavToast.style.cssText =
+    'position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:2147483004;display:none;' +
+    'align-items:center;gap:10px;background:#081624;color:#fff;padding:10px 14px;border-radius:12px;' +
+    'box-shadow:0 12px 30px rgba(8,22,36,0.35);font-family:system-ui,-apple-system,sans-serif;font-size:12px;max-width:92vw;';
+
+  function resizeCobrowseCanvas() {
+    cobrowseCanvas.width = window.innerWidth;
+    cobrowseCanvas.height = window.innerHeight;
+  }
+
+  function clearCobrowseCanvas() {
+    var ctx = cobrowseCanvas.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, cobrowseCanvas.width, cobrowseCanvas.height);
+  }
 
   var isCobrowsing = false;
   var scrollDebounceTimer = null;
+  var proactiveTimers = [];
 
   function stopCobrowse() {
     if (!isCobrowsing) return;
@@ -362,6 +387,9 @@
     laser.style.display = 'none';
     cobrowseBar.style.display = 'none';
     cobrowseFrame.style.display = 'none';
+    cobrowseCanvas.style.display = 'none';
+    cobrowseNavToast.style.display = 'none';
+    clearCobrowseCanvas();
     try {
       frame.contentWindow.postMessage({ type: 'luminae:cobrowse_stop_from_host' }, expectedOrigin);
     } catch (e) {}
@@ -369,19 +397,75 @@
 
   cobrowseBar.querySelector('#luminae-cobrowse-stop').addEventListener('click', stopCobrowse);
 
+  // Miroir de src/lib/cobrowse.ts (isSensitiveField) : sous-chaînes distinctives
+  // sur l'identifiant collé, sigles courts seulement en mots entiers (« exp »
+  // ne doit pas masquer « Exporter », « tel » pas « Hôtel »).
+  var SENSITIVE_SUBSTRINGS = [
+    'password', 'passwd', 'motdepasse', 'secret', 'cardnumber', 'creditcard', 'debitcard',
+    'cartebancaire', 'cartebleue', 'cartedecredit', 'numerodecarte', 'numerocarte',
+    'cryptogramme', 'codedesecurite', 'codesecurite', 'securitycode', 'dateexpiration',
+    'dateexp', 'expirationdate', 'expirydate', 'securitesociale', 'numerosecu',
+    'numerodesecu', 'codepin', 'onetimecode', 'ccnumber', 'ccexp', 'cccsc', 'ccname',
+    'cctype', 'iban', 'token', 'telephone'
+  ];
+  var SENSITIVE_WORDS = {
+    password: 1, passwd: 1, pwd: 1, mdp: 1, secret: 1, card: 1, carte: 1, cb: 1, cvv: 1, cvc: 1,
+    ccv: 1, cvn: 1, csc: 1, exp: 1, expiry: 1, expiration: 1, token: 1, ssn: 1, iban: 1, rib: 1,
+    bic: 1, otp: 1, pin: 1, '2fa': 1, secu: 1, nir: 1, phone: 1, tel: 1, telephone: 1, mobile: 1,
+    email: 1, mail: 1
+  };
+  function isSensitiveIdent(raw) {
+    if (!raw) return false;
+    var plain = String(raw);
+    try {
+      plain = plain.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    } catch (e) {}
+    plain = plain.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+    var glued = plain.replace(/[^a-z0-9]/g, '');
+    for (var i = 0; i < SENSITIVE_SUBSTRINGS.length; i++) {
+      if (glued.indexOf(SENSITIVE_SUBSTRINGS[i]) !== -1) return true;
+    }
+    var words = plain.split(/[^a-z0-9]+/);
+    for (var j = 0; j < words.length; j++) {
+      if (SENSITIVE_WORDS[words[j]] === 1) return true;
+    }
+    return false;
+  }
+
   function isSensitiveDomField(el) {
     var type = (el.getAttribute('type') || '').toLowerCase();
     if (type === 'password' || type === 'hidden' || type === 'email' || type === 'tel') return true;
-    var ident = (
-      (el.id || '') +
-      ' ' +
-      (el.getAttribute('name') || '') +
-      ' ' +
-      (el.getAttribute('autocomplete') || '') +
-      ' ' +
-      (el.getAttribute('placeholder') || '')
-    ).toLowerCase();
-    return /password|passwd|pwd|secret|card|cvv|cvc|cvn|iban|bic|rib|token|ssn|otp|pin|2fa|secu|nir|email|phone|tel/.test(ident);
+    var ac = (el.getAttribute('autocomplete') || '').toLowerCase();
+    if (/(^|\s)cc-|current-password|new-password|one-time-code/.test(ac)) return true;
+    return (
+      isSensitiveIdent(el.id || '') ||
+      isSensitiveIdent(el.getAttribute('name') || '') ||
+      isSensitiveIdent(el.getAttribute('placeholder') || '') ||
+      isSensitiveIdent(el.getAttribute('aria-label') || '')
+    );
+  }
+
+  // Un clic à distance ne doit jamais soumettre un formulaire ni toucher un
+  // formulaire de paiement ou de mot de passe : le pointeur reste affiché, le
+  // clic est ignoré.
+  function isRemoteClickForbidden(el) {
+    if (!el || !el.closest) return true;
+    var tag = (el.tagName || '').toLowerCase();
+    var type = (el.getAttribute('type') || '').toLowerCase();
+    if (type === 'submit' || type === 'image' || type === 'reset') return true;
+    if (tag === 'button' && (type === '' || type === 'submit') && el.closest('form')) return true;
+    var form = el.closest('form');
+    if (form) {
+      if (form.querySelector('input[type="password"]')) return true;
+      var fields = form.querySelectorAll('input, select, textarea');
+      for (var i = 0; i < fields.length; i++) {
+        var ac = (fields[i].getAttribute('autocomplete') || '').toLowerCase();
+        if (/(^|\s)cc-|current-password|new-password|one-time-code/.test(ac)) return true;
+        if (isSensitiveIdent((fields[i].id || '') + ' ' + (fields[i].getAttribute('name') || ''))) return true;
+      }
+      if (isSensitiveIdent(form.id || '') || isSensitiveIdent(form.getAttribute('action') || '')) return true;
+    }
+    return false;
   }
 
   function captureDomWireframe() {
@@ -534,7 +618,10 @@
   }, { passive: true });
 
   window.addEventListener('resize', function () {
-    if (isCobrowsing) sendViewportSync();
+    if (isCobrowsing) {
+      resizeCobrowseCanvas();
+      sendViewportSync();
+    }
   }, { passive: true });
 
   var cobrowseFrame = document.createElement('div');
@@ -560,15 +647,22 @@
         clearTimeout(defaultTriggerTimer);
         defaultTriggerTimer = null;
       }
-      var currentPath = window.location.pathname.toLowerCase();
+      proactiveTimers.forEach(function (tm) { clearTimeout(tm); });
+      proactiveTimers = [];
+      var currentPath = (window.location.pathname || '/').toLowerCase();
       e.data.triggers.forEach(function (t) {
         if (!t || !t.enabled || !t.message) return;
-        var matchPattern = (t.url_pattern || '*').toLowerCase().replace(/\*/g, '');
-        if (matchPattern && !currentPath.includes(matchPattern)) return;
+        var rawPat = String(t.url_pattern || '*').trim().toLowerCase();
+        if (rawPat === '/' && currentPath !== '/' && currentPath !== '') return;
+        if (rawPat && rawPat !== '*' && rawPat !== '/') {
+          var matchPattern = rawPat.replace(/\*/g, '');
+          if (matchPattern && !currentPath.includes(matchPattern)) return;
+        }
         var delayMs = Math.max(1, Number(t.delay_seconds) || 10) * 1000;
-        setTimeout(function () {
+        var tm = setTimeout(function () {
           showProactiveBubble(String(t.message));
         }, delayMs);
+        proactiveTimers.push(tm);
       });
     } else if (e.data.type === 'luminae:open') {
       // Demande de co-navigation, d'appel ou de diagnostic alors que le widget est replié.
@@ -615,6 +709,115 @@
           setTimeout(sendViewportSync, 260);
         } catch (err) {}
       }
+    } else if (e.data.type === 'luminae:cobrowse_scroll_top') {
+      if (!isCobrowsing) return;
+      try {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        setTimeout(sendViewportSync, 280);
+      } catch (err) {}
+    } else if (e.data.type === 'luminae:cobrowse_refresh') {
+      if (isCobrowsing) sendViewportSync();
+    } else if (e.data.type === 'luminae:cobrowse_draw') {
+      if (!isCobrowsing || !Array.isArray(e.data.points) || e.data.points.length < 2) return;
+      try {
+        resizeCobrowseCanvas();
+        cobrowseCanvas.style.display = 'block';
+        var ctx = cobrowseCanvas.getContext('2d');
+        if (ctx) {
+          ctx.save();
+          ctx.strokeStyle = typeof e.data.color === 'string' ? e.data.color : '#E25C4A';
+          ctx.lineWidth = 4;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.shadowColor = 'rgba(8,22,36,0.35)';
+          ctx.shadowBlur = 4;
+          ctx.beginPath();
+          e.data.points.forEach(function (pt, idx) {
+            var px = (Number(pt.x) / 100) * cobrowseCanvas.width;
+            var py = (Number(pt.y) / 100) * cobrowseCanvas.height;
+            if (idx === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          });
+          ctx.stroke();
+          ctx.restore();
+        }
+      } catch (err) {}
+    } else if (e.data.type === 'luminae:cobrowse_clear_draw') {
+      if (!isCobrowsing) return;
+      clearCobrowseCanvas();
+    } else if (e.data.type === 'luminae:cobrowse_fill') {
+      if (!isCobrowsing || typeof e.data.value !== 'string') return;
+      try {
+        var fx = (Number(e.data.x) / 100) * window.innerWidth;
+        var fy = (Number(e.data.y) / 100) * window.innerHeight;
+        var prevPtrF = cobrowseFrame.style.pointerEvents;
+        cobrowseFrame.style.pointerEvents = 'none';
+        var fillTarget = document.elementFromPoint(fx, fy);
+        cobrowseFrame.style.pointerEvents = prevPtrF;
+        if (
+          fillTarget &&
+          !fillTarget.closest('#luminae-frame') &&
+          !fillTarget.closest('#luminae-launcher') &&
+          !fillTarget.closest('#luminae-cobrowse-bar')
+        ) {
+          var field = fillTarget.closest('input, textarea') || fillTarget;
+          var tag = (field.tagName || '').toLowerCase();
+          var inputType = (field.type || '').toLowerCase();
+          if (
+            (tag === 'input' || tag === 'textarea') &&
+            inputType !== 'password' &&
+            inputType !== 'hidden' &&
+            inputType !== 'file' &&
+            !isSensitiveDomField(field)
+          ) {
+            var proto = tag === 'textarea' ? window.HTMLTextAreaElement.prototype : window.HTMLInputElement.prototype;
+            var desc = Object.getOwnPropertyDescriptor(proto, 'value');
+            if (desc && desc.set) desc.set.call(field, e.data.value);
+            else field.value = e.data.value;
+            field.dispatchEvent(new Event('input', { bubbles: true }));
+            field.dispatchEvent(new Event('change', { bubbles: true }));
+            var oldOutline = field.style.outline;
+            field.style.outline = '2px solid #0E8C7D';
+            setTimeout(function () { field.style.outline = oldOutline; }, 1600);
+            setTimeout(sendViewportSync, 200);
+          }
+        }
+      } catch (err) {}
+    } else if (e.data.type === 'luminae:cobrowse_navigate' && typeof e.data.url === 'string') {
+      if (!isCobrowsing) return;
+      try {
+        var navUrl = new URL(e.data.url);
+        if (navUrl.protocol === 'https:') {
+          cobrowseNavToast.innerHTML = '';
+          var navMsg = document.createElement('span');
+          navMsg.textContent =
+            (typeof e.data.label === 'string' && e.data.label.trim()
+              ? e.data.label.trim() + ' : '
+              : 'Votre conseiller vous propose d’ouvrir : ') +
+            navUrl.hostname +
+            navUrl.pathname;
+          var navGo = document.createElement('button');
+          navGo.type = 'button';
+          navGo.textContent = 'Ouvrir';
+          navGo.style.cssText =
+            'background:#0E8C7D;color:#fff;border:0;border-radius:8px;padding:5px 10px;font-weight:600;cursor:pointer;flex-shrink:0;';
+          navGo.addEventListener('click', function () {
+            window.location.href = navUrl.toString();
+          });
+          var navDismiss = document.createElement('button');
+          navDismiss.type = 'button';
+          navDismiss.textContent = 'Ignorer';
+          navDismiss.style.cssText =
+            'background:rgba(255,255,255,0.14);color:#fff;border:0;border-radius:8px;padding:5px 10px;cursor:pointer;flex-shrink:0;';
+          navDismiss.addEventListener('click', function () {
+            cobrowseNavToast.style.display = 'none';
+          });
+          cobrowseNavToast.appendChild(navMsg);
+          cobrowseNavToast.appendChild(navGo);
+          cobrowseNavToast.appendChild(navDismiss);
+          cobrowseNavToast.style.display = 'flex';
+        }
+      } catch (err) {}
     } else if (e.data.type === 'luminae:diagnostic_capture') {
       try {
         frame.contentWindow.postMessage(
@@ -635,8 +838,11 @@
       } catch (err) {}
     } else if (e.data.type === 'luminae:cobrowse_start') {
       isCobrowsing = true;
+      resizeCobrowseCanvas();
+      clearCobrowseCanvas();
       cobrowseBar.style.display = 'flex';
       cobrowseFrame.style.display = 'block';
+      cobrowseCanvas.style.display = 'block';
       sendViewportSync();
       watchMutations();
     } else if (e.data.type === 'luminae:cobrowse_stop') {
@@ -645,6 +851,9 @@
       laser.style.display = 'none';
       cobrowseBar.style.display = 'none';
       cobrowseFrame.style.display = 'none';
+      cobrowseCanvas.style.display = 'none';
+      cobrowseNavToast.style.display = 'none';
+      clearCobrowseCanvas();
     } else if (e.data.type === 'luminae:cobrowse_cursor') {
       if (!isCobrowsing) return;
       var cx = (Number(e.data.x) / 100) * window.innerWidth;
@@ -700,7 +909,13 @@
             !isSensitiveDomField(targetEl)
           ) {
             var clickable = targetEl.closest('button, a, summary, [role="button"], label, input:not([type="password"])') || targetEl;
-            if (clickable && typeof clickable.click === 'function' && !isSensitiveDomField(clickable)) {
+            if (
+              clickable &&
+              typeof clickable.click === 'function' &&
+              !isSensitiveDomField(clickable) &&
+              !isRemoteClickForbidden(clickable) &&
+              !isRemoteClickForbidden(targetEl)
+            ) {
               clickable.click();
               setTimeout(sendViewportSync, 280);
             }
@@ -731,7 +946,7 @@
                 'transition:opacity 0.35s ease;left:' + Math.max(0, r.left - 4) + 'px;top:' + Math.max(0, r.top - 4) + 'px;' +
                 'width:' + (r.width + 8) + 'px;height:' + (r.height + 8) + 'px;';
               var pill = document.createElement('div');
-              pill.textContent = (typeof e.data.label === 'string' && e.data.label.trim()) ? e.data.label.trim().slice(0, 60) : '👈 Ici';
+              pill.textContent = (typeof e.data.label === 'string' && e.data.label.trim()) ? e.data.label.trim().slice(0, 60) : 'Ici';
               pill.style.cssText =
                 'position:absolute;top:-28px;left:0;background:#081624;color:#fff;font-size:11px;font-weight:600;' +
                 'padding:3px 9px;border-radius:999px;white-space:nowrap;font-family:system-ui,-apple-system,sans-serif;' +
@@ -784,6 +999,8 @@
     document.body.appendChild(laser);
     document.body.appendChild(cobrowseBar);
     document.body.appendChild(cobrowseFrame);
+    document.body.appendChild(cobrowseCanvas);
+    document.body.appendChild(cobrowseNavToast);
   }
   if (document.body) mount();
   else document.addEventListener('DOMContentLoaded', mount);

@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <defs>
+    <radialGradient id="orb-emerald-bg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#14C78F" stop-opacity="0.95" />
+      <stop offset="58%" stop-color="#085744" stop-opacity="1" />
+      <stop offset="86%" stop-color="#04201D" stop-opacity="1" />
+      <stop offset="100%" stop-color="#7AF7CE" stop-opacity="0.95" />
+    </radialGradient>
+    <radialGradient id="orb-emerald-caustic" cx="68%" cy="30%" r="36%">
+      <stop offset="0%" stop-color="#EEFFF9" stop-opacity="0.9" />
+      <stop offset="55%" stop-color="#7AF7CE" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#7AF7CE" stop-opacity="0" />
+    </radialGradient>
+    <radialGradient id="orb-emerald-core" cx="50%" cy="50%" r="28%">
+      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.95" />
+      <stop offset="50%" stop-color="#7AF7CE" stop-opacity="0.45" />
+      <stop offset="100%" stop-color="#7AF7CE" stop-opacity="0" />
+    </radialGradient>
+  </defs>
+  <circle cx="32" cy="32" r="31" fill="url(#orb-emerald-bg)" />
+  <circle cx="32" cy="32" r="31" fill="url(#orb-emerald-caustic)" />
+  <circle cx="32" cy="32" r="27" fill="none" stroke="#7AF7CE" stroke-opacity="0.38" stroke-width="1.2" />
+  <g stroke="#D4FFF0" stroke-linecap="round" stroke-opacity="0.85">
+    <line x1="32" y1="12" x2="32" y2="18" stroke-width="1.4" />
+    <line x1="46" y1="18" x2="42" y2="22" stroke-width="1.2" />
+    <line x1="51" y1="32" x2="45" y2="32" stroke-width="1.3" />
+    <line x1="45" y1="46" x2="41" y2="42" stroke-width="1.2" />
+    <line x1="32" y1="52" x2="32" y2="46" stroke-width="1.3" />
+    <line x1="18" y1="45" x2="22" y2="41" stroke-width="1.2" />
+    <line x1="13" y1="32" x2="19" y2="32" stroke-width="1.3" />
+    <line x1="19" y1="18" x2="23" y2="22" stroke-width="1.2" />
+  </g>
+  <circle cx="32" cy="32" r="14" fill="url(#orb-emerald-core)" />
+  <circle cx="32" cy="32" r="2.2" fill="#FFFFFF" />
+  <circle cx="32" cy="32" r="30.4" fill="none" stroke="#A6FFE0" stroke-opacity="0.72" stroke-width="1.2" />
+</svg>

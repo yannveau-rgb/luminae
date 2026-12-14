@@ -1,13 +1,14 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertBrandAccess, AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { chatCompletion, chatCompletionStream, describeAiError } from '@/lib/mistral';
 import { retrieveContext } from '@/lib/rag';
 import { buildCopilotMessages, type CopilotMode } from '@/lib/ai-prompts';
+import { getBotWithBrand, getDefaultBot } from '@/lib/multi-brand';
 import { normalizeProfileKey, resolveProfilesMap } from '@/lib/profiles';
-import type { BotSettings, Conversation, Message, VisitorContext } from '@/lib/types';
+import type { Conversation, Message, VisitorContext } from '@/lib/types';
 
 export const maxDuration = 60;
 
@@ -30,8 +31,7 @@ function summarizeDiagnostic(diag: unknown): string | null {
 
 /**
  * POST /api/agent/conversations/[id]/copilot
- * Copilot v2 : RAG multi-tours, contexte complet (notes internes, diagnostic, CRM),
- * modes éditoriaux (draft, rephrase, shorten, empathetic, handoff_note) et streaming SSE.
+ * Copilot v2 cloisonné par bot/marque : RAG scopé `conv.bot_id`, contexte complet et streaming SSE.
  */
 export async function POST(req: Request, { params }: { params: Promise<{ id: string }> }) {
   if (origineEtrangere(req)) {
@@ -43,7 +43,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     if (limited) return limited;
     const db = supabaseAdmin();
 
-    const body = await req.json().catch(() => ({})) as {
+    const body = (await req.json().catch(() => ({}))) as {
       mode?: string;
       draftText?: string;
       targetLanguage?: string | null;
@@ -52,12 +52,16 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     const mode: CopilotMode = ALLOWED_MODES.has(body.mode as CopilotMode) ? (body.mode as CopilotMode) : 'draft';
     const wantStream = body.stream === true;
 
-    const [{ data: conv }, { data: settings }, { data: cannedList }] = await Promise.all([
+    const [{ data: conv }, { data: cannedList }] = await Promise.all([
       db.from('conversations').select('*').eq('id', (await params).id).maybeSingle(),
-      db.from('bot_settings').select('*').eq('id', 1).maybeSingle(),
       db.from('canned_responses').select('shortcode, title').limit(12)
     ]);
     if (!conv) return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
+
+    await assertBrandAccess(agent, conv.brand_id);
+
+    const botBundle = (await getBotWithBrand(conv.bot_id)) ?? (await getDefaultBot());
+    if (!botBundle) return NextResponse.json({ error: 'Assistant introuvable.' }, { status: 404 });
 
     const [{ data: msgsDesc }, { data: visitorRow }] = await Promise.all([
       db
@@ -71,23 +75,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     ]);
     const messages = ((msgsDesc ?? []).reverse()) as Pick<Message, 'sender' | 'content' | 'internal_note'>[];
 
-    // Requête RAG multi-tours (3 derniers messages visiteur) pour ne pas perdre le fil sur un « oui » ou « merci ».
     const recentVisitorMsgs = messages.filter((m) => m.sender === 'visitor' && !m.internal_note).slice(-4);
     if (recentVisitorMsgs.length === 0 && mode === 'draft') {
       return NextResponse.json({ error: 'Aucune question du visiteur à traiter.' }, { status: 400 });
     }
     const ragQuery = recentVisitorMsgs.map((m) => m.content).join('\n').slice(-600) || body.draftText || '';
 
-    const rawStore = ((settings?.suggestions as Record<string, unknown>) ?? {}) as Record<string, unknown>;
-    const companyInfo = ((rawStore.company_info ?? rawStore.company ?? {}) as Record<string, string>);
-    const botSettings: BotSettings = {
-      ...(settings as BotSettings),
-      company_name: companyInfo.company_name ?? (settings as Record<string, unknown>)?.company_name as string ?? null,
-      company_activity: companyInfo.company_activity ?? (settings as Record<string, unknown>)?.company_activity as string ?? null,
-      company_description: companyInfo.company_description ?? (settings as Record<string, unknown>)?.company_description as string ?? null,
-      brand_vibe: companyInfo.brand_vibe ?? (settings as Record<string, unknown>)?.brand_vibe as string ?? null,
-      custom_instructions: companyInfo.custom_instructions ?? (settings as Record<string, unknown>)?.custom_instructions as string ?? null
-    };
+    const botSettings = botBundle.normalizedSettings;
     const context: VisitorContext = {
       url: conv.source_url ?? '',
       os: conv.os ?? '',
@@ -95,12 +89,15 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       device_type: conv.device_type ?? ''
     };
 
-    const profilesMap = resolveProfilesMap(settings?.suggestions);
+    const profilesMap = resolveProfilesMap({ profiles: botBundle.bot.profiles_config });
     const profileKey = normalizeProfileKey((conv as { visitor_profile?: string | null }).visitor_profile);
     const allowedAudiences = profilesMap[profileKey]?.allowedAudiences ?? ['all', profileKey];
 
     const articles = ragQuery.trim()
-      ? await retrieveContext(ragQuery, context, botSettings, allowedAudiences).catch((err) => {
+      ? await retrieveContext(ragQuery, context, botSettings, {
+          botId: botBundle.bot.id,
+          allowedAudiences
+        }).catch((err) => {
           console.error('[agent/copilot] RAG', err);
           return [];
         })
@@ -134,6 +131,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             const full = await chatCompletionStream(promptMessages, {
               temperature: mode === 'handoff_note' ? 0.2 : 0.4,
               maxTokens: 550,
+              botId: botBundle.bot.id,
               onProgress: (_partial, delta) => {
                 if (delta) {
                   accumulated += delta;
@@ -165,7 +163,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
     const suggestion = await chatCompletion(promptMessages, {
       temperature: mode === 'handoff_note' ? 0.2 : 0.4,
-      maxTokens: 550
+      maxTokens: 550,
+      botId: botBundle.bot.id
     });
 
     if (!suggestion?.trim()) {

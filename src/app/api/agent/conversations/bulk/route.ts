@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertBrandAccess, AuthError, requireAgent } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
@@ -36,6 +36,14 @@ export async function POST(req: Request) {
     }
 
     const db = supabaseAdmin();
+    const { data: targetConvs } = await db
+      .from('conversations')
+      .select('id, brand_id')
+      .in('id', validIds);
+    for (const c of targetConvs ?? []) {
+      await assertBrandAccess(agent, c.brand_id);
+    }
+
     const now = new Date().toISOString();
 
     let patch: ConversationUpdate = {};

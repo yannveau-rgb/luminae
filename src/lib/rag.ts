@@ -2,6 +2,7 @@ import { embedText } from './mistral';
 import { supabaseAdmin } from './supabase/admin';
 import { contextTags } from './device';
 import { computeHybridScore, lexicalOverlapScore } from './rag-hybrid';
+import { isEntityVisibleInRuntime } from './revisions-pure';
 import type { BotSettings, VisitorContext } from './types';
 
 /** Article retrouvé, avec score combiné (similarité + bonus lexical RRF + bonus tags contexte). */
@@ -11,6 +12,7 @@ export interface RetrievedArticle {
   content: string;
   category: string;
   tags: string[];
+  collection_id?: string | null;
   similarity: number;
   boost: number;
   score: number;
@@ -18,19 +20,39 @@ export interface RetrievedArticle {
 
 const TAG_BONUS = 0.08;
 
+export interface RetrieveContextOptions {
+  botId?: string | null;
+  allowedAudiences?: string[];
+  collectionIds?: string[] | null;
+}
+
 /**
- * Recherche RAG Hybride (Sémantique pgvector + Lexicale Full-Text Français BM25/RRF) :
- * 1. embedding de la question (Mistral)
- * 2. recherche hybride via `match_articles_hybrid` (avec repli transparent sur `match_articles`)
- * 3. fusion RRF / score lexical (`lexicalOverlapScore`) + bonus tags de contexte (OS / appareil / navigateur)
- * 4. filtre sous le seuil configurable (`bot_settings.rag_threshold`)
+ * Recherche RAG Hybride cloisonnée par BOT et par AUDIENCE (Sémantique pgvector + Lexicale BM25/RRF) :
+ * 1. embedding de la question (Mistral, sauf mode lexical pur)
+ * 2. recherche SQL dure via `match_articles_for_bot` (scope = 'global' ou lié dans `article_bots`)
+ * 3. fusion RRF / score lexical (`lexicalOverlapScore`) + bonus tags de contexte
+ * 4. filtre sous le seuil configurable (`rag_threshold`)
+ *
+ * Sécurité : fail-closed — si `botId` est absent, retourne `[]` (aucun article exposé).
  */
 export async function retrieveContext(
   question: string,
   context: VisitorContext | null,
-  settings: Pick<BotSettings, 'rag_threshold' | 'rag_top_k'>,
-  allowedAudiences?: string[]
+  settings: Pick<BotSettings, 'rag_threshold' | 'rag_top_k'> & { bot_id?: string },
+  audiencesOrOptions?: string[] | RetrieveContextOptions
 ): Promise<RetrievedArticle[]> {
+  const opts: RetrieveContextOptions = Array.isArray(audiencesOrOptions)
+    ? { allowedAudiences: audiencesOrOptions, botId: settings.bot_id }
+    : { ...(audiencesOrOptions ?? {}), botId: audiencesOrOptions?.botId ?? settings.bot_id };
+
+  const botId = (opts.botId ?? '').trim();
+  if (!botId) {
+    console.warn('[rag] retrieveContext appelé sans botId — rejet fail-closed');
+    return [];
+  }
+  const allowedAudiences =
+    opts.allowedAudiences && opts.allowedAudiences.length > 0 ? opts.allowedAudiences : ['all'];
+
   const db = supabaseAdmin();
   const candidateLimit = Math.max(settings.rag_top_k * 3, 12);
 
@@ -38,94 +60,100 @@ export async function retrieveContext(
   try {
     embedding = await embedText(question);
   } catch (err) {
-    // Si Mistral est désactivé (mode BYOK pur OpenAI/Claude/Gemini sans Mistral),
-    // on bascule automatiquement sur la recherche lexicale cloisonnée par audiences.
     console.warn('[rag] Embeddings Mistral indisponibles ou désactivés — repli lexical :', err instanceof Error ? err.message : err);
   }
 
   let rows: any[] | null = null;
 
+  const overrideCollectionIds =
+    Array.isArray(opts.collectionIds) && opts.collectionIds.length > 0 ? opts.collectionIds : null;
+
   if (embedding) {
-    // 1. Si des audiences sont spécifiées, appel SQL cloisonné `match_articles_scoped` (filtrage DUR avant LIMIT)
-    if (allowedAudiences && allowedAudiences.length > 0) {
-      const scopedRes = await (db.rpc as any)('match_articles_scoped', {
+    let scopedRes = await db.rpc('match_articles_for_bot', {
+      query_embedding: embedding,
+      query_text: question,
+      p_bot_id: botId,
+      allowed_audiences: allowedAudiences,
+      match_count: candidateLimit,
+      p_collection_ids: overrideCollectionIds
+    });
+
+    if (
+      scopedRes.error &&
+      !overrideCollectionIds &&
+      /p_collection_ids|match_articles_for_bot/i.test(scopedRes.error.message ?? '')
+    ) {
+      scopedRes = await db.rpc('match_articles_for_bot', {
         query_embedding: embedding,
         query_text: question,
+        p_bot_id: botId,
         allowed_audiences: allowedAudiences,
         match_count: candidateLimit
       });
-      if (!scopedRes.error && Array.isArray(scopedRes.data)) {
-        rows = scopedRes.data;
-      }
     }
 
-    // 2. Repli sur `match_articles_hybrid` puis `match_articles` (rétrocompatibilité avant migration 0020)
-    if (!rows) {
-      const hybridRes = await db.rpc('match_articles_hybrid', {
-        query_embedding: embedding,
-        query_text: question,
-        match_count: candidateLimit
-      });
-
-      if (!hybridRes.error && Array.isArray(hybridRes.data)) {
-        rows = hybridRes.data;
-      } else {
-        const fallbackRes = await db.rpc('match_articles', {
-          query_embedding: embedding,
-          match_count: candidateLimit
-        });
-        if (fallbackRes.error) {
-          console.error('[rag] match_articles', fallbackRes.error.message);
-          return [];
-        }
-        rows = fallbackRes.data ?? [];
-      }
-
-      if (allowedAudiences && allowedAudiences.length > 0 && rows && rows.length > 0) {
-        // Ces RPC ne renvoient pas `audiences` : sans relecture, le filtre laisserait tout passer
-        // (articles réservés compris). On relit donc la colonne et on échoue en fermé.
-        const ids = rows.map((r) => r.id);
-        const audRes = await db.from('articles').select('id, audiences').in('id', ids);
-        const columnMissing = !!audRes.error && /audiences|column|schema cache/i.test(audRes.error.message);
-        if (audRes.error && !columnMissing) {
-          console.error('[rag] relecture des audiences impossible — résultats écartés', audRes.error.message);
-          return [];
-        }
-        // Sans la colonne (base antérieure à la migration 0020), aucun article n'est
-        // réservé : on garde les résultats au lieu de faire escalader toutes les questions.
-        const audById = new Map<string, unknown>(
-          columnMissing ? [] : (audRes.data ?? []).map((r: any) => [r.id, r.audiences])
-        );
-        const allowedSet = new Set(allowedAudiences);
-        if (!columnMissing) rows = rows.filter((r) => {
-          // Article introuvable à la relecture : on l'écarte plutôt que de le laisser passer.
-          if (!audById.has(r.id)) return false;
-          const aud = audById.get(r.id);
-          // Recouvrement comme `match_articles_scoped` ; un tableau vide (normalement impossible,
-          // la colonne vaut ['all'] par défaut) est traité comme commun, comme dans la liste admin.
-          if (!Array.isArray(aud) || aud.length === 0) return true;
-          return aud.some((a: string) => allowedSet.has(a));
-        });
-      }
+    if (!scopedRes.error && Array.isArray(scopedRes.data)) {
+      rows = scopedRes.data;
+    } else {
+      console.error('[rag] match_articles_for_bot indisponible — repli fail-closed', scopedRes.error?.message);
+      return [];
     }
   } else {
-    // Mode lexical pur (0 appel Mistral) : charge les articles et filtre par audiences
-    let listRes: any = await db
-      .from('articles')
-      .select('id, title, content, category, tags, audiences')
-      .limit(200);
-    if (listRes.error) {
-      listRes = await db.from('articles').select('id, title, content, category, tags').limit(200);
+    // Mode lexical pur (0 appel Mistral) : collections abonnées du bot (ou ciblées) + repli hérité
+    const byId = new Map<string, any>();
+
+    if (overrideCollectionIds) {
+      const { data: colArticles } = await db
+        .from('articles')
+        .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+        .in('collection_id', overrideCollectionIds)
+        .limit(200);
+      for (const a of colArticles ?? []) byId.set(a.id, a);
+    } else {
+      const [{ data: botCols, error: botColsErr }, { data: globalLegacy }, { data: linkedRows }] = await Promise.all([
+        db.from('bot_collections').select('collection_id').eq('bot_id', botId),
+        db
+          .from('articles')
+          .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+          .eq('scope', 'global')
+          .is('collection_id', null)
+          .limit(200),
+        db.from('article_bots').select('article_id').eq('bot_id', botId)
+      ]);
+
+      const subscribedColIds = !botColsErr ? (botCols ?? []).map((r) => r.collection_id) : [];
+      const linkedIds = (linkedRows ?? []).map((r) => r.article_id);
+
+      const [colRes, legacyScopedRes] = await Promise.all([
+        subscribedColIds.length > 0
+          ? db
+              .from('articles')
+              .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+              .in('collection_id', subscribedColIds)
+              .limit(200)
+          : Promise.resolve({ data: [] as any[] }),
+        linkedIds.length > 0
+          ? db
+              .from('articles')
+              .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+              .in('id', linkedIds)
+              .is('collection_id', null)
+              .limit(200)
+          : Promise.resolve({ data: [] as any[] })
+      ]);
+
+      for (const a of [...(colRes.data ?? []), ...(globalLegacy ?? []), ...(legacyScopedRes.data ?? [])]) {
+        byId.set(a.id, a);
+      }
     }
-    let allRows: any[] = listRes.data ?? [];
-    if (allowedAudiences && allowedAudiences.length > 0) {
-      const allowedSet = new Set(allowedAudiences);
-      allRows = allRows.filter((r) => {
-        if (!Array.isArray(r.audiences) || r.audiences.length === 0) return true;
-        return r.audiences.some((a: string) => allowedSet.has(a));
-      });
-    }
-    rows = allRows.map((r) => ({ ...r, similarity: 0, lexical_rank: 0 }));
+
+    const allowedSet = new Set(allowedAudiences);
+    const filtered = Array.from(byId.values()).filter((r) => {
+      if (!isEntityVisibleInRuntime(r.publish_status, false)) return false;
+      if (!Array.isArray(r.audiences) || r.audiences.length === 0) return true;
+      return r.audiences.some((a: string) => allowedSet.has(a));
+    });
+    rows = filtered.map((r) => ({ ...r, similarity: 0, lexical_rank: 0 }));
   }
 
   const wanted = context
@@ -161,6 +189,7 @@ export async function retrieveContext(
       content: row.content,
       category: row.category,
       tags,
+      collection_id: row.collection_id ?? null,
       similarity: Number(row.similarity ?? 0),
       boost,
       score

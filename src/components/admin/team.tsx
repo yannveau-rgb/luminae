@@ -20,6 +20,7 @@ function generateSecurePassword() {
 
 export function TeamPanel({ selfId }: { selfId: string }) {
   const [agents, setAgents] = useState<Agent[]>([]);
+  const [brands, setBrands] = useState<Array<{ id: string; name: string; primary_color: string }>>([]);
   const [loading, setLoading] = useState(true);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
@@ -28,6 +29,8 @@ export function TeamPanel({ selfId }: { selfId: string }) {
   const [newFullName, setNewFullName] = useState('');
   const [newEmail, setNewEmail] = useState('');
   const [newRole, setNewRole] = useState<'agent' | 'admin'>('agent');
+  const [newBrandScope, setNewBrandScope] = useState<'all' | 'restricted'>('all');
+  const [newBrandIds, setNewBrandIds] = useState<string[]>([]);
   const [newPassword, setNewPassword] = useState('');
   const [creating, setCreating] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
@@ -38,10 +41,17 @@ export function TeamPanel({ selfId }: { selfId: string }) {
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
-    const res = await fetch('/api/admin/agents', { cache: 'no-store' });
-    if (res.ok) {
-      const j = await res.json();
+    const [agRes, brRes] = await Promise.all([
+      fetch('/api/admin/agents', { cache: 'no-store' }),
+      fetch('/api/admin/brands', { cache: 'no-store' })
+    ]);
+    if (agRes.ok) {
+      const j = await agRes.json();
       setAgents(j.agents ?? []);
+    }
+    if (brRes.ok) {
+      const bj = await brRes.json();
+      setBrands(bj.brands ?? []);
     }
     setLoading(false);
   }, []);
@@ -78,7 +88,9 @@ export function TeamPanel({ selfId }: { selfId: string }) {
         email: newEmail,
         password: newPassword,
         full_name: newFullName,
-        role: newRole
+        role: newRole,
+        brand_access_scope: newRole === 'admin' ? 'all' : newBrandScope,
+        brand_ids: newRole === 'admin' || newBrandScope === 'all' ? [] : newBrandIds
       })
     });
 
@@ -93,6 +105,8 @@ export function TeamPanel({ selfId }: { selfId: string }) {
       setNewEmail('');
       setNewPassword('');
       setNewRole('agent');
+      setNewBrandScope('all');
+      setNewBrandIds([]);
     } else {
       setAddError(j.error ?? 'Impossible de créer le membre.');
     }
@@ -244,6 +258,81 @@ export function TeamPanel({ selfId }: { selfId: string }) {
                 </div>
               </div>
             </div>
+
+            {a.role !== 'admin' && brands.length > 0 && (
+              <div className="mt-3 border-t border-mist-200 pt-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-ink-600">Accès aux marques</span>
+                  <div className="flex items-center gap-3 text-xs">
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name={`brand-scope-${a.id}`}
+                        checked={(a.brand_access_scope ?? 'all') === 'all'}
+                        onChange={() =>
+                          patch(a.id, { brand_access_scope: 'all', brand_ids: [] }, 'Accès élargi à toutes les marques.')
+                        }
+                        className="accent-lagoon-600"
+                      />
+                      Toutes les marques
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="radio"
+                        name={`brand-scope-${a.id}`}
+                        checked={a.brand_access_scope === 'restricted'}
+                        onChange={() =>
+                          patch(
+                            a.id,
+                            {
+                              brand_access_scope: 'restricted',
+                              brand_ids: (a.brand_ids && a.brand_ids.length > 0 ? a.brand_ids : [brands[0].id])
+                            },
+                            'Accès limité aux marques sélectionnées.'
+                          )
+                        }
+                        className="accent-lagoon-600"
+                      />
+                      Marques sélectionnées
+                    </label>
+                  </div>
+                </div>
+                {a.brand_access_scope === 'restricted' && (
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {brands.map((br) => {
+                      const checked = (a.brand_ids ?? []).includes(br.id);
+                      return (
+                        <label
+                          key={br.id}
+                          className={cn(
+                            'flex cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs transition-colors',
+                            checked ? 'border-lagoon-500 bg-lagoon-50 text-ink' : 'border-mist-300 bg-white text-ink-600'
+                          )}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => {
+                              const prev = a.brand_ids ?? [];
+                              const nextIds = e.target.checked
+                                ? Array.from(new Set([...prev, br.id]))
+                                : prev.filter((id) => id !== br.id);
+                              patch(a.id, { brand_access_scope: 'restricted', brand_ids: nextIds }, 'Marques autorisées mises à jour.');
+                            }}
+                            className="h-3.5 w-3.5 accent-lagoon-600"
+                          />
+                          <span
+                            className="h-2.5 w-2.5 rounded-full"
+                            style={{ backgroundColor: br.primary_color || '#0B7A6E' }}
+                          />
+                          {br.name}
+                        </label>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
           </Card>
         ))}
       </div>
@@ -318,6 +407,57 @@ export function TeamPanel({ selfId }: { selfId: string }) {
                   <option value="admin">Administrateur (accès complet + paramètres et équipe)</option>
                 </select>
               </label>
+
+              {newRole === 'agent' && brands.length > 0 && (
+                <div>
+                  <span className="mb-1 block text-xs font-semibold text-ink-700">Périmètre marques</span>
+                  <div className="flex flex-wrap gap-3 text-xs text-ink-600">
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="radio"
+                        checked={newBrandScope === 'all'}
+                        onChange={() => setNewBrandScope('all')}
+                        className="accent-lagoon-600"
+                      />
+                      Toutes les marques
+                    </label>
+                    <label className="flex cursor-pointer items-center gap-1.5">
+                      <input
+                        type="radio"
+                        checked={newBrandScope === 'restricted'}
+                        onChange={() => setNewBrandScope('restricted')}
+                        className="accent-lagoon-600"
+                      />
+                      Marques sélectionnées
+                    </label>
+                  </div>
+                  {newBrandScope === 'restricted' && (
+                    <div className="mt-2 flex flex-wrap gap-2">
+                      {brands.map((br) => {
+                        const checked = newBrandIds.includes(br.id);
+                        return (
+                          <label
+                            key={br.id}
+                            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-mist-300 px-2.5 py-1 text-xs"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={(e) =>
+                                setNewBrandIds((prev) =>
+                                  e.target.checked ? [...prev, br.id] : prev.filter((id) => id !== br.id)
+                                )
+                              }
+                              className="h-3.5 w-3.5 accent-lagoon-600"
+                            />
+                            {br.name}
+                          </label>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div>
                 <div className="mb-1 flex items-center justify-between">

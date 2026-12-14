@@ -2,8 +2,8 @@
 
 /**
  * Boîte à outils Support dans le tiroir contexte conseiller :
- * - Référence ticket (#LUM-XXXX) + Priorité + Snooze (mise en attente)
  * - Tags (manuels + auto-tagging IA à la clôture)
+ * - Dépannage Micro / Caméra, Test de débit, Capture d'écran & Assistance rapide PC
  * - Notes permanentes sur la fiche client (multi-dossiers)
  * - Diagnostic technique 1-clic (erreurs console JS + requêtes HTTP 4xx/5xx)
  * - Envoi de transcription par e-mail & fusion de conversations
@@ -12,8 +12,8 @@
 import { useState } from 'react';
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
-import { computeSlaStatus, formatTicketRef, SUPPORT_TAG_PRESETS } from '@/lib/support-helpers';
-import type { Conversation, ConversationPriority, Visitor } from '@/lib/types';
+import { SUPPORT_TAG_PRESETS } from '@/lib/support-helpers';
+import type { Conversation, Visitor } from '@/lib/types';
 
 interface PastConversationSummary {
   id: string;
@@ -45,14 +45,9 @@ export function SupportDrawerTools({
   const [notesDraft, setNotesDraft] = useState(visitor?.notes ?? '');
   const [notesDirty, setNotesDirty] = useState(false);
   const [mergeTargetId, setMergeTargetId] = useState('');
-  const [copiedRef, setCopiedRef] = useState(false);
   const [quickAssistCode, setQuickAssistCode] = useState('');
 
-  const ticketRef = formatTicketRef(conv.ticket_number, conv.id);
-  const priority: ConversationPriority = conv.priority ?? 'normal';
   const tags = Array.isArray(conv.tags) ? conv.tags : [];
-  const sla = computeSlaStatus(conv);
-  const isSnoozed = Boolean(conv.snoozed_until && new Date(conv.snoozed_until).getTime() > Date.now());
   const diag = conv.diagnostic;
 
   async function patchConv(payload: Record<string, unknown>, label: string, successMsg?: string) {
@@ -109,6 +104,24 @@ export function SupportDrawerTools({
       });
       const j = await res.json().catch(() => ({}));
       setFeedback(res.ok ? 'Test de débit lancé dans la fenêtre du visiteur.' : j.error ?? 'Envoi impossible.');
+    } catch {
+      setFeedback('Erreur réseau.');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
+  async function requestScreenshot() {
+    setBusyAction('screenshot');
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/agent/media-assist', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId: conv.id, action: 'request_screenshot' })
+      });
+      const j = await res.json().catch(() => ({}));
+      setFeedback(res.ok ? 'Demande de capture d’écran envoyée au visiteur.' : j.error ?? 'Envoi impossible.');
     } catch {
       setFeedback('Erreur réseau.');
     } finally {
@@ -182,25 +195,6 @@ export function SupportDrawerTools({
     }
   }
 
-  async function applySnooze(hours: number | null) {
-    if (hours === null) {
-      await patchConv({ action: 'snooze', snoozed_until: null }, 'snooze', 'Mise en attente levée.');
-      return;
-    }
-    const target = new Date();
-    if (hours === 24) {
-      target.setDate(target.getDate() + 1);
-      target.setHours(9, 0, 0, 0);
-    } else {
-      target.setTime(target.getTime() + hours * 3600 * 1000);
-    }
-    await patchConv(
-      { action: 'snooze', snoozed_until: target.toISOString() },
-      'snooze',
-      `En attente jusqu’au ${target.toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.`
-    );
-  }
-
   async function saveVisitorNotes() {
     const j = await patchConv({ action: 'save_visitor_notes', notes: notesDraft }, 'notes', 'Notes client enregistrées.');
     if (j?.ok) {
@@ -218,120 +212,10 @@ export function SupportDrawerTools({
     }
   }
 
-  const showOverview = section === 'all' || section === 'overview';
   const showSupport = section === 'all' || section === 'support';
 
   return (
     <div className="space-y-3">
-      {/* ── Ticket, Priorité, SLA & Snooze ─────────────────────────────────── */}
-      {showOverview && (
-      <section className="space-y-2.5 rounded-xl border border-mist-200 bg-white p-3">
-        <div className="flex items-center justify-between gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(ticketRef).catch(() => {});
-              setCopiedRef(true);
-              setTimeout(() => setCopiedRef(false), 1500);
-            }}
-            title="Copier le numéro de dossier"
-            className="inline-flex items-center gap-1.5 rounded-md bg-mist-100 px-2 py-0.5 font-mono text-2xs font-semibold text-ink-800 hover:bg-mist-200"
-          >
-            <span>{ticketRef}</span>
-            <Icon name={copiedRef ? 'check' : 'copy'} className="h-3 w-3 text-ink-500" />
-          </button>
-
-          {sla && (
-            <span
-              className={cn(
-                'rounded-full px-2 py-0.5 text-2xs font-semibold',
-                sla.level === 'breach'
-                  ? 'bg-coral-50 text-coral-600'
-                  : sla.level === 'warn'
-                    ? 'bg-sun-50 text-sun-700'
-                    : 'bg-lagoon-50 text-lagoon-700'
-              )}
-            >
-              SLA · {sla.label}
-            </span>
-          )}
-        </div>
-
-        {/* Priorité */}
-        <div className="space-y-1">
-          <p className="text-2xs font-medium text-ink-500">Priorité</p>
-          <div className="grid grid-cols-3 gap-1">
-            {(
-              [
-                ['low', 'Basse'],
-                ['normal', 'Normale'],
-                ['urgent', 'Urgente']
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                type="button"
-                disabled={busyAction === 'priority'}
-                onClick={() => patchConv({ action: 'set_priority', priority: key }, 'priority')}
-                className={cn(
-                  'h-7 rounded-lg border text-2xs font-medium transition-colors',
-                  priority === key
-                    ? key === 'urgent'
-                      ? 'border-coral-300 bg-coral-50 text-coral-600'
-                      : key === 'low'
-                        ? 'border-mist-300 bg-mist-100 text-ink-700'
-                        : 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
-                    : 'border-mist-200 bg-white text-ink-500 hover:bg-mist-50'
-                )}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        {/* Mise en attente (Snooze) */}
-        <div className="space-y-1">
-          <div className="flex items-center justify-between">
-            <p className="text-2xs font-medium text-ink-500">En attente client (Snooze)</p>
-            {isSnoozed && (
-              <span className="text-[10px] font-semibold text-sun-700">
-                Jusqu’au {new Date(conv.snoozed_until!).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}
-              </span>
-            )}
-          </div>
-          <div className="flex flex-wrap gap-1">
-            <button
-              type="button"
-              disabled={busyAction === 'snooze'}
-              onClick={() => applySnooze(2)}
-              className="rounded-md border border-mist-200 bg-mist-50 px-2 py-1 text-2xs font-medium text-ink-700 hover:bg-mist-100"
-            >
-              +2 h
-            </button>
-            <button
-              type="button"
-              disabled={busyAction === 'snooze'}
-              onClick={() => applySnooze(24)}
-              className="rounded-md border border-mist-200 bg-mist-50 px-2 py-1 text-2xs font-medium text-ink-700 hover:bg-mist-100"
-            >
-              Demain 9h
-            </button>
-            {isSnoozed && (
-              <button
-                type="button"
-                disabled={busyAction === 'snooze'}
-                onClick={() => applySnooze(null)}
-                className="rounded-md border border-sun-300/60 bg-sun-50 px-2 py-1 text-2xs font-medium text-sun-700 hover:bg-sun-100"
-              >
-                Lever
-              </button>
-            )}
-          </div>
-        </div>
-      </section>
-      )}
-
       {/* ── Tags (manuels + auto-tagging IA) ───────────────────────────────── */}
       {showSupport && (
       <>
@@ -402,7 +286,7 @@ export function SupportDrawerTools({
           type="button"
           disabled={busyAction === 'media_test'}
           onClick={requestMediaTest}
-          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-lagoon-600 px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-500 disabled:opacity-50"
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg bg-lagoon-600 px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700 disabled:opacity-50"
         >
           <Icon name="mic" className="h-3.5 w-3.5" />
           <span>{busyAction === 'media_test' ? 'Envoi…' : 'Lancer le test Micro & Caméra'}</span>
@@ -418,8 +302,21 @@ export function SupportDrawerTools({
           <span>{busyAction === 'speed_test' ? 'Envoi…' : 'Lancer le test de débit internet'}</span>
         </button>
 
+        <button
+          type="button"
+          disabled={busyAction === 'screenshot'}
+          onClick={requestScreenshot}
+          className="flex h-8 w-full items-center justify-center gap-1.5 rounded-lg border border-mist-300 bg-mist-50 px-3 text-xs font-semibold text-ink-700 transition-colors hover:bg-mist-100 disabled:opacity-50"
+        >
+          <Icon name="camera" className="h-3.5 w-3.5" />
+          <span>{busyAction === 'screenshot' ? 'Envoi…' : 'Demander une capture d’écran'}</span>
+        </button>
+
         <form onSubmit={sendQuickAssist} className="space-y-1.5 border-t border-mist-200 pt-2">
           <p className="text-2xs font-medium text-ink-600">Assistance rapide Windows (code 6 car.)</p>
+          <p className="text-[10px] leading-snug text-ink-400">
+            Le visiteur devra confirmer explicitement qu’il vous autorise à prendre la main sur son PC avant de voir le code.
+          </p>
           <div className="flex gap-1.5">
             <input
               type="text"
@@ -505,7 +402,7 @@ export function SupportDrawerTools({
               type="button"
               disabled={busyAction === 'notes'}
               onClick={saveVisitorNotes}
-              className="rounded-md bg-lagoon-600 px-2 py-0.5 text-2xs font-semibold text-white hover:bg-lagoon-500 disabled:opacity-50"
+              className="rounded-md bg-lagoon-600 px-2 py-0.5 text-2xs font-semibold text-white hover:bg-lagoon-700 disabled:opacity-50"
             >
               Enregistrer
             </button>

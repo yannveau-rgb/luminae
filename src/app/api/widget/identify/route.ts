@@ -3,31 +3,28 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, getRuntimeSecuritySettings, isDisposableEmail, WIDGET_RULES } from '@/lib/rate-limit';
 import {
+  cleanIdentityString,
   interpolateProfileText,
   normalizeProfileKey,
   resolveProfilesMap,
   sanitizeCustomMetadata
 } from '@/lib/profiles';
 import { verifyIdentitySignature } from '@/lib/profile-hmac';
+import { assessIdentifyPayload } from '@/lib/identify-diagnostics-pure';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
+import { getBotWithBrand } from '@/lib/multi-brand';
 
 /**
  * POST /api/widget/identify
- * Enregistre les coordonnées que le visiteur accepte de donner dans le
- * formulaire pré-chat.
- *
- * Chaque donnée a sa colonne depuis la migration 0017 : l'e-mail, le téléphone
- * et la société ne sont plus concaténés dans `display_name` (SEC-N5). Le
- * `display_name` reste le prénom, ce qui suffit à personnaliser l'inbox.
- *
- * Les colonnes ne sont écrites que si la valeur est fournie : un visiteur qui
- * revient sans remplir le formulaire ne perd pas ses coordonnées précédentes.
+ * Enregistre les coordonnées et le profil du visiteur sur SON bot uniquement.
  */
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
     const {
       token,
+      contextToken,
       conversationId,
       name,
       email,
@@ -41,6 +38,7 @@ export async function POST(req: Request) {
       issued_at
     } = body as {
       token?: string;
+      contextToken?: string;
       conversationId?: string;
       name?: string;
       email?: string;
@@ -60,21 +58,23 @@ export async function POST(req: Request) {
     const limited = await enforce(WIDGET_RULES.identify, req, token);
     if (limited) return limited;
 
-    const stripCtrl = (val: unknown, max: number) => {
-      let s = '';
-      for (const ch of (val ?? '').toString()) {
-        const code = ch.codePointAt(0) ?? 0;
-        if (code >= 32 && code !== 127) s += ch;
-      }
-      return s.trim().slice(0, max);
-    };
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId: isUuid(conversationId) ? conversationId : null
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
+    }
 
-    const cleanName = stripCtrl(name, 60);
-    const cleanEmail = stripCtrl(email, 80).toLowerCase();
-    const cleanCompany = stripCtrl(company, 60);
-    const cleanPhone = stripCtrl(phone, 30);
-    const cleanSubject = stripCtrl(subject, 140);
-    const cleanExternalId = stripCtrl(external_id, 80);
+    const { ctx } = auth;
+    const cleanName = cleanIdentityString(name, 60, { stripUndefinedTokens: true });
+    const cleanEmail = cleanIdentityString(email, 80).toLowerCase();
+    const cleanCompany = cleanIdentityString(company, 60);
+    const cleanPhone = cleanIdentityString(phone, 30);
+    const cleanSubject = cleanIdentityString(subject, 140);
+    const cleanExternalId = cleanIdentityString(external_id, 80);
     const cleanMetadata = sanitizeCustomMetadata(metadata);
 
     if (cleanEmail) {
@@ -87,20 +87,35 @@ export async function POST(req: Request) {
       }
     }
 
-    // Vérification HMAC anti-usurpation de profil (si LUMINAE_IDENTITY_SECRET est configuré)
+    const db = supabaseAdmin();
+    let siteSecret: string | null = null;
+    if (ctx.siteId) {
+      const { data: siteRow } = await db
+        .from('brand_sites')
+        .select('identity_secret')
+        .eq('id', ctx.siteId)
+        .maybeSingle();
+      siteSecret = siteRow?.identity_secret ?? null;
+    }
+
     const requestedProfile = normalizeProfileKey(profile);
     const sigCheck = verifyIdentitySignature({
       externalId: cleanExternalId || null,
       profile: requestedProfile,
       issuedAt: typeof issued_at === 'number' ? issued_at : null,
-      signature: typeof signature === 'string' ? signature : null
+      signature: typeof signature === 'string' ? signature : null,
+      secretOverride: siteSecret
     });
     const effectiveProfile =
       sigCheck.strictEnforced && !sigCheck.verified ? 'visiteur' : requestedProfile;
 
-    const displayName = (cleanName || 'Visiteur').slice(0, 60);
+    const existingName = cleanIdentityString(ctx.visitor.display_name, 60, { stripUndefinedTokens: true });
+    const displayName = (cleanName || existingName || 'Visiteur').slice(0, 60);
+    const identifyDiag = assessIdentifyPayload(
+      { name, email, external_id, metadata },
+      { name: cleanName || existingName, email: cleanEmail, externalId: cleanExternalId }
+    );
 
-    const db = supabaseAdmin();
     const contact: Record<string, unknown> = {
       ...(cleanEmail ? { email: cleanEmail } : {}),
       ...(cleanPhone ? { phone: cleanPhone } : {}),
@@ -113,40 +128,43 @@ export async function POST(req: Request) {
       ...(Object.keys(cleanMetadata).length > 0 ? { custom_data: cleanMetadata } : {})
     };
 
-    async function save(mode: 'full' | 'contact' | 'minimal') {
-      return db
+    const baseUpdate = {
+      display_name: displayName,
+      last_seen_at: new Date().toISOString(),
+      ...contact,
+      ...profileFields
+    };
+
+    let { data: visitor, error } = await db
+      .from('visitors')
+      .update({
+        ...baseUpdate,
+        identify_status: identifyDiag.status,
+        identify_issues: identifyDiag.issues,
+        identify_last_at: new Date().toISOString()
+      } as any)
+      .eq('id', ctx.visitorId)
+      .eq('bot_id', ctx.botId)
+      .select('id, display_name')
+      .single();
+
+    // Rétrocompatibilité si la migration 0031 n'est pas encore appliquée
+    if (error) {
+      const retry = await db
         .from('visitors')
-        .upsert(
-          {
-            token: token as string,
-            display_name: displayName,
-            last_seen_at: new Date().toISOString(),
-            ...(mode === 'full' ? { ...contact, ...profileFields } : mode === 'contact' ? contact : {})
-          } as any,
-          { onConflict: 'token' }
-        )
+        .update(baseUpdate as any)
+        .eq('id', ctx.visitorId)
+        .eq('bot_id', ctx.botId)
         .select('id, display_name')
         .single();
+      visitor = retry.data;
+      error = retry.error;
     }
 
-    let { data: visitor, error } = await save('full');
-    let contactSaved = true;
-
-    if (error && (error.code === 'PGRST204' || /column|schema cache/i.test(error.message))) {
-      ({ data: visitor, error } = await save('contact'));
-    }
-    if (error && (error.code === 'PGRST204' || /column|schema cache/i.test(error.message))) {
-      console.warn('[widget/identify] colonnes de contact absentes, repli sur le prénom :', error.message);
-      contactSaved = false;
-      ({ data: visitor, error } = await save('minimal'));
+    if (error || !visitor) {
+      throw new Error(error?.message ?? 'Visiteur introuvable');
     }
 
-    if (error) throw new Error(error.message);
-    if (!visitor) {
-      return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 404 });
-    }
-
-    // Met à jour la conversation active si un profil ou des métadonnées ont été transmis
     if (isUuid(conversationId) && (profile || Object.keys(cleanMetadata).length > 0)) {
       await db
         .from('conversations')
@@ -155,23 +173,22 @@ export async function POST(req: Request) {
           ...(Object.keys(cleanMetadata).length > 0 ? { custom_context: cleanMetadata } : {})
         } as any)
         .eq('id', conversationId)
-        .eq('visitor_id', visitor.id);
+        .eq('visitor_id', ctx.visitorId)
+        .eq('bot_id', ctx.botId);
     }
 
-    // Personnalisation immédiate de l'accueil et des suggestions selon le profil
     let profileWelcome: string | null = null;
     let profileSuggestions: string[] | null = null;
     if (profile) {
-      const { data: s } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-      const prof = resolveProfilesMap(s?.suggestions)[effectiveProfile];
-      // {{os}}, {{navigateur}}… sont proposés dans l'éditeur de profil : sans le
-      // contexte de la conversation ils restaient vides dans l'accueil.
+      const bundle = await getBotWithBrand(ctx.botId);
+      const prof = resolveProfilesMap({ profiles: bundle?.bot.profiles_config })[effectiveProfile];
       const { data: convRow } = isUuid(conversationId)
         ? await db
             .from('conversations')
             .select('*')
             .eq('id', conversationId)
-            .eq('visitor_id', visitor.id)
+            .eq('visitor_id', ctx.visitorId)
+            .eq('bot_id', ctx.botId)
             .maybeSingle()
         : { data: null };
       const c = (convRow ?? {}) as Record<string, unknown>;
@@ -190,17 +207,21 @@ export async function POST(req: Request) {
       profileSuggestions = prof.suggestions;
     }
 
-    // La boîte de réception affiche le nom : elle doit se rafraîchir sans
-    // attendre le message suivant.
-    await broadcast('inbox:all', 'inbox:update', { visitor_id: visitor.id });
+    await broadcast('inbox:all', 'inbox:update', {
+      visitor_id: visitor.id,
+      brand_id: ctx.brandId,
+      bot_id: ctx.botId
+    });
 
     return NextResponse.json({
       visitorName: visitor.display_name,
-      contactSaved,
+      contactSaved: true,
       profile: effectiveProfile,
       profileVerified: sigCheck.verified,
       profileWelcome,
-      profileSuggestions
+      profileSuggestions,
+      identifyStatus: identifyDiag.status,
+      identifyIssues: identifyDiag.issues
     });
   } catch (err) {
     console.error('[widget/identify]', err);

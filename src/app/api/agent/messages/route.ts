@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertBrandAccess, assertConversationAccess, AuthError, requireAgent } from '@/lib/auth';
+import { getBotWithBrand } from '@/lib/multi-brand';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { origineEtrangere } from '@/lib/csrf';
@@ -8,6 +9,8 @@ import { formatAgentPublicName } from '@/lib/cobrowse';
 import { notifyAgents } from '@/lib/notify';
 import { sendReplyNotificationEmail } from '@/lib/email-continuity';
 import { signAttachments } from '@/lib/storage';
+import { extractDiagnosticReceipts } from '@/lib/support-helpers';
+import { isUuid } from '@/lib/utils';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment } from '@/lib/types';
 
@@ -45,11 +48,12 @@ export async function POST(req: Request) {
     }
     const agent = await requireAgent();
     const body = await req.json().catch(() => ({}));
-    const { conversationId, content, contentHtml, internalNote, attachments } = body as {
+    const { conversationId, content, contentHtml, internalNote, replyToNoteId, attachments } = body as {
       conversationId?: string;
       content?: string;
       contentHtml?: string;
       internalNote?: boolean;
+      replyToNoteId?: string;
       attachments?: AttachmentInput[];
     };
 
@@ -92,6 +96,27 @@ export async function POST(req: Request) {
     if (!conv) {
       return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
     }
+    await assertBrandAccess(agent, conv.brand_id);
+
+    // Validation stricte côté serveur de `replyToNoteId` : une réponse à une note interne
+    // est OBLIGATOIREMENT interne, même si `internalNote` est omis ou falsifié côté client.
+    let parentNote: { id: string; conversation_id: string; internal_note: boolean; agent_id: string | null } | null = null;
+    if (replyToNoteId !== undefined && replyToNoteId !== null && replyToNoteId !== '') {
+      if (typeof replyToNoteId !== 'string' || !isUuid(replyToNoteId)) {
+        return NextResponse.json({ error: 'Identifiant de note parente invalide.' }, { status: 400 });
+      }
+      const { data: noteRow } = await db
+        .from('messages')
+        .select('id, conversation_id, internal_note, agent_id')
+        .eq('id', replyToNoteId)
+        .maybeSingle();
+      if (!noteRow || noteRow.conversation_id !== conv.id || !noteRow.internal_note) {
+        return NextResponse.json({ error: 'Note interne parente introuvable dans cette conversation.' }, { status: 404 });
+      }
+      parentNote = noteRow;
+    }
+
+    const effectiveInternal = Boolean(internalNote) || Boolean(parentNote);
 
     const { data: msg, error: msgErr } = await db
       .from('messages')
@@ -101,7 +126,7 @@ export async function POST(req: Request) {
         agent_id: agent.id,
         content: text || (files.length ? '(pièce jointe)' : ''),
         content_html: safeHtml && safeHtml !== text ? safeHtml : null,
-        internal_note: !!internalNote
+        internal_note: effectiveInternal
       })
       .select('*')
       .single();
@@ -125,9 +150,9 @@ export async function POST(req: Request) {
       signedFiles = await signAttachments((inserted ?? []) as Attachment[]);
     }
 
-    // Prise en charge automatique + remise à zéro des non-lus.
+    // Prise en charge automatique + remise à zéro des non-lus (uniquement sur réponse publique).
     const patch: ConvUpdate = { updated_at: new Date().toISOString(), unread_count: 0 };
-    if (!internalNote && (conv.status === 'waiting' || conv.status === 'bot')) {
+    if (!effectiveInternal && (conv.status === 'waiting' || conv.status === 'bot')) {
       patch.status = 'assigned';
       patch.assigned_agent_id = agent.id;
     }
@@ -141,15 +166,31 @@ export async function POST(req: Request) {
 
     const publicAgentName = formatAgentPublicName(agent.full_name);
     const enriched = { ...msg, agent_name: publicAgentName, attachments: signedFiles };
-    if (internalNote) {
+    if (effectiveInternal) {
       // SEC-C01 : ne jamais diffuser une note interne sur `conv:{id}` auquel le visiteur est abonné.
       await broadcast(`conv:internal:${conv.id}`, 'note:new', enriched);
 
-      // Notifie les collègues mentionnés via @Prénom dans la note interne (best-effort)
+      // Notifie l'auteur de la note parente ainsi que les collègues mentionnés via @Prénom
+      const notifiedIds = new Set<string>();
+      const notifyTasks: Promise<void>[] = [];
+      if (parentNote?.agent_id && parentNote.agent_id !== agent.id) {
+        notifiedIds.add(parentNote.agent_id);
+        notifyTasks.push(
+          notifyAgents({
+            type: 'mention',
+            title: `Réponse de ${publicAgentName} à votre note interne`,
+            body: text.slice(0, 140),
+            conversationId: conv.id,
+            onlyAgentId: parentNote.agent_id,
+            exceptAgentId: agent.id,
+            brandId: conv.brand_id
+          })
+        );
+      }
+
       const mentionMatches = [...text.matchAll(/@([^\s@,.;:!?]{2,32})/g)].map((m) => m[1].toLowerCase());
       if (mentionMatches.length > 0) {
         const { data: teamRows } = await db.from('agents').select('id, full_name, email');
-        const notifiedIds = new Set<string>();
         for (const member of teamRows ?? []) {
           if (member.id === agent.id || notifiedIds.has(member.id)) continue;
           const full = (member.full_name ?? '').toLowerCase();
@@ -157,16 +198,22 @@ export async function POST(req: Request) {
           const emailLocal = (member.email ?? '').split('@')[0]?.toLowerCase() ?? '';
           if (mentionMatches.some((q) => (first && first.startsWith(q)) || (full && full.includes(q)) || (emailLocal && emailLocal.startsWith(q)))) {
             notifiedIds.add(member.id);
-            notifyAgents({
-              type: 'mention',
-              title: `${agent.full_name ?? agent.email} vous a mentionné`,
-              body: text.slice(0, 140),
-              conversationId: conv.id,
-              onlyAgentId: member.id,
-              exceptAgentId: agent.id
-            }).catch(() => {});
+            notifyTasks.push(
+              notifyAgents({
+                type: 'mention',
+                title: `${agent.full_name ?? agent.email} vous a mentionné`,
+                body: text.slice(0, 140),
+                conversationId: conv.id,
+                onlyAgentId: member.id,
+                exceptAgentId: agent.id,
+                brandId: conv.brand_id
+              })
+            );
           }
         }
+      }
+      if (notifyTasks.length > 0) {
+        await Promise.allSettled(notifyTasks);
       }
     } else {
       await broadcast(`conv:${conv.id}`, 'message:new', enriched);
@@ -186,7 +233,7 @@ export async function POST(req: Request) {
 
     // Continuité par e-mail : si le visiteur a renseigné son e-mail et n'a pas été vu depuis > 2 min,
     // on lui envoie la réponse avec un lien direct pour reprendre sa conversation (best-effort).
-    if (!internalNote && text) {
+    if (!effectiveInternal && text) {
       const { data: vis } = await db
         .from('visitors')
         .select('display_name, email, last_seen_at')
@@ -195,6 +242,12 @@ export async function POST(req: Request) {
       if (vis?.email) {
         const lastSeenMs = vis.last_seen_at ? new Date(vis.last_seen_at).getTime() : 0;
         if (Date.now() - lastSeenMs > 2 * 60 * 1000) {
+          const [botBundle, siteRow] = await Promise.all([
+            getBotWithBrand(conv.bot_id).catch(() => null),
+            conv.site_id
+              ? db.from('brand_sites').select('public_key').eq('id', conv.site_id).maybeSingle()
+              : Promise.resolve({ data: null })
+          ]);
           sendReplyNotificationEmail({
             to: vis.email,
             visitorName: vis.display_name,
@@ -202,13 +255,17 @@ export async function POST(req: Request) {
             ticketNumber: fresh.ticket_number,
             conversationId: fresh.id,
             replyText: text,
-            resumeUrl: fresh.source_url
+            resumeUrl: fresh.source_url,
+            brandName: botBundle?.brand.name,
+            brandColor: botBundle?.brand.primary_color,
+            siteKey: siteRow.data?.public_key ?? null
           }).catch(() => {});
         }
       }
     }
 
-    return NextResponse.json({ message: enriched, conversation: fresh });
+    const { diagnostic: cleanDiag } = extractDiagnosticReceipts(fresh.diagnostic as Record<string, unknown> | null);
+    return NextResponse.json({ message: enriched, conversation: { ...fresh, diagnostic: cleanDiag } });
   } catch (err) {
     if (err instanceof AuthError) {
       return NextResponse.json({ error: err.message }, { status: err.status });
@@ -257,6 +314,7 @@ export async function PATCH(req: Request) {
     if (!existing) {
       return NextResponse.json({ error: 'Message introuvable.' }, { status: 404 });
     }
+    await assertConversationAccess(agent, existing.conversation_id);
     // Seuls les messages d'agent sont modifiables : l'auteur, ou un admin (modération).
     if (existing.sender !== 'agent' || (existing.agent_id !== agent.id && agent.role !== 'admin')) {
       return NextResponse.json({ error: 'Vous ne pouvez modifier que vos propres messages.' }, { status: 403 });
@@ -365,6 +423,7 @@ export async function DELETE(req: Request) {
     if (!existing) {
       return NextResponse.json({ error: 'Message introuvable.' }, { status: 404 });
     }
+    await assertConversationAccess(agent, existing.conversation_id);
     if (existing.sender !== 'agent' || (existing.agent_id !== agent.id && agent.role !== 'admin')) {
       return NextResponse.json({ error: 'Vous ne pouvez supprimer que vos propres messages.' }, { status: 403 });
     }

@@ -10,18 +10,30 @@ const DEFAULT_NOTIFICATION_PREFS = {
   sound: true,
   escalation: true,
   visitor_message: true,
-  assigned: true
+  new_message: true,
+  assigned: true,
+  mention: true
 };
 
 function normalizeNotificationPrefs(raw: unknown): typeof DEFAULT_NOTIFICATION_PREFS {
   const obj = raw && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
+  const visitorMessage =
+    typeof obj.visitor_message === 'boolean'
+      ? obj.visitor_message
+      : typeof obj.new_message === 'boolean'
+        ? obj.new_message
+        : DEFAULT_NOTIFICATION_PREFS.visitor_message;
+  const newMessage =
+    typeof obj.new_message === 'boolean' ? obj.new_message : visitorMessage;
   return {
     mute_when_offline: typeof obj.mute_when_offline === 'boolean' ? obj.mute_when_offline : DEFAULT_NOTIFICATION_PREFS.mute_when_offline,
     browser: typeof obj.browser === 'boolean' ? obj.browser : DEFAULT_NOTIFICATION_PREFS.browser,
     sound: typeof obj.sound === 'boolean' ? obj.sound : DEFAULT_NOTIFICATION_PREFS.sound,
     escalation: typeof obj.escalation === 'boolean' ? obj.escalation : DEFAULT_NOTIFICATION_PREFS.escalation,
-    visitor_message: typeof obj.visitor_message === 'boolean' ? obj.visitor_message : DEFAULT_NOTIFICATION_PREFS.visitor_message,
-    assigned: typeof obj.assigned === 'boolean' ? obj.assigned : DEFAULT_NOTIFICATION_PREFS.assigned
+    visitor_message: visitorMessage,
+    new_message: newMessage,
+    assigned: typeof obj.assigned === 'boolean' ? obj.assigned : DEFAULT_NOTIFICATION_PREFS.assigned,
+    mention: typeof obj.mention === 'boolean' ? obj.mention : DEFAULT_NOTIFICATION_PREFS.mention
   };
 }
 

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertConversationAccess, AuthError, requireAgent } from '@/lib/auth';
 import { broadcast } from '@/lib/broadcast';
 import { formatAgentPublicName } from '@/lib/cobrowse';
 import { origineEtrangere } from '@/lib/csrf';
@@ -31,6 +31,7 @@ export async function POST(req: Request) {
     if (!isUuid(conversationId)) {
       return NextResponse.json({ error: 'ID de conversation invalide.' }, { status: 400 });
     }
+    await assertConversationAccess(agent, conversationId);
 
     if (!action || !['invite', 'offer', 'answer', 'ice', 'request_screen', 'hangup'].includes(action)) {
       return NextResponse.json({ error: 'Action d’appel non reconnue.' }, { status: 400 });
@@ -99,11 +100,14 @@ export async function POST(req: Request) {
 
     if (action === 'hangup') {
       const mode = body.mode === 'screen_only' ? 'screen_only' : 'audio';
+      // Motif en liste fermée : le visiteur affiche un message, jamais un texte libre.
+      const reason = ['connection_failed', 'timeout', 'no_answer', 'device_lost', 'error'].includes(body.reason) ? body.reason : undefined;
       await broadcast(`conv:${conversationId}`, 'call:hangup', {
         call_id: resolvedCallId,
         by: 'agent',
         agent_name: publicAgentName,
-        mode
+        mode,
+        reason
       });
       const { data: sysMsg } = await supabaseAdmin()
         .from('messages')

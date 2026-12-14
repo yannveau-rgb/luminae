@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
+import { assertConversationAccess, AuthError, requireAgent } from '@/lib/auth';
 import { broadcast } from '@/lib/broadcast';
 import { formatAgentPublicName } from '@/lib/cobrowse';
 import { origineEtrangere } from '@/lib/csrf';
@@ -9,8 +9,10 @@ import { isUuid } from '@/lib/utils';
 /**
  * POST /api/agent/media-assist
  * Actions d'assistance rapide côté conseiller :
- *  - 'request_media_test' : ouvre le testeur interactif Micro & Caméra chez le visiteur
- *  - 'send_quick_assist'  : envoie une carte Assistance rapide Windows avec code à 6 caractères
+ *  - 'request_media_test'  : ouvre le testeur interactif Micro & Caméra chez le visiteur
+ *  - 'request_speed_test'  : lance le test de débit internet chez le visiteur
+ *  - 'request_screenshot'  : propose au visiteur d'envoyer une capture d'écran en 1 clic
+ *  - 'send_quick_assist'   : envoie une carte Assistance rapide Windows avec code à 6 caractères
  */
 export async function POST(req: Request) {
   try {
@@ -21,13 +23,14 @@ export async function POST(req: Request) {
     const body = await req.json().catch(() => ({}));
     const { conversationId, action, code } = body as {
       conversationId?: string;
-      action?: 'request_media_test' | 'request_speed_test' | 'send_quick_assist';
+      action?: 'request_media_test' | 'request_speed_test' | 'request_screenshot' | 'send_quick_assist';
       code?: string;
     };
 
     if (!isUuid(conversationId)) {
       return NextResponse.json({ error: 'ID de conversation invalide.' }, { status: 400 });
     }
+    await assertConversationAccess(agent, conversationId);
 
     const publicAgentName = formatAgentPublicName(agent.full_name);
     const actorName = agent.full_name || agent.email;
@@ -69,6 +72,25 @@ export async function POST(req: Request) {
       return NextResponse.json({ ok: true });
     }
 
+    if (action === 'request_screenshot') {
+      const { data: sysMsg } = await db
+        .from('messages')
+        .insert({
+          conversation_id: conversationId,
+          sender: 'system',
+          content: `Demande de capture d’écran envoyée au visiteur par ${actorName}.`,
+          internal_note: true
+        })
+        .select('*')
+        .single();
+      if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
+      await broadcast(`conv:${conversationId}`, 'assist:screenshot', {
+        id: sysMsg?.id ?? null,
+        agent_name: publicAgentName
+      });
+      return NextResponse.json({ ok: true });
+    }
+
     if (action === 'send_quick_assist') {
       const cleanCode = typeof code === 'string' ? code.replace(/[^a-zA-Z0-9]/g, '').toUpperCase().slice(0, 8) : '';
       if (cleanCode.length < 6) {
@@ -88,14 +110,16 @@ export async function POST(req: Request) {
         .insert({
           conversation_id: conversationId,
           sender: 'system',
-          content: `Carte Assistance rapide Windows envoyée (code ${cleanCode}) par ${actorName}.`,
+          // Code partiel seulement : la note interne reste lisible de toute l'équipe.
+          content: `Carte Assistance rapide Windows envoyée (code ••••${cleanCode.slice(-2)}) par ${actorName}.`,
           internal_note: true
         })
         .select('*')
         .single();
       if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
 
-      return NextResponse.json({ ok: true, code: cleanCode });
+      // Le client connaît déjà le code (il vient de le saisir) : on ne le renvoie pas.
+      return NextResponse.json({ ok: true });
     }
 
     return NextResponse.json({ error: 'Action non reconnue.' }, { status: 400 });

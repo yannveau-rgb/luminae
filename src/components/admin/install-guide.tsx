@@ -79,13 +79,28 @@ interface VerifyResult {
   message?: string;
   httpStatus?: number;
   htmlFoundScript?: boolean;
+  htmlFoundKey?: boolean;
   hasTrafficRecord?: boolean;
   isDomainAllowed?: boolean;
   fetchError?: string | null;
   targetHost?: string;
 }
 
-export function InstallGuidePanel() {
+export function InstallGuidePanel({
+  siteId = null,
+  siteKey = null,
+  siteDomain = null,
+  siteVerifiedAt = null,
+  siteAllowedOrigins = [],
+  brandName = null
+}: {
+  siteId?: string | null;
+  siteKey?: string | null;
+  siteDomain?: string | null;
+  siteVerifiedAt?: string | null;
+  siteAllowedOrigins?: string[];
+  brandName?: string | null;
+} = {}) {
   const [selectedPlatform, setSelectedPlatform] = useState('html');
   const [copied, setCopied] = useState(false);
   const [verifyUrl, setVerifyUrl] = useState('');
@@ -99,9 +114,17 @@ export function InstallGuidePanel() {
     if (typeof window !== 'undefined') setAppUrl(window.location.origin);
   }, []);
 
+  // Réinitialise l'URL cible et le résultat lorsque le site sélectionné change.
+  useEffect(() => {
+    setVerifyUrl(siteDomain ? (siteDomain.startsWith('http') ? siteDomain : `https://${siteDomain}`) : '');
+    setVerifyResult(null);
+  }, [siteId, siteDomain]);
+
   const base = appUrl.replace(/\/$/, '');
-  const snippet = `<script src="${base}/embed.js"\n        data-luminae-src="${base}"\n        async></script>`;
-  const nextSnippet = `import Script from 'next/script';\n\n<Script src="${base}/embed.js" data-luminae-src="${base}" strategy="lazyOnload" />`;
+  const keyAttr = siteKey ? `\n        data-luminae-key="${siteKey}"` : '';
+  const nextKeyAttr = siteKey ? ` data-luminae-key="${siteKey}"` : '';
+  const snippet = `<script src="${base}/embed.js"\n        data-luminae-src="${base}"${keyAttr}\n        async></script>`;
+  const nextSnippet = `import Script from 'next/script';\n\n<Script src="${base}/embed.js" data-luminae-src="${base}"${nextKeyAttr} strategy="lazyOnload" />`;
 
   async function copy(text: string) {
     try {
@@ -122,7 +145,7 @@ export function InstallGuidePanel() {
       const res = await fetch('/api/admin/verify-install', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url: verifyUrl.trim() })
+        body: JSON.stringify({ url: verifyUrl.trim(), ...(siteId ? { siteId } : {}) })
       });
       const data = (await res.json().catch(() => null)) as VerifyResult | null;
       if (!data) {
@@ -141,13 +164,35 @@ export function InstallGuidePanel() {
 
   const activePlat = PLATFORMS.find((p) => p.id === selectedPlatform) ?? PLATFORMS[0];
   const code = activePlat.id === 'nextjs' ? nextSnippet : snippet;
+  const isAlreadyVerified = Boolean(verifyResult?.verified || siteVerifiedAt);
+  const previewWidgetHref = siteKey ? `/widget?key=${encodeURIComponent(siteKey)}` : '/widget';
 
   return (
     <div className="space-y-5">
-      <Notice kind="info" title="Le widget n’est pas encore installé sur votre site">
-        Copiez le script ci-dessous sur votre site, puis lancez la vérification. Tant que la sonde ne confirme rien,
-        Luminae considère l’installation comme non vérifiée.
-      </Notice>
+      {isAlreadyVerified ? (
+        <Notice
+          kind="ok"
+          title={`Widget vérifié et opérationnel${brandName ? ` (${brandName})` : ''}`}
+        >
+          {verifyResult?.verified
+            ? 'La sonde vient de confirmer la présence du widget sur votre site.'
+            : `Site vérifié le ${new Date(siteVerifiedAt!).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })}.`}
+          {siteAllowedOrigins.length === 0 &&
+            ' Pensez à renseigner au moins une origine autorisée dans Marques & Assistants pour sécuriser l’intégration en production.'}
+        </Notice>
+      ) : (
+        <Notice kind="info" title="Le widget n’est pas encore vérifié sur ce site">
+          Copiez le script ci-dessous sur votre site, puis lancez la vérification. Tant que la sonde ne confirme rien,
+          Luminae considère l’installation comme non vérifiée.
+          {siteAllowedOrigins.length === 0 && (
+            <>
+              {' '}
+              Aucune origine autorisée configurée pour le moment : ajoutez votre domaine dans{' '}
+              <strong>Marques &amp; Assistants</strong>.
+            </>
+          )}
+        </Notice>
+      )}
 
       <Section
         title="1. Choisir votre plateforme"
@@ -186,10 +231,21 @@ export function InstallGuidePanel() {
         description="Il pointe vers cette instance Luminae et charge le widget de façon asynchrone."
         icon={<Icon name="code" className="h-4 w-4" />}
         actions={
-          <Button size="sm" variant={copied ? 'secondary' : 'primary'} onClick={() => copy(code)}>
-            <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
-            {copied ? 'Copié' : 'Copier le code'}
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <a
+              href={previewWidgetHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-moment btn-moment-secondary inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium"
+            >
+              <Icon name="external" className="h-3.5 w-3.5" />
+              <span>Prévisualiser le widget</span>
+            </a>
+            <Button size="sm" variant={copied ? 'secondary' : 'primary'} onClick={() => copy(code)}>
+              <Icon name={copied ? 'check' : 'copy'} className="h-3.5 w-3.5" />
+              {copied ? 'Copié' : 'Copier le code'}
+            </Button>
+          </div>
         }
       >
         <pre className="overflow-x-auto rounded-lg border border-mist-300 bg-ink-950 p-3.5 font-mono text-xs leading-relaxed text-aurora-300">
@@ -264,11 +320,22 @@ export function InstallGuidePanel() {
                   </Notice>
                 )}
 
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
                   <CheckLine
                     label="Balise script dans la page"
                     state={verifyResult.htmlFoundScript ? 'ok' : 'ko'}
                     detail={verifyResult.htmlFoundScript ? 'Détectée' : 'Non trouvée'}
+                  />
+                  <CheckLine
+                    label="Clé publique du site"
+                    state={verifyResult.htmlFoundKey ? 'ok' : verifyResult.htmlFoundScript ? 'ko' : 'unknown'}
+                    detail={
+                      verifyResult.htmlFoundKey
+                        ? 'Correspondante'
+                        : verifyResult.htmlFoundScript
+                          ? 'Clé absente ou différente'
+                          : 'Non vérifiée'
+                    }
                   />
                   <CheckLine
                     label="Trafic récent enregistré"
@@ -276,9 +343,9 @@ export function InstallGuidePanel() {
                     detail={verifyResult.hasTrafficRecord ? 'Au moins une conversation' : 'Aucune conversation'}
                   />
                   <CheckLine
-                    label="Domaine autorisé"
-                    state={verifyResult.isDomainAllowed ? 'ok' : 'unknown'}
-                    detail={verifyResult.isDomainAllowed ? 'Autorisé' : 'Non autorisé'}
+                    label="Origine autorisée (CORS)"
+                    state={verifyResult.isDomainAllowed ? 'ok' : 'ko'}
+                    detail={verifyResult.isDomainAllowed ? 'Autorisée' : 'À ajouter dans Marques'}
                   />
                 </div>
 

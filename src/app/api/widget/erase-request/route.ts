@@ -5,23 +5,22 @@ import { notifyAgents } from '@/lib/notify';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
 import { isUuid } from '@/lib/utils';
+import { authenticateWidgetAction } from '@/lib/widget-context';
 
 export const maxDuration = 60;
 
 /**
  * POST /api/widget/erase-request
- * Soumission d'une demande de droit à l'effacement RGPD supervisée.
- * Accessible uniquement si le visiteur a communiqué des données nominatives.
- *
- * Sécurité (SEC-4) :
- * - Quota : 3 demandes / heure par IP et par token
- * - Vérification d'appartenance de la conversation visée
- * - Déduplication : si une demande est déjà en attente pour ce visiteur, confirmation sans réémission
+ * Soumission d'une demande de droit à l'effacement RGPD supervisée (scopée sur la marque et le bot).
  */
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { token, conversationId } = body as { token?: string; conversationId?: string };
+    const { token, contextToken, conversationId } = body as {
+      token?: string;
+      contextToken?: string;
+      conversationId?: string;
+    };
 
     if (!isUuid(token)) {
       return NextResponse.json({ error: 'Session invalide.' }, { status: 400 });
@@ -30,23 +29,24 @@ export async function POST(req: Request) {
     const limited = await enforce(WIDGET_RULES.erase_request, req, token);
     if (limited) return limited;
 
-    const db = supabaseAdmin();
-    const { data: visitor } = await db
-      .from('visitors')
-      .select('*')
-      .eq('token', token)
-      .maybeSingle();
-
-    if (!visitor) {
-      return NextResponse.json({ error: 'Visiteur introuvable.' }, { status: 404 });
+    const auth = await authenticateWidgetAction({
+      req,
+      token,
+      contextToken,
+      conversationId: isUuid(conversationId) ? conversationId : null
+    });
+    if (!auth.ok) {
+      return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
+    const { ctx, conversation } = auth;
+    const visitor = ctx.visitor;
+    const db = supabaseAdmin();
 
     const visitorLabel =
       visitor.display_name ||
-      (visitor as { email?: string | null }).email ||
+      visitor.email ||
       `Visiteur #${visitor.id.slice(0, 8)}`;
 
-    // Déduplication : si une demande est déjà en attente pour ce visiteur
     const existing = await getRgpdRequests();
     const alreadyPending = existing.find((r) => r.visitor_id === visitor.id && r.status === 'pending');
     if (alreadyPending) {
@@ -58,33 +58,22 @@ export async function POST(req: Request) {
       });
     }
 
-    // Vérification de l'appartenance de la conversation si fournie (SEC-2 / SEC-4)
-    let validConvId: string | null = null;
-    if (conversationId && isUuid(conversationId)) {
-      const { data: conv } = await db
-        .from('conversations')
-        .select('id, visitor_id')
-        .eq('id', conversationId)
-        .maybeSingle();
+    const validConvId = conversation?.id ?? null;
 
-      if (conv && conv.visitor_id === visitor.id) {
-        validConvId = conv.id;
-      }
-    }
-
-    // Création de la demande dans le registre RGPD
     const rgpdReq = await createRgpdRequest({
+      brand_id: ctx.brandId,
+      bot_id: ctx.botId,
       visitor_id: visitor.id,
       visitor_name: visitorLabel,
-      conversation_id: validConvId
+      conversation_id: validConvId,
+      source_url: conversation?.source_url ?? null
     });
 
-    // Insertion d'une note interne système dans la conversation si elle appartient bien au visiteur
     if (validConvId) {
       await db.from('messages').insert({
         conversation_id: validConvId,
         sender: 'system',
-        content: `🔒 [RGPD] Le visiteur ${visitorLabel} a formulé une demande officielle de suppression de ses données personnelles (Droit à l'oubli). Une action manuelle de purge est requise par un conseiller ou l'administrateur.`,
+        content: `[RGPD] Le visiteur ${visitorLabel} a formulé une demande officielle de suppression de ses données personnelles (Droit à l'oubli). Une action manuelle de purge est requise par un conseiller ou l'administrateur.`,
         internal_note: true
       });
       await broadcast(`conv:${validConvId}`, 'message:new', {
@@ -96,16 +85,20 @@ export async function POST(req: Request) {
       });
     }
 
-    // Notification sonore et push à destination des agents
     await notifyAgents({
       type: 'new_message',
-      title: '🔒 Demande d’effacement RGPD',
+      title: 'Demande d’effacement RGPD',
       body: `Le visiteur ${visitorLabel} demande la purge manuelle de ses données personnelles.`,
-      conversationId: validConvId ?? undefined
+      conversationId: validConvId ?? undefined,
+      brandId: ctx.brandId
     });
 
     if (validConvId) {
-      await broadcast('inbox:all', 'inbox:update', { conversation_id: validConvId });
+      await broadcast('inbox:all', 'inbox:update', {
+        conversation_id: validConvId,
+        brand_id: ctx.brandId,
+        bot_id: ctx.botId
+      });
     }
 
     return NextResponse.json({

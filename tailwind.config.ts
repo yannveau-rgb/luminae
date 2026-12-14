@@ -127,6 +127,8 @@ const config: Config = {
         },
         coral: {
           DEFAULT: '#E25C4A',
+          /** État survolé de coral-600 en aplat (texte blanc : 6,8:1). */
+          700: '#A93623',
           600: '#C7452F',
           500: '#E25C4A',
           300: '#F0A294',
@@ -134,20 +136,19 @@ const config: Config = {
           50: '#FDF2F0'
         },
         mist: {
-          DEFAULT: '#F4F7F9',
-          // 50 / 100 / 200 manquaient à l'échelle alors que le code les
-          // utilisait déjà : Tailwind ne générait rien, sans erreur, et les
-          // fonds concernés étaient simplement absents (page d'accueil, bande
-          // Copilot, survol de la liste de conversations).
-          50: '#FBFCFD',
-          100: '#F4F7F9',
-          200: '#E9EFF3',
-          300: '#DCE5EB',
-          400: '#C3D1DB',
+          DEFAULT: '#E8EFF3',
+          // Échelle glacée-marine pensée pour créer une hiérarchie nette
+          // à 4 profondeurs : toile/colonnes (100), plateaux (200),
+          // bordures (300/400), puis cartes blanches posées dessus.
+          50: '#F2F6F8',
+          100: '#E8EFF3',
+          200: '#DCE6EC',
+          300: '#C6D5DF',
+          400: '#A9BCCB',
           // 500 et 600 sont des tons de BORDURE et d'icône : trop clairs pour
-          // du texte sur blanc (2,2:1 et 3,1:1). Pour du texte, voir `ink`.
-          500: '#9FB2C0',
-          600: '#7C93A4'
+          // du texte sur blanc (2,5:1 et 3,7:1). Pour du texte, voir `ink`.
+          500: '#8BA2B5',
+          600: '#6B8498'
         }
       },
       fontFamily: {
@@ -156,9 +157,9 @@ const config: Config = {
       },
       boxShadow: {
         panel: '0 12px 40px -8px rgba(8, 22, 36, 0.22), 0 2px 8px rgba(8, 22, 36, 0.08)',
-        bubble: '0 1px 2px rgba(8, 22, 36, 0.06), 0 6px 20px -6px rgba(8, 22, 36, 0.12)',
-        /** Carte posée : presque plate, la bordure fait le travail. */
-        card: '0 1px 2px rgba(8, 22, 36, 0.04)',
+        bubble: '0 2px 4px rgba(8, 22, 36, 0.07), 0 8px 22px -8px rgba(8, 22, 36, 0.14)',
+        /** Carte posée : détachement franc de la surface de fond. */
+        card: '0 1px 2px rgba(8, 22, 36, 0.06), 0 4px 12px -4px rgba(8, 22, 36, 0.09)',
         /** Menu, popover, liste déroulante. */
         pop: '0 10px 28px -8px rgba(8, 22, 36, 0.18), 0 2px 6px rgba(8, 22, 36, 0.06)',
         'glow-sm': '0 4px 16px -4px rgba(14, 140, 125, 0.34), 0 1px 3px rgba(8, 22, 36, 0.08)',

@@ -87,7 +87,13 @@ const SUGGESTED_CUSTOM_KEYS = [
   'session_id'
 ];
 
-export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boolean) => void } = {}) {
+export function ProfileStudio({
+  botId,
+  onDirtyChange
+}: {
+  botId?: string | null;
+  onDirtyChange?: (dirty: boolean) => void;
+} = {}) {
   const [profiles, setProfiles] = useState<ProfilesMap>(DEFAULT_PROFILES);
   const [dirty, setDirty] = useState(false);
   const [activeKey, setActiveKey] = useState<ProfileKey>('candidat');
@@ -122,11 +128,14 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
     (async () => {
       try {
+        const botQs = botId ? `&botId=${encodeURIComponent(botId)}` : '';
+        const artQs = botId ? `?botId=${encodeURIComponent(botId)}` : '';
         const [profRes, artRes] = await Promise.all([
-          fetch('/api/admin/advanced-settings?section=profiles', { cache: 'no-store' }),
-          fetch('/api/admin/articles', { cache: 'no-store' })
+          fetch(`/api/admin/advanced-settings?section=profiles${botQs}`, { cache: 'no-store' }),
+          fetch(`/api/admin/articles${artQs}`, { cache: 'no-store' })
         ]);
         if (cancelled) return;
         if (profRes.ok) {
@@ -149,7 +158,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [botId]);
 
   const matchingArticlesCount = useMemo(() => {
     return profile.allowedAudiences.reduce((acc, k) => acc + (articlesByAudience[k] ?? 0), 0);
@@ -292,7 +301,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
       const res = await fetch('/api/admin/advanced-settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ section: 'profiles', data: profiles })
+        body: JSON.stringify({ section: 'profiles', data: profiles, ...(botId ? { botId } : {}) })
       });
       if (res.ok) {
         setDirty(false);
@@ -346,6 +355,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          ...(botId ? { botId } : {}),
           question: q,
           profileKey: activeKey,
           draftProfile: profile,
@@ -374,21 +384,21 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
         } else if (j.trace?.type === 'rule') {
           trace = {
             kind: 'rule',
-            badge: `⚡ Règle « ${j.trace.ruleName} » → ${j.trace.actionLabel}`,
+            badge: `Règle « ${j.trace.ruleName} » → ${j.trace.actionLabel}`,
             detail: `${j.trace.matchedBy}${j.trace.priority ? ` · Priorité ${j.trace.priority}` : ''}${j.trace.autoTag ? ` · #${j.trace.autoTag}` : ''}`
           };
         } else if (j.decision === 'answered') {
           trace = {
             kind: 'rag',
-            badge: `📚 Réponse IA (${j.sources?.length ?? 0} source${(j.sources?.length ?? 0) > 1 ? 's' : ''} · ${j.latencyMs ?? 0} ms)`,
+            badge: `Réponse IA (${j.sources?.length ?? 0} source${(j.sources?.length ?? 0) > 1 ? 's' : ''} · ${j.latencyMs ?? 0} ms)`,
             sources: (j.sources ?? []).map((s: any) => ({ title: s.title, score: s.score }))
           };
         } else if (j.decision === 'smalltalk') {
-          trace = { kind: 'smalltalk', badge: '💬 Politesse (sans RAG)' };
+          trace = { kind: 'smalltalk', badge: 'Politesse (sans RAG)' };
         } else {
           trace = {
             kind: 'escalate',
-            badge: `↗ Escalade vers un conseiller (${j.reason ?? 'no_match'})`,
+            badge: `Escalade vers un conseiller (${j.reason ?? 'no_match'})`,
             detail: 'Aucun article autorisé pour ce profil ne couvre cette question.'
           };
         }
@@ -509,8 +519,9 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                 {aiReview?.summary && <span className="text-2xs text-ink-500">{aiReview.summary}</span>}
               </div>
               {displayedIssues.length === 0 ? (
-                <p className="rounded-xl bg-lagoon-50 px-3 py-2 text-xs font-medium text-lagoon-700">
-                  ✓ Aucune anomalie détectée sur le profil {meta.label}. Testez vos scénarios dans la fenêtre à droite.
+                <p className="flex items-center gap-1.5 rounded-xl bg-lagoon-50 px-3 py-2 text-xs font-medium text-lagoon-700">
+                  <Icon name="check" className="h-3.5 w-3.5 shrink-0" />
+                  <span>Aucune anomalie détectée sur le profil {meta.label}. Testez vos scénarios dans la fenêtre à droite.</span>
                 </p>
               ) : (
                 <div className="space-y-1.5">
@@ -538,7 +549,10 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
           {/* BLOC 1 : Comportement global */}
           <section className="space-y-3 rounded-2xl border border-mist-200 bg-white p-4 shadow-card">
             <div>
-              <h3 className="text-sm font-bold text-ink">1. Comportement pour « {meta.emoji} {meta.label} »</h3>
+              <h3 className="flex items-center gap-2 text-sm font-bold text-ink">
+                <Icon name={meta.icon} className="h-4 w-4 text-lagoon-600" />
+                <span>1. Comportement pour « {meta.label} »</span>
+              </h3>
               <p className="text-xs text-ink-500">{meta.description}</p>
             </div>
             <div className="grid gap-2 sm:grid-cols-2">
@@ -552,7 +566,10 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                     : 'border-mist-200 bg-white hover:bg-mist-50'
                 )}
               >
-                <p className="text-xs font-bold text-ink">🤖 Lumi répond d’abord</p>
+                <p className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <Icon name="bot" className="h-3.5 w-3.5 text-lagoon-600" />
+                  <span>Lumi répond d’abord</span>
+                </p>
                 <p className="mt-0.5 text-2xs text-ink-500">
                   Applique les règles contextuelles + pioche dans les articles autorisés, puis transfère si besoin.
                 </p>
@@ -567,7 +584,10 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                     : 'border-mist-200 bg-white hover:bg-mist-50'
                 )}
               >
-                <p className="text-xs font-bold text-ink">⚡ Transfert direct à un agent</p>
+                <p className="flex items-center gap-1.5 text-xs font-bold text-ink">
+                  <Icon name="bolt" className="h-3.5 w-3.5 text-sun-600" />
+                  <span>Transfert direct à un agent</span>
+                </p>
                 <p className="mt-0.5 text-2xs text-ink-500">
                   Zéro réponse IA : escalade immédiate vers un conseiller dès le premier message.
                 </p>
@@ -659,8 +679,9 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
 
             {/* Informations à demander automatiquement par le bot (alimente le panneau Contexte & la relance e-mail) */}
             <div className="space-y-1.5 border-t border-mist-100 pt-2.5">
-              <p className="text-2xs font-semibold text-ink-600">
-                📋 Informations à demander automatiquement si absentes (alimente le Contexte &amp; la relance e-mail)
+              <p className="flex items-center gap-1.5 text-2xs font-semibold text-ink-600">
+                <Icon name="clipboard" className="h-3.5 w-3.5 text-lagoon-600" />
+                <span>Informations à demander automatiquement si absentes (alimente le Contexte &amp; la relance e-mail)</span>
               </p>
               <div className="flex flex-wrap gap-1.5">
                 {(Object.keys(COLLECT_FIELD_META) as CollectFieldKey[]).map((fk) => {
@@ -676,15 +697,15 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                         updateProfile({ collectFields: next });
                       }}
                       className={cn(
-                        'inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[11px] font-medium transition',
+                        'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition',
                         active
                           ? 'border-lagoon-500 bg-lagoon-50 text-lagoon-700'
                           : 'border-mist-200 bg-mist-50/70 text-ink-600 hover:bg-mist-100'
                       )}
                     >
-                      <span>{fm.emoji}</span>
+                      <Icon name={fm.icon} className="h-3 w-3" />
                       <span>{fm.label}</span>
-                      {active && <span>✓</span>}
+                      {active && <Icon name="check" className="h-3 w-3" />}
                     </button>
                   );
                 })}
@@ -730,7 +751,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                         : 'border-mist-300 bg-mist-50 text-ink-600 hover:bg-mist-100'
                     )}
                   >
-                    <span>{checked ? '✓' : '+'}</span>
+                    <Icon name={checked ? 'check' : 'plus'} className="h-3 w-3" />
                     <span>{opt.label}</span>
                     <span className={cn('text-[10px]', checked ? 'text-white/80' : 'text-ink-400')}>
                       ({articlesByAudience[opt.key] ?? 0})
@@ -1035,10 +1056,10 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
                           }
                           className="h-8 rounded-lg border border-mist-300 bg-white px-2 text-xs font-medium text-ink"
                         >
-                          <option value="transfer_human">⚡ Transférer à un conseiller</option>
-                          <option value="trigger_media_test">🎙️ Ouvrir le Test Micro &amp; Caméra</option>
-                          <option value="trigger_speed_test">📶 Lancer le Test de débit</option>
-                          <option value="reply_fixed">💬 Envoyer une réponse fixe</option>
+                          <option value="transfer_human">Transférer à un conseiller</option>
+                          <option value="trigger_media_test">Ouvrir le Test Micro &amp; Caméra</option>
+                          <option value="trigger_speed_test">Lancer le Test de débit</option>
+                          <option value="reply_fixed">Envoyer une réponse fixe</option>
                         </select>
 
                         <input
@@ -1283,7 +1304,7 @@ export function ProfileStudio({ onDirtyChange }: { onDirtyChange?: (dirty: boole
             <button
               type="submit"
               disabled={!simInput.trim() || simBusy}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-600 text-white hover:bg-lagoon-500 disabled:opacity-40"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-600 text-white hover:bg-lagoon-700 disabled:opacity-40"
               aria-label="Tester"
             >
               <Icon name="send" className="h-4 w-4" />

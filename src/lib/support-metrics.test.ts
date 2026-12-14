@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {
   agentPerformance,
+  aggregateBreakdownByKey,
   averageDuration,
   calendarWindows,
   compare,
@@ -12,10 +13,13 @@ import {
   summarizeBotVotes,
   startOfParisDay,
   summarizeCsat,
+  summarizeWorkflowExecutions,
   unansweredEscalations,
   withoutHumanCount,
   type AgentMsgRow,
-  type ConvRow
+  type ConvRow,
+  type ScopedMetricItem,
+  type WorkflowExecRow
 } from './support-metrics.ts';
 
 console.log('--- Test indicateurs de pilotage (support-metrics) ---');
@@ -149,5 +153,30 @@ for (const n of [7, 30, 90]) {
 // Une fenêtre qui enjambe le changement d'heure d'octobre garde 7 points.
 assert.equal(dailySeries([], calendarWindows(7, new Date('2026-10-28T09:00:00Z')).current).length, 7);
 console.log('✓ « N derniers jours » = N jours calendaires, changement d’heure compris');
+
+// 11. Performance des workflows & agrégation additive multi-marques / multi-bots.
+const execs: WorkflowExecRow[] = [
+  { workflow_id: 'wf1', workflow_name: 'Remboursement', workflow_kind: 'linear', bot_id: 'b1', brand_id: 'm1', outcome: 'resolved', actions_count: 2, executed_at: at('2026-11-02T10:00:00Z') },
+  { workflow_id: 'wf1', workflow_name: 'Remboursement', workflow_kind: 'linear', bot_id: 'b2', brand_id: 'm2', outcome: 'error', actions_count: 1, executed_at: at('2026-11-03T11:00:00Z') },
+  { workflow_id: 'wf2', workflow_name: 'Triage SAV', workflow_kind: 'visual', bot_id: 'b1', brand_id: 'm1', outcome: 'escalated', actions_count: 3, executed_at: at('2026-11-04T12:00:00Z') }
+];
+const wfSummary = summarizeWorkflowExecutions(execs, w);
+assert.equal(wfSummary.total, 3);
+assert.equal(wfSummary.succeeded, 2);
+assert.equal(wfSummary.failed, 1);
+assert.equal(wfSummary.byWorkflow.length, 2);
+assert.equal(wfSummary.byWorkflow[0].successRate, 50);
+
+const items: ScopedMetricItem[] = [
+  { id: 'c1', brandId: 'm1', botId: 'b1', escalatedAt: null, resolvedAt: at('2026-11-02T12:00:00Z'), messagesCount: 6, workflowTriggers: 2 },
+  { id: 'c2', brandId: 'm1', botId: 'b1b', escalatedAt: at('2026-11-03T10:00:00Z'), resolvedAt: null, messagesCount: 4, workflowTriggers: 0 },
+  { id: 'c3', brandId: 'm2', botId: 'b2', escalatedAt: null, resolvedAt: at('2026-11-04T10:00:00Z'), messagesCount: 5, workflowTriggers: 1 }
+];
+const byBrand = aggregateBreakdownByKey(items, (x) => x.brandId);
+const totalFromBrands = byBrand.reduce((s, r) => s + r.conversations, 0);
+assert.equal(totalFromBrands, 3);
+const m1Bots = aggregateBreakdownByKey(items.filter((x) => x.brandId === 'm1'), (x) => x.botId);
+assert.equal(m1Bots.reduce((s, r) => s + r.messages, 0), byBrand.find((r) => r.key === 'm1')?.messages);
+console.log('✓ Workflows et agrégation additive 3 niveaux');
 
 console.log('Tous les tests d’indicateurs passent avec succès.');

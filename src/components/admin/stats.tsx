@@ -1,12 +1,20 @@
 'use client';
 
-/** Statistiques avancées : volumes, intentions de contact classées par mots-clés, exports CSV/JSON. */
+/**
+ * Statistiques avancées à 3 niveaux :
+ * - Vue globale (toutes marques / tous bots)
+ * - Vue par marque (consolidée sur les bots de la marque)
+ * - Vue par bot (détaillée sur un assistant)
+ */
 
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import { cn } from '@/lib/utils';
 import { Card, SectionHeader } from './parts';
 import { Badge, Button, Notice } from '@/components/ui';
 import { Icon } from '@/components/icons';
+import { AnalyticsScopeBar, type AnalyticsBrandOption } from './analytics-scope-bar';
+import type { WorkflowExecutionSummary } from '@/lib/support-metrics';
 
 interface IntentStat {
   id: string;
@@ -22,20 +30,57 @@ interface IntentStat {
   botResolutionRate: number;
 }
 
+interface BreakdownRow {
+  id: string;
+  kind: 'brand' | 'bot' | 'site';
+  name: string;
+  subtitle?: string;
+  color?: string;
+  botsCount?: number;
+  conversations: number;
+  messages: number;
+  resolved: number;
+  unresolved: number;
+  escalated: number;
+  botOnly: number;
+  resolutionRate: number | null;
+  botAutonomyRate: number | null;
+  workflowTriggers: number;
+}
+
 interface StatsPayload {
+  level?: 'global' | 'brand' | 'bot';
+  scope?: { brandId: string | null; botId: string | null };
   range: { days: number; from: string; to: string };
   totals: {
     conversations: number;
     bot_only: number;
     escalated: number;
     resolved: number;
+    unresolved?: number;
+    resolution_rate?: number | null;
+    bot_autonomy_rate?: number | null;
+    messages_total?: number;
+    messages_visitor?: number;
+    messages_bot?: number;
+    messages_agent?: number;
+    workflow_triggers?: number;
     feedback_up: number;
     feedback_down: number;
   };
   previous: { conversations: number; escalated: number };
-  daily: { date: string; count: number }[];
+  daily: {
+    date: string;
+    count: number;
+    resolved?: number;
+    escalated?: number;
+    messages?: number;
+    workflow_triggers?: number;
+  }[];
   intents?: IntentStat[];
   topTags?: Array<{ tag: string; count: number; percentage: number }>;
+  workflows?: WorkflowExecutionSummary;
+  breakdown?: BreakdownRow[];
   calls?: {
     total: number;
     answered: number;
@@ -160,18 +205,32 @@ function SplitBar({
   );
 }
 
-function DailyBarChart({ daily }: { daily: { date: string; count: number }[] }) {
+function DailyBarChart({
+  title,
+  daily,
+  accessor,
+  unitLabel,
+  barColor = 'bg-lagoon-500',
+  hoverColor = 'bg-lagoon-600'
+}: {
+  title: string;
+  daily: StatsPayload['daily'];
+  accessor: (d: StatsPayload['daily'][number]) => number;
+  unitLabel: string;
+  barColor?: string;
+  hoverColor?: string;
+}) {
   const [hover, setHover] = useState<number | null>(null);
-  const max = Math.max(1, ...daily.map((d) => d.count));
+  const max = Math.max(1, ...daily.map(accessor));
 
   return (
     <Card className="p-4">
       <div className="flex items-center justify-between">
-        <p className="text-xs font-medium text-ink-500">Volume quotidien de conversations</p>
-        {hover !== null && (
+        <p className="text-xs font-medium text-ink-500">{title}</p>
+        {hover !== null && daily[hover] && (
           <p className="text-xs font-semibold text-ink">
             {new Date(daily[hover].date).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} ·{' '}
-            {daily[hover].count} conversation{daily[hover].count > 1 ? 's' : ''}
+            {accessor(daily[hover])} {unitLabel}
           </p>
         )}
       </div>
@@ -186,9 +245,9 @@ function DailyBarChart({ daily }: { daily: { date: string; count: number }[] }) 
             <div
               className={cn(
                 'w-full rounded-t transition-colors',
-                hover === i ? 'bg-lagoon-600' : 'bg-lagoon-500'
+                hover === i ? hoverColor : barColor
               )}
-              style={{ height: `${Math.max(4, (d.count / max) * 100)}%` }}
+              style={{ height: `${Math.max(4, (accessor(d) / max) * 100)}%` }}
             />
           </div>
         ))}
@@ -198,19 +257,45 @@ function DailyBarChart({ daily }: { daily: { date: string; count: number }[] }) 
 }
 
 export function StatsPanel() {
+  const searchParams = useSearchParams();
   const [days, setDays] = useState<(typeof RANGES)[number]['days']>(30);
+  const [brands, setBrands] = useState<AnalyticsBrandOption[]>([]);
+  const [brandId, setBrandId] = useState<string | null>(() => searchParams?.get('brandId') || null);
+  const [botId, setBotId] = useState<string | null>(() => searchParams?.get('botId') || null);
   const [stats, setStats] = useState<StatsPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [briefing, setBriefing] = useState<any>(null);
   const [briefingBusy, setBriefingBusy] = useState(false);
-  // Sans synthèse, on dit pourquoi : jamais de texte de remplacement présenté
-  // comme une analyse.
   const [briefingNote, setBriefingNote] = useState<string | null>(null);
 
-  const loadBriefing = useCallback(async () => {
+  useEffect(() => {
+    fetch('/api/admin/brands', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { brands: [] }))
+      .then((j) => {
+        setBrands(
+          (j.brands ?? []).map((b: any) => ({
+            id: b.id,
+            name: b.name,
+            primary_color: b.primary_color || '#0B7A6E',
+            bots: b.bots ?? []
+          }))
+        );
+      })
+      .catch(() => {});
+  }, []);
+
+  const buildScopeQuery = useCallback((bId: string | null, btId: string | null) => {
+    const p = new URLSearchParams();
+    if (btId) p.set('botId', btId);
+    else if (bId) p.set('brandId', bId);
+    return p.toString();
+  }, []);
+
+  const loadBriefing = useCallback(async (bId: string | null, btId: string | null) => {
     setBriefingBusy(true);
     try {
-      const res = await fetch('/api/admin/stats/ai-briefing', { cache: 'no-store' });
+      const sq = buildScopeQuery(bId, btId);
+      const res = await fetch(`/api/admin/stats/ai-briefing${sq ? `?${sq}` : ''}`, { cache: 'no-store' });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setBriefing(null);
@@ -219,7 +304,7 @@ export function StatsPanel() {
         setBriefing(null);
         setBriefingNote(
           j.reason === 'insufficient_data'
-            ? `Pas encore assez de conversations pour une synthèse utile (${j.total} sur ${j.minimum} minimum, 30 derniers jours).`
+            ? `Pas encore assez de conversations dans ce périmètre pour une synthèse utile (${j.total} sur ${j.minimum} minimum, 30 derniers jours).`
             : 'Aucune synthèse disponible.'
         );
       } else {
@@ -232,11 +317,14 @@ export function StatsPanel() {
     } finally {
       setBriefingBusy(false);
     }
-  }, []);
+  }, [buildScopeQuery]);
 
-  const load = useCallback(async (d: number) => {
+  const load = useCallback(async (d: number, bId: string | null, btId: string | null) => {
     setLoading(true);
-    const res = await fetch(`/api/admin/stats?days=${d}`, { cache: 'no-store' });
+    const p = new URLSearchParams({ days: String(d) });
+    if (btId) p.set('botId', btId);
+    else if (bId) p.set('brandId', bId);
+    const res = await fetch(`/api/admin/stats?${p.toString()}`, { cache: 'no-store' });
     if (res.ok) {
       const j = await res.json();
       setStats(j);
@@ -245,12 +333,15 @@ export function StatsPanel() {
   }, []);
 
   useEffect(() => {
-    load(days);
-    loadBriefing();
-  }, [days, load, loadBriefing]);
+    load(days, brandId, botId);
+    loadBriefing(brandId, botId);
+  }, [days, brandId, botId, load, loadBriefing]);
 
   function triggerExport(format: 'csv' | 'json') {
-    const url = `/api/admin/stats/export?days=${days}&format=${format}`;
+    const p = new URLSearchParams({ days: String(days), format });
+    if (botId) p.set('botId', botId);
+    else if (brandId) p.set('brandId', brandId);
+    const url = `/api/admin/stats/export?${p.toString()}`;
     const link = document.createElement('a');
     link.href = url;
     link.download = `luminae-stats-${days}j.${format}`;
@@ -267,21 +358,22 @@ export function StatsPanel() {
     return <Notice kind="error">Impossible de charger les statistiques.</Notice>;
   }
 
-  const { totals, previous, daily, intents = [] } = stats;
+  const { totals, previous, daily, intents = [], breakdown = [], workflows } = stats;
   const totalFeedback = totals.feedback_up + totals.feedback_down;
-  const botResolutionRate = pct(totals.bot_only, totals.conversations);
+  const unresolvedCount = totals.unresolved ?? Math.max(0, totals.conversations - totals.resolved);
+  const resolutionRate = totals.resolution_rate ?? pct(totals.resolved, totals.conversations);
+  const botAutonomyRate = totals.bot_autonomy_rate ?? pct(totals.bot_only, totals.conversations);
+  const level = stats.level ?? 'global';
 
   return (
     <div className="space-y-6">
-      {/* En-tête avec sélecteur de période et boutons d'export */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <SectionHeader
           title="Tableau de Bord & Statistiques"
-          description="Analysez les volumes d'activité, la performance de l'assistant Lumi et les causes de contact des visiteurs."
+          description="Analysez les performances au niveau global, consolidées par marque ou détaillées par assistant."
         />
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Sélecteur de période */}
           <div className="inline-flex rounded-lg border border-mist-300 bg-white p-0.5 shadow-card">
             {RANGES.map((r) => {
               const active = days === r.days;
@@ -301,7 +393,6 @@ export function StatsPanel() {
             })}
           </div>
 
-          {/* Boutons d'export */}
           <div className="flex items-center gap-1.5">
             <Button
               type="button"
@@ -325,7 +416,18 @@ export function StatsPanel() {
         </div>
       </div>
 
-      {/* Synthèse rédigée par l'IA à partir des seuls indicateurs mesurés */}
+      {/* Sélecteur 3 niveaux */}
+      <AnalyticsScopeBar
+        brands={brands}
+        brandId={brandId}
+        botId={botId}
+        onChange={({ brandId: nextB, botId: nextBt }) => {
+          setBrandId(nextB);
+          setBotId(nextBt);
+        }}
+      />
+
+      {/* Synthèse IA */}
       <Card className="animate-fade-in space-y-3.5 p-5">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-mist-200 pb-3">
           <div className="flex items-center gap-2.5">
@@ -338,12 +440,12 @@ export function StatsPanel() {
                 <Badge tone="success">{briefing?.period || '30 derniers jours'}</Badge>
               </div>
               <p className="text-xs text-ink-500">
-                {briefing?.headline || 'Synthèse rédigée par l’IA à partir des seuls indicateurs mesurés.'}
+                {briefing?.headline || 'Synthèse rédigée par l’IA à partir des seuls indicateurs mesurés dans le périmètre actif.'}
               </p>
             </div>
           </div>
 
-          <Button type="button" size="sm" onClick={loadBriefing} loading={briefingBusy}>
+          <Button type="button" size="sm" onClick={() => loadBriefing(brandId, botId)} loading={briefingBusy}>
             {!briefingBusy && <Icon name="refresh" className="h-3.5 w-3.5" />}
             <span>{briefingBusy ? 'Analyse…' : 'Régénérer la synthèse'}</span>
           </Button>
@@ -351,7 +453,6 @@ export function StatsPanel() {
 
         {briefing ? (
           <div className="grid gap-4 pt-1 text-xs sm:grid-cols-2 lg:grid-cols-3">
-            {/* Faits Marquants */}
             <div className="space-y-2 rounded-lg border border-mist-200 bg-mist-50 p-3.5">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-lagoon-700">
                 <Icon name="star" className="h-3.5 w-3.5" />
@@ -364,7 +465,6 @@ export function StatsPanel() {
               </ul>
             </div>
 
-            {/* Motifs Majeurs */}
             <div className="space-y-2 rounded-lg border border-mist-200 bg-mist-50 p-3.5">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-sun-700">
                 <Icon name="search" className="h-3.5 w-3.5" />
@@ -377,7 +477,6 @@ export function StatsPanel() {
               </ul>
             </div>
 
-            {/* Actions Recommandées */}
             <div className="space-y-2 rounded-lg border border-lagoon-200/80 bg-lagoon-50 p-3.5 sm:col-span-2 lg:col-span-1">
               <span className="flex items-center gap-1.5 text-xs font-semibold text-lagoon-700">
                 <Icon name="arrow-right" className="h-3.5 w-3.5" />
@@ -397,7 +496,7 @@ export function StatsPanel() {
         )}
       </Card>
 
-      {/* Cartes KPI Principales */}
+      {/* KPI Principales (conversations, messages, résolution, workflows) */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatTile
           label="Total conversations"
@@ -409,27 +508,233 @@ export function StatsPanel() {
           subtext={`vs période précédente (${previous.conversations})`}
         />
         <StatTile
-          label="Sans escalade vers un conseiller"
-          value={totals.conversations > 0 ? `${botResolutionRate} %` : '—'}
-          subtext={`${totals.bot_only} conversations jamais escaladées (abandons compris)`}
+          label="Messages échangés"
+          value={(totals.messages_total ?? 0).toLocaleString('fr-FR')}
+          subtext={`${totals.messages_visitor ?? 0} visiteur · ${totals.messages_bot ?? 0} bot · ${totals.messages_agent ?? 0} conseiller`}
         />
         <StatTile
-          label="Escaladées à un Conseiller"
-          value={totals.escalated.toLocaleString('fr-FR')}
-          trend={{
-            ...delta(totals.escalated, previous.escalated),
-            goodDirection: 'down'
-          }}
-          subtext={`${pct(totals.escalated, totals.conversations)} % du volume total`}
+          label="Taux de résolution"
+          value={totals.conversations > 0 ? `${resolutionRate} %` : '—'}
+          subtext={`${totals.resolved} résolues · ${unresolvedCount} non résolues`}
         />
         <StatTile
-          label="Avis positifs sur le bot"
-          value={totalFeedback > 0 ? `${pct(totals.feedback_up, totalFeedback)} %` : '—'}
-          subtext={`${totals.feedback_up} avis positifs sur ${totalFeedback} votes (hors note CSAT)`}
+          label="Workflows déclenchés"
+          value={(totals.workflow_triggers ?? workflows?.total ?? 0).toLocaleString('fr-FR')}
+          subtext={
+            workflows && workflows.total > 0
+              ? `${workflows.succeeded} réussis · ${workflows.failed} erreur${workflows.failed > 1 ? 's' : ''}`
+              : `${botAutonomyRate} % sans escalade · ${totalFeedback > 0 ? `${pct(totals.feedback_up, totalFeedback)} % avis +` : 'aucun vote'}`
+          }
         />
       </div>
 
-      {/* ── SECTION NOUVELLE : Analyse des Intentions de Contact IA ──────────── */}
+      {/* Ventilation hiérarchique cliquable */}
+      {breakdown.length > 0 && (
+        <Card className="overflow-hidden p-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-mist-200 px-4 py-3">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">
+                {level === 'global'
+                  ? 'Comparatif consolidé par marque'
+                  : level === 'brand'
+                    ? 'Performance détaillée par assistant'
+                    : 'Points d’entrée / Sites du bot'}
+              </h2>
+              <p className="text-2xs text-ink-500">
+                {level !== 'bot'
+                  ? 'Cliquez sur une ligne pour descendre au niveau détaillé.'
+                  : 'Origines des conversations pour cet assistant.'}
+              </p>
+            </div>
+            <Badge tone="neutral">{breakdown.length} élément{breakdown.length > 1 ? 's' : ''}</Badge>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-mist-200 bg-mist-50 font-semibold text-ink-500">
+                <tr>
+                  <th className="px-4 py-2.5">
+                    {level === 'global' ? 'Marque' : level === 'brand' ? 'Assistant' : 'Site / Point d’entrée'}
+                  </th>
+                  <th className="px-3 py-2.5 text-right">Conversations</th>
+                  <th className="px-3 py-2.5 text-right">Messages</th>
+                  <th className="px-3 py-2.5 text-right">Résolues / Non rés.</th>
+                  <th className="px-3 py-2.5 text-right">Autonomie bot</th>
+                  <th className="px-4 py-2.5 text-right">Workflows</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-mist-200">
+                {breakdown.map((row) => {
+                  const clickable = row.kind === 'brand' || row.kind === 'bot';
+                  return (
+                    <tr
+                      key={row.id}
+                      onClick={() => {
+                        if (row.kind === 'brand') {
+                          setBrandId(row.id);
+                          setBotId(null);
+                        } else if (row.kind === 'bot') {
+                          setBotId(row.id);
+                        }
+                      }}
+                      className={cn('transition-colors', clickable && 'cursor-pointer hover:bg-mist-50')}
+                    >
+                      <td className="px-4 py-2.5 font-medium text-ink">
+                        <div className="flex items-center gap-2">
+                          {row.color && (
+                            <span
+                              className="h-2.5 w-2.5 shrink-0 rounded-full"
+                              style={{ backgroundColor: row.color }}
+                            />
+                          )}
+                          <span>{row.name}</span>
+                          {row.botsCount !== undefined && (
+                            <Badge tone="neutral">{row.botsCount} bot{row.botsCount > 1 ? 's' : ''}</Badge>
+                          )}
+                          {row.subtitle && <span className="text-2xs text-ink-400">{row.subtitle}</span>}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2.5 text-right font-semibold tabular-nums">{row.conversations}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-ink-600">{row.messages}</td>
+                      <td className="px-3 py-2.5 text-right tabular-nums">
+                        <span className="font-semibold text-lagoon-700">{row.resolved}</span>
+                        <span className="text-ink-400"> / {row.unresolved}</span>
+                        {row.resolutionRate !== null && (
+                          <span className="ml-1 text-2xs text-ink-500">({row.resolutionRate} %)</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2.5 text-right tabular-nums text-ink-700">
+                        {row.botAutonomyRate !== null ? `${row.botAutonomyRate} %` : '—'}
+                      </td>
+                      <td className="px-4 py-2.5 text-right tabular-nums text-ink-700">{row.workflowTriggers}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </Card>
+      )}
+
+      {/* Répartitions Résolues & Bot vs Conseiller */}
+      <div className="grid gap-4 md:grid-cols-2">
+        <SplitBar
+          title="Conversations résolues vs non résolues"
+          segments={[
+            {
+              label: 'Résolues',
+              value: totals.resolved,
+              colorClass: 'bg-lagoon-600',
+              textClass: 'text-lagoon-700'
+            },
+            {
+              label: 'Non résolues',
+              value: unresolvedCount,
+              colorClass: 'bg-sun-500',
+              textClass: 'text-sun-700'
+            }
+          ]}
+        />
+        <SplitBar
+          title="Répartition Traitement Bot vs Conseiller Humain"
+          segments={[
+            {
+              label: 'Sans escalade (Bot seul)',
+              value: totals.bot_only,
+              colorClass: 'bg-aurora-500',
+              textClass: 'text-aurora-600'
+            },
+            {
+              label: 'Relayé par Conseiller',
+              value: totals.escalated,
+              colorClass: 'bg-lagoon-600',
+              textClass: 'text-lagoon-700'
+            }
+          ]}
+        />
+      </div>
+
+      {/* Graphiques d'évolution dans le temps */}
+      <div className="grid gap-4 lg:grid-cols-2">
+        <DailyBarChart
+          title="Évolution quotidienne des conversations"
+          daily={daily}
+          accessor={(d) => d.count}
+          unitLabel="conversation(s)"
+        />
+        <DailyBarChart
+          title="Évolution des déclenchements de workflows"
+          daily={daily}
+          accessor={(d) => d.workflow_triggers ?? 0}
+          unitLabel="déclenchement(s)"
+          barColor="bg-aurora-500"
+          hoverColor="bg-aurora-600"
+        />
+      </div>
+
+      {/* Performance des Workflows */}
+      <Card className="space-y-3 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Performance des workflows</h3>
+            <p className="text-xs text-ink-500">
+              Volume de déclenchements, taux de succès d’exécution et dernière activation dans le périmètre sélectionné.
+            </p>
+          </div>
+          <Badge tone={workflows && workflows.total > 0 ? 'success' : 'neutral'}>
+            {workflows?.total ?? 0} exécution{(workflows?.total ?? 0) > 1 ? 's' : ''}
+          </Badge>
+        </div>
+
+        {!workflows || workflows.byWorkflow.length === 0 ? (
+          <p className="rounded-lg border border-dashed border-mist-300 bg-mist-50 px-4 py-3 text-xs text-ink-500">
+            Aucun workflow déclenché sur cette période dans ce périmètre.
+          </p>
+        ) : (
+          <div className="overflow-x-auto rounded-xl border border-mist-200">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-mist-200 bg-mist-50 text-2xs uppercase text-ink-500">
+                <tr>
+                  <th className="px-3 py-2">Workflow</th>
+                  <th className="px-3 py-2">Type</th>
+                  <th className="px-3 py-2 text-right">Déclenchements</th>
+                  <th className="px-3 py-2 text-right">Succès</th>
+                  <th className="px-3 py-2 text-right">Résolues / Escal.</th>
+                  <th className="px-3 py-2 text-right">Dernière exécution</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-mist-100">
+                {workflows.byWorkflow.map((w, i) => (
+                  <tr key={w.workflowId ?? `${w.name}-${i}`} className="hover:bg-mist-50">
+                    <td className="px-3 py-2 font-semibold text-ink">{w.name}</td>
+                    <td className="px-3 py-2 text-ink-500">{w.kind === 'visual' ? 'Visuel' : 'Règle'}</td>
+                    <td className="px-3 py-2 text-right font-semibold tabular-nums">{w.count}</td>
+                    <td className="px-3 py-2 text-right tabular-nums">
+                      <span className={cn('font-semibold', (w.successRate ?? 100) >= 90 ? 'text-lagoon-700' : 'text-coral-600')}>
+                        {w.successRate !== null ? `${w.successRate} %` : '—'}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-ink-600">
+                      {w.resolvedCount} / {w.escalatedCount}
+                    </td>
+                    <td className="px-3 py-2 text-right tabular-nums text-ink-500">
+                      {w.lastExecutedAt
+                        ? new Date(w.lastExecutedAt).toLocaleString('fr-FR', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            hour: '2-digit',
+                            minute: '2-digit'
+                          })
+                        : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+
+      {/* Intentions de contact */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div>
@@ -438,48 +743,11 @@ export function StatsPanel() {
               <span>Intentions et causes de contact (classement par mots-clés)</span>
             </h2>
             <p className="text-xs text-ink-500">
-              Répartition des motifs de sollicitation, classés automatiquement par mots-clés sur {totals.conversations} conversations.
+              Répartition des motifs de sollicitation sur {totals.conversations} conversations.
             </p>
           </div>
         </div>
 
-        {/* Barre de répartition proportionnelle des motifs */}
-        <Card className="p-4">
-          <p className="mb-2 text-xs font-medium text-ink-500">Répartition proportionnelle des causes de contact</p>
-          <div className="flex h-3 w-full overflow-hidden rounded-full bg-mist-200">
-            {intents.map((it, idx) => (
-              <div
-                key={it.id}
-                className={cn(it.colorClass, idx > 0 && 'ml-0.5')}
-                style={{ width: `${Math.max(1, it.percentage)}%` }}
-                title={`${it.label} : ${it.count} conversations (${it.percentage} %)`}
-              />
-            ))}
-          </div>
-
-          <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-            {intents.map((it) => (
-              <div
-                key={it.id}
-                className="flex items-center justify-between rounded-lg border border-mist-200 bg-mist-50 p-2.5 transition-colors hover:bg-mist-100"
-              >
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="text-base">{it.icon}</span>
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-ink">{it.label}</p>
-                    <p className="text-2xs text-ink-500">{it.category}</p>
-                  </div>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="text-xs font-semibold text-ink">{it.percentage} %</span>
-                  <p className="text-2xs text-ink-500">{it.count} conv.</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </Card>
-
-        {/* Tableau détaillé des intentions */}
         <Card className="overflow-hidden p-0">
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -487,7 +755,7 @@ export function StatsPanel() {
                 <tr>
                   <th className="px-4 py-3">Motif de Contact</th>
                   <th className="px-4 py-3">Volume & Part</th>
-                  <th className="px-4 py-3">Résolution Bot Lumi</th>
+                  <th className="px-4 py-3">Autonomie Bot</th>
                   <th className="px-4 py-3">Escalade Conseiller</th>
                 </tr>
               </thead>
@@ -508,7 +776,7 @@ export function StatsPanel() {
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2">
                         <span className="w-10 font-semibold text-ink">{it.percentage} %</span>
-                        <div className="h-1.5 w-16 rounded-full bg-mist-200 overflow-hidden">
+                        <div className="h-1.5 w-16 overflow-hidden rounded-full bg-mist-200">
                           <div className={cn('h-full', it.colorClass)} style={{ width: `${it.percentage}%` }} />
                         </div>
                         <span className="text-2xs text-ink-500">({it.count})</span>
@@ -530,45 +798,7 @@ export function StatsPanel() {
         </Card>
       </div>
 
-      {/* Graphiques Complémentaires */}
-      <div className="grid gap-4 md:grid-cols-2">
-        <SplitBar
-          title="Répartition Traitement Bot vs Conseiller Humain"
-          segments={[
-            {
-              label: 'Sans escalade (Lumi seul)',
-              value: totals.bot_only,
-              colorClass: 'bg-aurora-500',
-              textClass: 'text-aurora-600'
-            },
-            {
-              label: 'Relayé par Conseiller',
-              value: totals.escalated,
-              colorClass: 'bg-lagoon-600',
-              textClass: 'text-lagoon-700'
-            }
-          ]}
-        />
-        <SplitBar
-          title="Évaluations Visiteurs (Satisfaction)"
-          segments={[
-            {
-              label: 'Utile',
-              value: totals.feedback_up,
-              colorClass: 'bg-lagoon-600',
-              textClass: 'text-lagoon-700'
-            },
-            {
-              label: 'Non utile',
-              value: totals.feedback_down,
-              colorClass: 'bg-coral-500',
-              textClass: 'text-coral-600'
-            }
-          ]}
-        />
-      </div>
-
-      {/* Top causes support (Tags manuels + auto-tagging IA) */}
+      {/* Top tags */}
       {stats.topTags && stats.topTags.length > 0 && (
         <Card className="space-y-3">
           <div>
@@ -592,16 +822,13 @@ export function StatsPanel() {
         </Card>
       )}
 
-      {/* Volume quotidien */}
-      <DailyBarChart daily={daily} />
-
-      {/* Hotline & Appels téléphoniques */}
+      {/* Hotline & Appels */}
       <Card className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
-            <h3 className="text-sm font-semibold text-ink">📞 Hotline &amp; Appels téléphoniques</h3>
+            <h3 className="text-sm font-semibold text-ink">Hotline &amp; Appels téléphoniques</h3>
             <p className="text-xs text-ink-500">
-              Volume d’appels, taux de décroché, durée moyenne et répartition par conseiller (connecteur Hotline + WebRTC).
+              Volume d’appels, taux de décroché, durée moyenne et répartition par conseiller.
             </p>
           </div>
           <Badge tone={stats.calls && stats.calls.total > 0 ? 'success' : 'neutral'}>
@@ -611,9 +838,7 @@ export function StatsPanel() {
 
         {!stats.calls || stats.calls.total === 0 ? (
           <div className="rounded-xl border border-dashed border-mist-300 bg-mist-50/60 p-4 text-xs text-ink-500">
-            Aucun appel téléphonique enregistré sur cette période. Connectez votre standard existant (Ringover, Quicktalk,
-            Aircall, OVH, Twilio, 3CX…) dans <strong className="text-ink">Intégrations &amp; Hotline</strong> pour suivre
-            ici vos appels, qui a répondu et les durées.
+            Aucun appel téléphonique enregistré sur cette période dans ce périmètre.
           </div>
         ) : (
           <div className="space-y-4">
@@ -648,29 +873,6 @@ export function StatsPanel() {
               </div>
             </div>
 
-            {/* Qui a répondu (par conseiller) */}
-            {stats.calls.byAgent.length > 0 && (
-              <div className="space-y-2">
-                <p className="text-xs font-semibold text-ink">Répartition par conseiller</p>
-                <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                  {stats.calls.byAgent.map((a) => (
-                    <div key={a.agentName} className="flex items-center justify-between rounded-xl border border-mist-200 bg-white px-3 py-2 text-xs">
-                      <div className="min-w-0">
-                        <p className="truncate font-semibold text-ink">{a.agentName}</p>
-                        <p className="text-2xs text-ink-500">
-                          Moy. {formatDuration(a.avgDurationSec)} · Total {formatDuration(a.totalDurationSec)}
-                        </p>
-                      </div>
-                      <span className="ml-2 shrink-0 rounded-full bg-lagoon-50 px-2.5 py-0.5 font-semibold tabular-nums text-lagoon-700">
-                        {a.count}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Journal des derniers appels */}
             {stats.calls.recent.length > 0 && (
               <div className="overflow-x-auto rounded-xl border border-mist-200">
                 <table className="w-full text-left text-xs">

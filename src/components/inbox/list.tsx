@@ -17,7 +17,7 @@
  */
 
 import { forwardRef } from 'react';
-import { Icon } from '@/components/icons';
+import { Icon, type IconName } from '@/components/icons';
 import { Skeleton } from '@/components/ui';
 import { cn, timeAgo } from '@/lib/utils';
 import { computeSlaStatus, formatTicketRef } from '@/lib/support-helpers';
@@ -25,11 +25,16 @@ import { normalizeProfileKey, PROFILE_META, type ProfileKey } from '@/lib/profil
 import type { ConversationPriority, ConversationStatus } from '@/lib/types';
 import { Avatar, StatusBadge, UnreadBadge } from './parts';
 
-export type ListTab = 'open' | 'resolved';
+export type ListTab = 'open' | 'snoozed' | 'resolved';
 export type FilterSegment = 'all' | 'mine' | 'waiting' | 'bot' | 'resolved';
 
 export interface ListItem {
   id: string;
+  brand_id?: string | null;
+  brand_name?: string | null;
+  brand_color?: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
   ticket_number?: number | null;
   status: ConversationStatus;
   priority?: ConversationPriority;
@@ -41,7 +46,13 @@ export interface ListItem {
   assigned_name: string | null;
   unread_count: number;
   updated_at: string;
-  last_message: { sender: string; content: string; created_at: string } | null;
+  last_message: {
+    sender: string;
+    agent_id?: string | null;
+    agent_name?: string | null;
+    content: string;
+    created_at: string;
+  } | null;
 }
 
 /* ── Recherche ─────────────────────────────────────────────────────────────── */
@@ -84,14 +95,21 @@ export const SearchField = forwardRef<HTMLInputElement, { value: string; onChang
 
 /* ── En cours / Résolues ───────────────────────────────────────────────────── */
 
-export function ListTabs({ tab, onChange }: { tab: ListTab; onChange: (t: ListTab) => void }) {
+export function ListTabs({
+  tab,
+  snoozedCount = 0,
+  onChange
+}: {
+  tab: ListTab;
+  snoozedCount?: number;
+  onChange: (t: ListTab) => void;
+}) {
   return (
-    // Groupe de boutons à état (aria-pressed) plutôt qu'un `tablist` : celui-ci
-    // promet une navigation aux flèches et des panneaux associés absents ici.
-    <div role="group" aria-label="État des conversations" className="grid grid-cols-2 gap-0.5 rounded-lg bg-mist-200/70 p-0.5">
+    <div role="group" aria-label="État des conversations" className="grid grid-cols-3 gap-0.5 rounded-lg bg-mist-200/70 p-0.5">
       {(
         [
-          ['open', 'En cours'],
+          ['open', 'À traiter'],
+          ['snoozed', 'En pause'],
           ['resolved', 'Résolues']
         ] as const
       ).map(([key, label]) => (
@@ -101,11 +119,21 @@ export function ListTabs({ tab, onChange }: { tab: ListTab; onChange: (t: ListTa
           aria-pressed={tab === key}
           onClick={() => onChange(key)}
           className={cn(
-            'h-8 rounded-md text-xs font-medium transition duration-150 ease-out-soft',
+            'flex h-8 items-center justify-center gap-1 rounded-md px-1 text-xs font-medium transition duration-150 ease-out-soft',
             tab === key ? 'bg-white text-ink shadow-card' : 'text-ink-500 hover:text-ink'
           )}
         >
-          {label}
+          <span className="truncate">{label}</span>
+          {key === 'snoozed' && snoozedCount > 0 && (
+            <span
+              className={cn(
+                'rounded-full px-1.5 py-0.2 text-[10px] font-semibold tabular-nums',
+                tab === key ? 'bg-sun-100 text-sun-700' : 'bg-sun-50 text-sun-700'
+              )}
+            >
+              {snoozedCount}
+            </span>
+          )}
         </button>
       ))}
     </div>
@@ -165,11 +193,11 @@ export function SegmentFilters({
 
 export type ProfileFilter = 'all' | Exclude<ProfileKey, 'visiteur'>;
 
-const PROFILE_FILTER_ITEMS: Array<{ key: ProfileFilter; label: string }> = [
+const PROFILE_FILTER_ITEMS: Array<{ key: ProfileFilter; label: string; icon?: IconName }> = [
   { key: 'all', label: 'Tous profils' },
-  { key: 'candidat', label: '🎓 Candidats' },
-  { key: 'intervenant', label: '🧑‍🏫 Interv.' },
-  { key: 'gestionnaire', label: '🛡️ Gestion.' }
+  { key: 'candidat', label: 'Candidats', icon: 'graduation' },
+  { key: 'intervenant', label: 'Interv.', icon: 'briefcase' },
+  { key: 'gestionnaire', label: 'Gestion.', icon: 'shield' }
 ];
 
 export function ProfileFilterPills({
@@ -190,12 +218,13 @@ export function ProfileFilterPills({
             aria-pressed={active}
             onClick={() => onChange(p.key)}
             className={cn(
-              'flex h-6 min-w-0 items-center justify-center rounded-md border px-1 text-[10px] font-medium transition',
+              'flex h-6 min-w-0 items-center justify-center gap-1 rounded-md border px-1 text-[10px] font-medium transition',
               active
                 ? 'border-lagoon-600 bg-lagoon-50 text-lagoon-700'
                 : 'border-mist-200 bg-mist-50/70 text-ink-600 hover:border-mist-300 hover:text-ink'
             )}
           >
+            {p.icon && <Icon name={p.icon} className="h-3 w-3 shrink-0" />}
             <span className="truncate">{p.label}</span>
           </button>
         );
@@ -307,6 +336,7 @@ function Checkbox({ checked, mixed }: { checked: boolean; mixed?: boolean }) {
 
 export function ConversationRow({
   item,
+  currentAgentId,
   active,
   checked,
   showCheckbox,
@@ -314,6 +344,7 @@ export function ConversationRow({
   onToggle
 }: {
   item: ListItem;
+  currentAgentId?: string;
   active: boolean;
   checked: boolean;
   /** Mode sélection explicite : la case est visible partout, toucher compris. */
@@ -334,23 +365,47 @@ export function ConversationRow({
       })
     : null;
   const isSnoozed = Boolean(item.snoozed_until && new Date(item.snoozed_until).getTime() > Date.now());
+  const lastSender = item.last_message?.sender ?? null;
+  const lastAgentFirstName = item.last_message?.agent_name ? item.last_message.agent_name.split(/\s+/)[0] : null;
+  const lastIsSelf = Boolean(currentAgentId && item.last_message?.agent_id && item.last_message.agent_id === currentAgentId);
   const prefix =
-    item.last_message?.sender === 'agent' ? 'Vous : ' : item.last_message?.sender === 'bot' ? 'Bot : ' : '';
+    lastSender === 'agent'
+      ? lastIsSelf
+        ? 'Vous : '
+        : lastAgentFirstName
+          ? `${lastAgentFirstName} : `
+          : 'Conseiller : '
+      : lastSender === 'bot'
+        ? 'Bot : '
+        : lastSender === 'visitor'
+          ? 'Client : '
+          : '';
+  const needsReply = item.status !== 'resolved' && !isSnoozed && lastSender === 'visitor';
 
   return (
-    <li className="group relative">
+    <li className="group relative mx-2">
       {/* Liseré de la conversation ouverte : seul accent fort de la liste. */}
       <span
         aria-hidden
         className={cn(
-          'absolute inset-y-1.5 left-0 w-[3px] rounded-r-full transition-all duration-200 ease-out-soft',
-          active ? 'bg-lagoon-600 shadow-[0_0_8px_rgba(14,140,125,0.45)]' : item.status === 'waiting' ? 'bg-sun-500/80' : 'bg-transparent'
+          'absolute inset-y-2 left-0 z-10 w-[3px] rounded-r-full transition-all duration-200 ease-out-soft',
+          active
+            ? 'bg-lagoon-600 shadow-[0_0_8px_rgba(14,140,125,0.45)]'
+            : needsReply
+              ? 'bg-coral-500'
+              : item.status === 'waiting'
+                ? 'bg-sun-500/80'
+                : 'bg-transparent'
         )}
       />
       <div
         className={cn(
-          'flex items-start gap-2 py-3 pl-3 pr-3 transition-colors duration-150',
-          checked ? 'bg-lagoon-50' : active ? 'bg-lagoon-50/60' : 'hover:bg-mist-50'
+          'flex items-start gap-2 rounded-xl border py-2.5 pl-3 pr-3 transition-all duration-150',
+          checked
+            ? 'border-lagoon-300 bg-lagoon-50 shadow-card'
+            : active
+              ? 'border-lagoon-300/80 bg-white shadow-card ring-1 ring-lagoon-500/20'
+              : 'border-mist-300/60 bg-white/80 hover:border-mist-300 hover:bg-white hover:shadow-card'
         )}
       >
         <button
@@ -387,10 +442,14 @@ export function ConversationRow({
             </span>
 
             <span className="mt-0.5 flex items-center gap-2">
-              <span className={cn('line-clamp-1 flex-1 text-xs', unread ? 'text-ink-700' : 'text-ink-500')}>
+              <span className={cn('line-clamp-1 flex-1 text-xs', unread || needsReply ? 'text-ink-700' : 'text-ink-500')}>
                 {item.last_message ? (
                   <>
-                    {prefix && <span className="text-ink-500">{prefix}</span>}
+                    {prefix && (
+                      <span className={cn(needsReply ? 'font-semibold text-ink' : 'text-ink-500')}>
+                        {prefix}
+                      </span>
+                    )}
                     {item.last_message.content}
                   </>
                 ) : (
@@ -402,14 +461,53 @@ export function ConversationRow({
 
             <span className="mt-2 flex min-w-0 flex-wrap items-center gap-1.5">
               <StatusBadge status={item.status} />
+              {item.status !== 'resolved' && !isSnoozed && lastSender === 'visitor' && (
+                <span
+                  title="Le correspondant a envoyé le dernier message : une réponse est attendue"
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-coral-300/70 bg-coral-50 px-1.5 text-[10px] font-semibold text-coral-600"
+                >
+                  <Icon name="reply" className="h-2.5 w-2.5 shrink-0" />
+                  <span>À répondre</span>
+                </span>
+              )}
+              {item.status !== 'resolved' && !isSnoozed && lastSender === 'agent' && (
+                <span
+                  title={`Dernière réponse envoyée par ${lastIsSelf ? 'vous' : item.last_message?.agent_name || 'un conseiller'}`}
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-lagoon-200 bg-lagoon-50 px-1.5 text-[10px] font-medium text-lagoon-700"
+                >
+                  <Icon name="check" className="h-2.5 w-2.5 shrink-0" />
+                  <span>{lastIsSelf ? 'Répondu' : lastAgentFirstName || 'Répondu'}</span>
+                </span>
+              )}
+              {item.status !== 'resolved' && !isSnoozed && lastSender === 'bot' && (
+                <span
+                  title="Le bot a envoyé le dernier message"
+                  className="inline-flex h-5 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/60 px-1.5 text-[10px] font-medium text-aurora-600"
+                >
+                  <Icon name="bot" className="h-2.5 w-2.5 shrink-0" />
+                  <span>Bot</span>
+                </span>
+              )}
+              {(item.brand_name || item.bot_name) && (
+                <span className="inline-flex h-5 max-w-[165px] items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[10px] font-medium text-ink-600">
+                  <span
+                    className="h-1.5 w-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: item.brand_color || '#0B7A6E' }}
+                    aria-hidden
+                  />
+                  <span className="truncate">
+                    {[item.brand_name, item.bot_name].filter(Boolean).join(' · ')}
+                  </span>
+                </span>
+              )}
               {item.visitor_profile && normalizeProfileKey(item.visitor_profile) !== 'visiteur' && (
                 <span
                   className={cn(
-                    'inline-flex h-5 items-center gap-0.5 rounded-md border px-1.5 text-[10px] font-semibold',
+                    'inline-flex h-5 items-center gap-1 rounded-md border px-1.5 text-[10px] font-semibold',
                     PROFILE_META[normalizeProfileKey(item.visitor_profile)].badgeClass
                   )}
                 >
-                  <span>{PROFILE_META[normalizeProfileKey(item.visitor_profile)].emoji}</span>
+                  <Icon name={PROFILE_META[normalizeProfileKey(item.visitor_profile)].icon} className="h-3 w-3" />
                   <span>{PROFILE_META[normalizeProfileKey(item.visitor_profile)].short}</span>
                 </span>
               )}
@@ -419,9 +517,17 @@ export function ConversationRow({
                   P1 Urgent
                 </span>
               )}
-              {isSnoozed && (
-                <span className="inline-flex h-5 items-center rounded-md bg-mist-100 px-1.5 text-2xs font-medium text-ink-500">
-                  En attente
+              {isSnoozed && item.snoozed_until && (
+                <span className="inline-flex h-5 items-center gap-1 rounded-md border border-sun-300/60 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700">
+                  <Icon name="pause" className="h-2.5 w-2.5 shrink-0" />
+                  <span>
+                    {new Date(item.snoozed_until).toLocaleString('fr-FR', {
+                      day: '2-digit',
+                      month: '2-digit',
+                      hour: '2-digit',
+                      minute: '2-digit'
+                    })}
+                  </span>
                 </span>
               )}
               {sla && sla.level !== 'ok' && (
@@ -499,22 +605,29 @@ export function ListEmpty({
     ? 'Aucun résultat'
     : tab === 'resolved'
       ? 'Aucune conversation résolue'
-      : segment === 'mine'
-        ? 'Rien ne vous est assigné'
-        : segment === 'waiting'
-          ? 'Personne n’attend de conseiller'
-          : segment === 'bot'
-            ? 'Aucune conversation avec le bot'
-            : 'Boîte de réception vide';
+      : tab === 'snoozed'
+        ? 'Aucune conversation en pause'
+        : segment === 'mine'
+          ? 'Rien ne vous est assigné'
+          : segment === 'waiting'
+            ? 'Personne n’attend de conseiller'
+            : segment === 'bot'
+              ? 'Aucune conversation avec le bot'
+              : 'Boîte de réception vide';
   const text = searching
     ? 'Aucune conversation ne correspond à cette recherche.'
-    : tab === 'open' && segment === 'all'
-      ? 'Les nouvelles conversations du widget apparaîtront ici en temps réel.'
-      : null;
+    : tab === 'snoozed'
+      ? 'Les conversations mises en pause reviendront automatiquement dans « À traiter » à l’heure programmée ou dès qu’un nouveau message arrive.'
+      : tab === 'open' && segment === 'all'
+        ? 'Les nouvelles conversations du widget apparaîtront ici en temps réel.'
+        : null;
   return (
     <li className="flex flex-col items-center px-6 py-14 text-center">
       <span className="flex h-11 w-11 items-center justify-center rounded-xl border border-mist-300/70 bg-white text-ink-400 shadow-card">
-        <Icon name={searching ? 'search' : tab === 'resolved' ? 'check' : 'inbox'} className="h-5 w-5" />
+        <Icon
+          name={searching ? 'search' : tab === 'resolved' ? 'check' : tab === 'snoozed' ? 'pause' : 'inbox'}
+          className="h-5 w-5"
+        />
       </span>
       <p className="mt-3 text-ui font-semibold text-ink">{title}</p>
       {text && <p className="mt-1 max-w-[220px] text-xs text-ink-500">{text}</p>}

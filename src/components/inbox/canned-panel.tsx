@@ -12,10 +12,16 @@
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { cn } from '@/lib/utils';
-import { Badge, Button, IconButton, Input, Notice, Select } from '@/components/ui';
+import { Badge, Button, IconButton, Input, Modal, Notice, Select } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { VideoClipButton } from './video-clip-button';
 import { decodeCannedContent, type CannedMediaItem } from '@/lib/canned-format';
+import {
+  buildCannedCsvTemplate,
+  exportCannedToCsv,
+  parseCannedFile,
+  type CannedParseResult
+} from '@/lib/canned-import';
 import type { Agent, CannedResponse } from '@/lib/types';
 
 type EnrichedCanned = CannedResponse & { media?: CannedMediaItem[] };
@@ -79,9 +85,24 @@ export function CannedPanel({
   const [busy, setBusy] = useState(false);
   const [uploadingMedia, setUploadingMedia] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [okNotice, setOkNotice] = useState<string | null>(null);
   const [linkOpen, setLinkOpen] = useState(false);
   const [linkUrl, setLinkUrl] = useState('');
   const [linkText, setLinkText] = useState('');
+
+  // Import multi-plateformes
+  const [importOpen, setImportOpen] = useState(false);
+  const [importRaw, setImportRaw] = useState('');
+  const [importFileName, setImportFileName] = useState('');
+  const [importConvertVars, setImportConvertVars] = useState(true);
+  const [importVisibility, setImportVisibility] = useState<'personal' | 'shared'>(() =>
+    isAdmin ? 'shared' : 'personal'
+  );
+  const [importStrategy, setImportStrategy] = useState<'skip' | 'overwrite' | 'rename'>('skip');
+  const [importPreview, setImportPreview] = useState<CannedParseResult | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [importError, setImportError] = useState<string | null>(null);
+  const importFileRef = useRef<HTMLInputElement>(null);
 
   const editorRef = useRef<HTMLDivElement>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -263,6 +284,74 @@ export function CannedPanel({
     }
   }
 
+  function downloadCsvBlob(filename: string, csvText: string) {
+    const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }
+
+  function runParsePreview(raw: string, fileName: string, convertVars: boolean) {
+    setImportError(null);
+    if (!raw.trim()) {
+      setImportPreview(null);
+      return;
+    }
+    const parsed = parseCannedFile(raw, fileName || undefined, { convertVars });
+    setImportPreview(parsed);
+    if (parsed.items.length === 0) {
+      setImportError(parsed.warnings[0] ?? 'Aucune réponse rapide détectée dans ce fichier.');
+    }
+  }
+
+  async function onPickImportFile(file: File) {
+    const txt = await file.text().catch(() => '');
+    setImportFileName(file.name);
+    setImportRaw(txt);
+    runParsePreview(txt, file.name, importConvertVars);
+  }
+
+  async function executeBulkImport() {
+    if (!importPreview || importPreview.items.length === 0 || importing) return;
+    setImporting(true);
+    setImportError(null);
+    try {
+      const res = await fetch('/api/agent/canned/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          visibility: isAdmin ? importVisibility : 'personal',
+          duplicateStrategy: importStrategy,
+          items: importPreview.items
+        })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setImportError(j.error ?? 'L’importation a échoué.');
+        return;
+      }
+      const parts: string[] = [];
+      if (j.imported) parts.push(`${j.imported} importée${j.imported > 1 ? 's' : ''}`);
+      if (j.updated) parts.push(`${j.updated} mise${j.updated > 1 ? 's' : ''} à jour`);
+      if (j.skipped) parts.push(`${j.skipped} ignorée${j.skipped > 1 ? 's' : ''}`);
+      setOkNotice(parts.length > 0 ? `Import terminé : ${parts.join(', ')}.` : 'Import terminé.');
+      setImportOpen(false);
+      setImportRaw('');
+      setImportFileName('');
+      setImportPreview(null);
+      await load();
+    } catch {
+      setImportError('Erreur réseau lors de l’importation.');
+    } finally {
+      setImporting(false);
+    }
+  }
+
   const folders = Array.from(new Set(items.map((i) => i.folder).filter(Boolean))).sort((a, b) =>
     a.localeCompare(b, 'fr')
   );
@@ -292,11 +381,48 @@ export function CannedPanel({
             <p className="text-ui text-ink-500">
               {loading ? 'Chargement…' : `${items.length} réponse${items.length > 1 ? 's' : ''}`}
             </p>
-            <Button type="button" variant="primary" size="sm" onClick={() => setForm(EMPTY(isAdmin))}>
-              <Icon name="plus" className="h-3.5 w-3.5" />
-              Nouvelle réponse
-            </Button>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {items.length > 0 && (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() =>
+                    downloadCsvBlob(
+                      `luminae-reponses-rapides-${new Date().toISOString().slice(0, 10)}.csv`,
+                      exportCannedToCsv(items)
+                    )
+                  }
+                >
+                  <Icon name="download" className="h-3.5 w-3.5" />
+                  Exporter CSV
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setImportOpen(true);
+                  setImportError(null);
+                  setOkNotice(null);
+                }}
+              >
+                <Icon name="upload" className="h-3.5 w-3.5" />
+                Importer
+              </Button>
+              <Button type="button" variant="primary" size="sm" onClick={() => setForm(EMPTY(isAdmin))}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Nouvelle réponse
+              </Button>
+            </div>
           </div>
+
+          {okNotice && (
+            <div className="mb-3">
+              <Notice kind="ok">{okNotice}</Notice>
+            </div>
+          )}
 
           {items.length > 3 && (
             <div className="relative mb-3">
@@ -675,6 +801,180 @@ export function CannedPanel({
           </div>
         </form>
       )}
+
+      <Modal
+        open={importOpen}
+        onClose={() => !importing && setImportOpen(false)}
+        title="Importer des réponses rapides"
+        description="Migration directe depuis Crisp, Intercom, Zendesk, Freshdesk, Front, HelpScout ou un fichier CSV / JSON / Markdown."
+        size="lg"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-mist-200 bg-mist-50 px-3.5 py-2.5 text-xs">
+            <span className="text-ink-600">
+              Formats reconnus : <strong>.csv</strong>, <strong>.tsv</strong>, <strong>.json</strong>, <strong>.md</strong>
+            </span>
+            <button
+              type="button"
+              onClick={() => downloadCsvBlob('modele-reponses-rapides-luminae.csv', buildCannedCsvTemplate())}
+              className="inline-flex items-center gap-1.5 font-semibold text-lagoon-700 hover:underline"
+            >
+              <Icon name="download" className="h-3.5 w-3.5" />
+              Télécharger un modèle CSV
+            </button>
+          </div>
+
+          <div
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault();
+              const f = e.dataTransfer.files?.[0];
+              if (f) void onPickImportFile(f);
+            }}
+            className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-mist-300 bg-white p-4 text-center"
+          >
+            <input
+              ref={importFileRef}
+              type="file"
+              accept=".csv,.tsv,.json,.md,.txt"
+              className="hidden"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void onPickImportFile(f);
+                e.target.value = '';
+              }}
+            />
+            <Icon name="upload" className="h-5 w-5 text-lagoon-600" />
+            <p className="text-xs text-ink-700">
+              {importFileName ? (
+                <>
+                  Fichier chargé : <strong>{importFileName}</strong>
+                </>
+              ) : (
+                'Glissez votre export ici ou sélectionnez un fichier'
+              )}
+            </p>
+            <Button type="button" size="sm" variant="secondary" onClick={() => importFileRef.current?.click()}>
+              Choisir un fichier
+            </Button>
+          </div>
+
+          <div>
+            <label className="mb-1 block text-2xs font-semibold text-ink-600">
+              Ou collez directement votre contenu (CSV, JSON ou Markdown)
+            </label>
+            <textarea
+              rows={4}
+              value={importRaw}
+              onChange={(e) => {
+                const v = e.target.value;
+                setImportRaw(v);
+                runParsePreview(v, importFileName, importConvertVars);
+              }}
+              placeholder="titre;raccourci;dossier;contenu&#10;Accueil;bonjour;Général;Bonjour {{first_name}}, comment puis-je vous aider ?"
+              className="w-full rounded-xl border border-mist-300 bg-white p-2.5 font-mono text-xs text-ink outline-none focus:border-lagoon-500"
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1 block text-2xs font-semibold text-ink-600">Visibilité des réponses</label>
+              <Select
+                value={isAdmin ? importVisibility : 'personal'}
+                disabled={!isAdmin}
+                onChange={(e) => setImportVisibility(e.target.value === 'shared' ? 'shared' : 'personal')}
+              >
+                {isAdmin && <option value="shared">Partagées avec toute l’équipe</option>}
+                <option value="personal">Personnelles (moi uniquement)</option>
+              </Select>
+            </div>
+            <div>
+              <label className="mb-1 block text-2xs font-semibold text-ink-600">Si un /raccourci existe déjà</label>
+              <Select
+                value={importStrategy}
+                onChange={(e) => setImportStrategy(e.target.value as 'skip' | 'overwrite' | 'rename')}
+              >
+                <option value="skip">Ignorer les doublons</option>
+                <option value="overwrite">Mettre à jour l’existant</option>
+                <option value="rename">Renommer automatiquement (_2)</option>
+              </Select>
+            </div>
+          </div>
+
+          <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
+            <input
+              type="checkbox"
+              checked={importConvertVars}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setImportConvertVars(next);
+                runParsePreview(importRaw, importFileName, next);
+              }}
+              className="h-4 w-4 rounded border-mist-300 accent-lagoon-600"
+            />
+            <span>
+              Convertir automatiquement les variables concurrentes (<code>{'{{first_name}}'}</code> →{' '}
+              <code>{'{{contact}}'}</code>, <code>{'{{agent.name}}'}</code> → <code>{'{{agent}}'}</code>)
+            </span>
+          </label>
+
+          {importError && <Notice kind="error">{importError}</Notice>}
+
+          {importPreview && importPreview.items.length > 0 && (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-semibold text-ink">
+                  Aperçu : {importPreview.items.length} réponse{importPreview.items.length > 1 ? 's' : ''} prête
+                  {importPreview.items.length > 1 ? 's' : ''} à importer ({importPreview.detectedFormat.toUpperCase()})
+                </span>
+                {importPreview.warnings.length > 0 && (
+                  <span className="text-2xs text-sun-700">{importPreview.warnings[0]}</span>
+                )}
+              </div>
+              <div className="max-h-48 overflow-y-auto rounded-xl border border-mist-200 bg-white">
+                <table className="w-full text-left text-2xs">
+                  <thead className="sticky top-0 border-b border-mist-200 bg-mist-50 text-ink-500">
+                    <tr>
+                      <th className="px-2.5 py-1.5 font-semibold">Raccourci</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Titre</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Dossier</th>
+                      <th className="px-2.5 py-1.5 font-semibold">Aperçu</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-mist-100">
+                    {importPreview.items.slice(0, 50).map((it, idx) => (
+                      <tr key={`${it.shortcode}-${idx}`}>
+                        <td className="px-2.5 py-1.5 font-mono text-lagoon-700">/{it.shortcode}</td>
+                        <td className="max-w-[140px] truncate px-2.5 py-1.5 font-medium text-ink">{it.title}</td>
+                        <td className="px-2.5 py-1.5 text-ink-500">{it.folder}</td>
+                        <td className="max-w-[200px] truncate px-2.5 py-1.5 text-ink-500">
+                          {decodeCannedContent(it.content).text}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2 border-t border-mist-200 pt-3">
+            <Button type="button" variant="secondary" onClick={() => setImportOpen(false)} disabled={importing}>
+              Annuler
+            </Button>
+            <Button
+              type="button"
+              variant="primary"
+              loading={importing}
+              disabled={!importPreview || importPreview.items.length === 0 || importing}
+              onClick={executeBulkImport}
+            >
+              <Icon name="upload" className="h-3.5 w-3.5" />
+              Importer {importPreview?.items.length ? `(${importPreview.items.length})` : ''}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 

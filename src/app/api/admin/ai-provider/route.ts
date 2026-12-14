@@ -11,21 +11,44 @@ import {
   maskApiKey,
   normalizeAiProviderConfig
 } from '@/lib/ai-provider';
+import { getDefaultOrganization, invalidateMultiBrandCache } from '@/lib/multi-brand';
+import {
+  getMonthlyAiUsageSummary,
+  normalizeAiBudgetConfig,
+  saveAiBudgetConfig
+} from '@/lib/ai-budget';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { validateSafeUrl } from '@/lib/ssrf';
+import { isUuid } from '@/lib/utils';
 import type { Json } from '@/lib/supabase/database.types';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 30;
 
 /**
- * GET /api/admin/ai-provider
- * Retourne la configuration du moteur IA actif SANS jamais exposer la clé API en clair.
+ * GET /api/admin/ai-provider?botId=...
+ * Retourne la config IA du bot (si surchargée) ou celle de l'organisation par défaut.
  */
-export async function GET() {
+export async function GET(req: Request) {
   try {
     await requireAdmin();
-    const cfg = await getActiveAiProviderConfig();
+    const rawBotId = new URL(req.url).searchParams.get('botId');
+    const botId = rawBotId && isUuid(rawBotId) ? rawBotId : undefined;
+
+    let hasOverride = false;
+    if (botId) {
+      const { data: botRow } = await supabaseAdmin()
+        .from('bots')
+        .select('ai_provider_override')
+        .eq('id', botId)
+        .maybeSingle();
+      hasOverride = Boolean(botRow?.ai_provider_override && typeof botRow.ai_provider_override === 'object');
+    }
+
+    const [cfg, budget] = await Promise.all([
+      getActiveAiProviderConfig(botId),
+      getMonthlyAiUsageSummary()
+    ]);
     return NextResponse.json({
       provider: cfg.provider,
       model: cfg.model,
@@ -33,7 +56,9 @@ export async function GET() {
       disable_mistral: cfg.disable_mistral,
       has_api_key: Boolean(cfg.api_key),
       api_key_masked: maskApiKey(cfg.api_key),
-      server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY)
+      server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY),
+      has_override: hasOverride,
+      budget
     });
   } catch (err) {
     if (err instanceof AuthError) {
@@ -45,7 +70,7 @@ export async function GET() {
 
 /**
  * PUT /api/admin/ai-provider
- * Enregistre le fournisseur IA, le modèle, l'URL personnalisée et la clé API (chiffrée en transit, jamais réexposée).
+ * Enregistre la config IA (au niveau du bot si `botId` est fourni, sinon par défaut pour l'organisation).
  */
 export async function PUT(req: Request) {
   try {
@@ -59,9 +84,33 @@ export async function PUT(req: Request) {
       return NextResponse.json({ error: 'Corps de requête invalide.' }, { status: 400 });
     }
 
-    const current = await getActiveAiProviderConfig();
-    // Une seule clé est stockée : elle appartient au fournisseur enregistré et ne
-    // doit jamais être réutilisée pour un autre (clé OpenAI envoyée à Anthropic…).
+    const botId = typeof body.botId === 'string' && isUuid(body.botId) ? body.botId : undefined;
+    const db = supabaseAdmin();
+
+    if (botId && body.use_org_default === true) {
+      const { error } = await db.from('bots').update({ ai_provider_override: null }).eq('id', botId);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      invalidateAiProviderCache(botId);
+      invalidateMultiBrandCache(botId);
+      if (body.budget && typeof body.budget === 'object') {
+        await saveAiBudgetConfig(normalizeAiBudgetConfig(body.budget));
+      }
+      const [orgCfg, budget] = await Promise.all([getActiveAiProviderConfig(), getMonthlyAiUsageSummary()]);
+      return NextResponse.json({
+        ok: true,
+        has_override: false,
+        provider: orgCfg.provider,
+        model: orgCfg.model,
+        base_url: orgCfg.base_url,
+        disable_mistral: orgCfg.disable_mistral,
+        has_api_key: Boolean(orgCfg.api_key),
+        api_key_masked: maskApiKey(orgCfg.api_key),
+        server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY),
+        budget
+      });
+    }
+
+    const current = await getActiveAiProviderConfig(botId);
     const keepExisting = body.keep_existing_key === true && body.provider === current.provider;
     const clearKey = body.clear_api_key === true;
     const submittedKey = typeof body.api_key === 'string' ? body.api_key.trim() : '';
@@ -105,36 +154,45 @@ export async function PUT(req: Request) {
       }
     }
 
-    const db = supabaseAdmin();
-    const { data: settingsRow } = await db.from('bot_settings').select('suggestions').eq('id', 1).maybeSingle();
-    const rawStore =
-      settingsRow?.suggestions && typeof settingsRow.suggestions === 'object' && !Array.isArray(settingsRow.suggestions)
-        ? (settingsRow.suggestions as Record<string, unknown>)
-        : {};
-
-    const { error } = await db
-      .from('bot_settings')
-      .update({
-        suggestions: { ...rawStore, ai_provider: next } as unknown as Json,
-        updated_at: new Date().toISOString()
-      })
-      .eq('id', 1);
-
-    if (error) {
-      return NextResponse.json({ error: error.message }, { status: 500 });
+    if (botId) {
+      const { error } = await db
+        .from('bots')
+        .update({ ai_provider_override: next as unknown as Json })
+        .eq('id', botId);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      invalidateAiProviderCache(botId);
+      invalidateMultiBrandCache(botId);
+    } else {
+      const org = await getDefaultOrganization();
+      if (!org) return NextResponse.json({ error: 'Organisation introuvable.' }, { status: 404 });
+      const rawStore = (org.settings ?? {}) as Record<string, unknown>;
+      const { error } = await db
+        .from('organizations')
+        .update({
+          settings: { ...rawStore, ai_provider: next } as unknown as Json
+        })
+        .eq('id', org.id);
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      invalidateAiProviderCache();
+      invalidateMultiBrandCache();
     }
 
-    invalidateAiProviderCache();
+    if (body.budget && typeof body.budget === 'object') {
+      await saveAiBudgetConfig(normalizeAiBudgetConfig(body.budget));
+    }
+    const budget = await getMonthlyAiUsageSummary();
 
     return NextResponse.json({
       ok: true,
+      has_override: Boolean(botId),
       provider: next.provider,
       model: next.model,
       base_url: next.base_url,
       disable_mistral: next.disable_mistral,
       has_api_key: Boolean(next.api_key),
       api_key_masked: maskApiKey(next.api_key),
-      server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY)
+      server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY),
+      budget
     });
   } catch (err) {
     if (err instanceof AuthError) {
@@ -146,7 +204,7 @@ export async function PUT(req: Request) {
 
 /**
  * POST /api/admin/ai-provider
- * Teste immédiatement la connexion avec le fournisseur et la clé API saisis (avant même d'enregistrer).
+ * Teste immédiatement la connexion avec le fournisseur et la clé API saisis.
  */
 export async function POST(req: Request) {
   try {
@@ -158,7 +216,8 @@ export async function POST(req: Request) {
     if (limited) return limited;
 
     const body = await req.json().catch(() => ({}));
-    const current = await getActiveAiProviderConfig();
+    const botId = typeof body?.botId === 'string' && isUuid(body.botId) ? body.botId : undefined;
+    const current = await getActiveAiProviderConfig(botId);
     const submittedKey = typeof body?.api_key === 'string' ? body.api_key.trim() : '';
     const testConfig = normalizeAiProviderConfig({
       provider: body?.provider ?? current.provider,

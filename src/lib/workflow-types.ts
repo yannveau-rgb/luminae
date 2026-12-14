@@ -15,7 +15,11 @@ export type WorkflowActionType =
   | 'assign_agent'
   | 'add_internal_note'
   | 'suggest_call'
-  | 'send_webhook';
+  | 'send_webhook'
+  | 'trigger_speed_test'
+  | 'trigger_media_test'
+  | 'trigger_technical_diagnostic'
+  | 'launch_workflow';
 
 export interface WorkflowRule {
   id: string;
@@ -60,7 +64,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 38,
-    last_executed_at: new Date(Date.now() - 3600000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_cart_checkout',
@@ -87,7 +91,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 62,
-    last_executed_at: new Date(Date.now() - 7200000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_urgent_vip',
@@ -113,7 +117,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 14,
-    last_executed_at: new Date(Date.now() - 14400000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_order_tracking',
@@ -132,7 +136,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 91,
-    last_executed_at: new Date(Date.now() - 1800000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_refund_returns',
@@ -155,7 +159,7 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 27,
-    last_executed_at: new Date(Date.now() - 25200000).toISOString()
+    last_executed_at: null
   },
   {
     id: 'wf_after_hours_call',
@@ -177,6 +181,25 @@ export const WORKFLOW_TEMPLATES: WorkflowRule[] = [
       }
     ],
     execution_count: 31,
-    last_executed_at: new Date(Date.now() - 86400000).toISOString()
+    last_executed_at: null
+  },
+  {
+    id: 'wf_auto_speedtest',
+    name: 'Diagnostic automatique — Lenteur & Connexion',
+    description:
+      'Déclenche automatiquement un test de débit internet lorsqu’un visiteur signale une connexion lente ou instable ; le bot IA analyse ensuite le résultat.',
+    enabled: false,
+    trigger: 'message_received',
+    conditions: {
+      keywords: ['lent', 'lenteur', 'débit', 'debit', 'connexion', 'lag', 'coupe', 'wifi', 'fibre', 'latence']
+    },
+    actions: [
+      {
+        type: 'trigger_speed_test',
+        payload: 'Je lance un test rapide de votre débit internet. Dès que vous m’aurez envoyé le résultat, je l’analyserai pour vous aider.'
+      }
+    ],
+    execution_count: 0,
+    last_executed_at: null
   }
 ];

@@ -19,7 +19,7 @@ const VALID_COLORS = {
   lagoon: new Set(['DEFAULT', '700', '600', '500', '400', '300', '200', '100', '50']),
   aurora: new Set(['DEFAULT', '600', '500', '400', '300', '100']),
   sun: new Set(['DEFAULT', '700', '600', '500', '300', '100', '50']),
-  coral: new Set(['DEFAULT', '600', '500', '300', '100', '50']),
+  coral: new Set(['DEFAULT', '700', '600', '500', '300', '100', '50']),
   mist: new Set(['DEFAULT', '600', '500', '400', '300', '200', '100', '50'])
 };
 

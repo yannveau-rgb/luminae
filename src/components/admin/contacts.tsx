@@ -26,6 +26,11 @@ interface ContactConv {
 
 interface ContactItem {
   id: string;
+  brand_id?: string | null;
+  brand_name?: string | null;
+  brand_color?: string | null;
+  bot_id?: string | null;
+  bot_name?: string | null;
   display_name: string | null;
   email: string | null;
   profile: ProfileKey;
@@ -40,6 +45,10 @@ interface ContactItem {
 
 export function ContactsPanel() {
   const [contacts, setContacts] = useState<ContactItem[]>([]);
+  const [brands, setBrands] = useState<Array<{ id: string; name: string; primary_color: string }>>([]);
+  const [bots, setBots] = useState<Array<{ id: string; brand_id: string; name: string; display_name: string }>>([]);
+  const [brandFilter, setBrandFilter] = useState<string>('all');
+  const [botFilter, setBotFilter] = useState<string>('all');
   const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [profileFilter, setProfileFilter] = useState<string>('all');
@@ -58,15 +67,19 @@ export function ContactsPanel() {
       const params = new URLSearchParams();
       if (query.trim()) params.set('q', query.trim());
       if (profileFilter !== 'all') params.set('profile', profileFilter);
+      if (botFilter !== 'all') params.set('botId', botFilter);
+      else if (brandFilter !== 'all') params.set('brandId', brandFilter);
       const res = await fetch(`/api/admin/contacts?${params.toString()}`, { cache: 'no-store' });
       if (res.ok) {
         const j = await res.json();
         setContacts(j.contacts ?? []);
+        if (Array.isArray(j.brands)) setBrands(j.brands);
+        if (Array.isArray(j.bots)) setBots(j.bots);
       }
     } finally {
       setLoading(false);
     }
-  }, [query, profileFilter]);
+  }, [query, profileFilter, brandFilter, botFilter]);
 
   useEffect(() => {
     const t = setTimeout(load, 180);
@@ -151,6 +164,39 @@ export function ContactsPanel() {
               );
             })}
           </div>
+          {brands.length > 0 && (
+            <div className="flex w-full flex-wrap items-center gap-1.5 sm:w-auto">
+              <select
+                aria-label="Filtrer les contacts par marque"
+                value={brandFilter}
+                onChange={(e) => {
+                  setBrandFilter(e.target.value);
+                  setBotFilter('all');
+                }}
+                className="h-8 max-w-full min-w-0 flex-1 rounded-lg border border-mist-300 bg-mist-50 px-2 text-xs font-medium text-ink outline-none focus:border-lagoon-500 sm:flex-none"
+              >
+                <option value="all">Toutes les marques</option>
+                {brands.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                aria-label="Filtrer les contacts par assistant"
+                value={botFilter}
+                onChange={(e) => setBotFilter(e.target.value)}
+                className="h-8 max-w-full min-w-0 flex-1 rounded-lg border border-mist-300 bg-mist-50 px-2 text-xs font-medium text-ink outline-none focus:border-lagoon-500 sm:flex-none"
+              >
+                <option value="all">Tous les bots</option>
+                {(brandFilter === 'all' ? bots : bots.filter((bt) => bt.brand_id === brandFilter)).map((bt) => (
+                  <option key={bt.id} value={bt.id}>
+                    {bt.display_name || bt.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
         </div>
 
         {loading ? (
@@ -163,7 +209,7 @@ export function ContactsPanel() {
               <thead className="border-b border-mist-200 bg-mist-50 text-2xs uppercase text-ink-500">
                 <tr>
                   <th className="px-3 py-2">Contact</th>
-                  <th className="px-3 py-2">Profil</th>
+                  <th className="hidden px-3 py-2 sm:table-cell">Profil</th>
                   <th className="px-3 py-2 text-center">Tickets</th>
                   <th className="px-3 py-2 text-right">Dernière activité</th>
                 </tr>
@@ -193,8 +239,23 @@ export function ContactsPanel() {
                       <td className="px-3 py-2.5">
                         <p className="font-semibold text-ink">{c.display_name || 'Visiteur anonyme'}</p>
                         <p className="text-[11px] text-ink-500">{c.email || 'Aucun e-mail'}</p>
+                        <div className="mt-1 flex flex-wrap items-center gap-1">
+                          <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold sm:hidden', meta.badgeClass)}>
+                            <span>{meta.emoji}</span>
+                            <span>{meta.short}</span>
+                          </span>
+                          {(c.brand_name || c.bot_name) && (
+                            <span className="inline-flex items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 py-0.5 text-[10px] font-medium text-ink-600">
+                              <span
+                                className="h-1.5 w-1.5 shrink-0 rounded-full"
+                                style={{ backgroundColor: c.brand_color || '#0B7A6E' }}
+                              />
+                              <span>{[c.brand_name, c.bot_name].filter(Boolean).join(' · ')}</span>
+                            </span>
+                          )}
+                        </div>
                       </td>
-                      <td className="px-3 py-2.5">
+                      <td className="hidden px-3 py-2.5 sm:table-cell">
                         <span className={cn('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold', meta.badgeClass)}>
                           <span>{meta.emoji}</span>
                           <span>{meta.short}</span>
@@ -284,12 +345,17 @@ export function ContactsPanel() {
               />
             </label>
 
-            {notice && <p className="text-xs font-medium text-lagoon-700">✓ {notice}</p>}
+            {notice && (
+              <p className="inline-flex items-center gap-1.5 text-xs font-medium text-lagoon-700">
+                <Icon name="check" className="h-3.5 w-3.5" />
+                <span>{notice}</span>
+              </p>
+            )}
 
             <button
               type="submit"
               disabled={saving}
-              className="h-8 w-full rounded-xl bg-lagoon-600 text-xs font-semibold text-white hover:bg-lagoon-500 disabled:opacity-50"
+              className="h-8 w-full rounded-xl bg-lagoon-600 text-xs font-semibold text-white hover:bg-lagoon-700 disabled:opacity-50"
             >
               {saving ? 'Enregistrement…' : 'Enregistrer la fiche'}
             </button>
@@ -310,8 +376,9 @@ export function ContactsPanel() {
                           <span className="font-mono text-[11px] font-semibold text-ink">
                             {formatTicketRef(cv.ticket_number, cv.id)}
                           </span>
-                          <span className="ml-1.5 text-[11px] text-ink-500">
-                            {(cv.source_url ?? '').startsWith('email://') ? '✉️ E-mail' : '💬 Chat'} · {cv.status}
+                          <span className="ml-1.5 inline-flex items-center gap-1 text-[11px] text-ink-500">
+                            <Icon name={(cv.source_url ?? '').startsWith('email://') ? 'mail' : 'message'} className="h-3 w-3" />
+                            {(cv.source_url ?? '').startsWith('email://') ? 'E-mail' : 'Chat'} · {cv.status}
                           </span>
                         </div>
                         <span className="shrink-0 text-[10px] text-ink-400">{timeAgo(cv.updated_at)}</span>

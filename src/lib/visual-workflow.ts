@@ -36,7 +36,17 @@ export interface FlowNode {
     conditionType?: 'business_hours' | 'device' | 'cart_amount' | 'page_url';
     conditionValue?: string;
     // Action
-    actionType?: 'add_tag' | 'assign_agent' | 'add_internal_note' | 'suggest_call' | 'send_webhook' | 'resolve_conversation';
+    actionType?:
+      | 'add_tag'
+      | 'assign_agent'
+      | 'add_internal_note'
+      | 'suggest_call'
+      | 'send_webhook'
+      | 'resolve_conversation'
+      | 'trigger_speed_test'
+      | 'trigger_media_test'
+      | 'trigger_technical_diagnostic'
+      | 'launch_workflow';
     actionPayload?: string;
   };
 }
@@ -502,6 +512,77 @@ export const VISUAL_WORKFLOW_TEMPLATES: VisualWorkflow[] = [
       { id: 'e1', source: 'node_trig_inact', target: 'node_ask_inact' },
       { id: 'e2', source: 'node_ask_inact', sourceHandle: 'opt_still_here', target: 'node_welcome_back' },
       { id: 'e3', source: 'node_ask_inact', sourceHandle: 'opt_all_good', target: 'node_close_session' }
+    ]
+  },
+  {
+    id: 'vwf_auto_diagnostics',
+    name: 'Diagnostic IA interactif (Débit, Micro/Caméra, Technique)',
+    description:
+      'Propose au visiteur de lancer le test adapté (débit internet, micro/caméra ou résumé technique) et laisse ensuite le bot IA analyser le résultat.',
+    enabled: false,
+    execution_count: 0,
+    last_executed_at: null,
+    nodes: [
+      {
+        id: 'node_trig_diag',
+        type: 'trigger',
+        title: 'Problème technique détecté',
+        position: { x: 420, y: 40 },
+        data: {
+          triggerType: 'message_received',
+          keywords: ['bug', 'erreur', 'micro', 'caméra', 'camera', 'son', 'lent', 'lenteur', 'débit', 'debit', 'connexion']
+        }
+      },
+      {
+        id: 'node_ask_diag_kind',
+        type: 'buttons',
+        title: 'Quel type de vérification lancer ?',
+        position: { x: 420, y: 170 },
+        data: {
+          question: 'Je peux lancer une vérification rapide pour comprendre l’origine du souci. Que rencontrez-vous exactement ?',
+          options: [
+            { id: 'opt_diag_speed', label: 'Problème de connexion / lenteur', targetNodeId: 'node_act_speed' },
+            { id: 'opt_diag_media', label: 'Problème micro ou caméra', targetNodeId: 'node_act_media' },
+            { id: 'opt_diag_tech', label: 'Bug ou erreur sur la page', targetNodeId: 'node_act_tech' }
+          ]
+        }
+      },
+      {
+        id: 'node_act_speed',
+        type: 'action',
+        title: 'Test de débit internet',
+        position: { x: 140, y: 360 },
+        data: {
+          actionType: 'trigger_speed_test',
+          actionPayload: 'Je viens d’ouvrir le test de débit internet. Envoyez-moi le résultat dès la fin de la mesure afin que je puisse l’analyser.'
+        }
+      },
+      {
+        id: 'node_act_media',
+        type: 'action',
+        title: 'Test Micro & Caméra',
+        position: { x: 420, y: 360 },
+        data: {
+          actionType: 'trigger_media_test',
+          actionPayload: 'J’ai ouvert l’assistant Micro & Caméra. Envoyez-moi le rapport après le test pour que je vous guide.'
+        }
+      },
+      {
+        id: 'node_act_tech',
+        type: 'action',
+        title: 'Résumé technique',
+        position: { x: 700, y: 360 },
+        data: {
+          actionType: 'trigger_technical_diagnostic',
+          actionPayload: 'Pouvez-vous accepter l’envoi du résumé technique ? Je vais analyser les erreurs détectées juste après.'
+        }
+      }
+    ],
+    edges: [
+      { id: 'ed1', source: 'node_trig_diag', target: 'node_ask_diag_kind' },
+      { id: 'ed2', source: 'node_ask_diag_kind', sourceHandle: 'opt_diag_speed', target: 'node_act_speed' },
+      { id: 'ed3', source: 'node_ask_diag_kind', sourceHandle: 'opt_diag_media', target: 'node_act_media' },
+      { id: 'ed4', source: 'node_ask_diag_kind', sourceHandle: 'opt_diag_tech', target: 'node_act_tech' }
     ]
   }
 ];

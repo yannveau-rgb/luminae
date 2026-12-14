@@ -2,8 +2,8 @@
  * Configuration Next.js — en-têtes de sécurité.
  *
  * Deux surfaces aux besoins opposés :
- *  - /widget est chargé en iframe sur les sites clients : il DOIT être cadrable,
- *    mais seulement par les domaines autorisés.
+ *  - /widget est chargé en iframe sur les sites clients : sa CSP dynamique
+ *    (`frame-ancestors` fail-closed sur `'self'` par défaut) est posée par `src/proxy.ts`.
  *  - tout le reste (back-office agent, administration) ne doit jamais être cadré.
  */
 
@@ -18,50 +18,16 @@ const SUPABASE_ORIGIN = process.env.NEXT_PUBLIC_SUPABASE_URL ?? '';
 const CSP_ENABLED = process.env.NODE_ENV === 'production';
 
 /**
- * Domaines autorisés à intégrer le widget, séparés par des virgules.
- * Ex. WIDGET_ALLOWED_ORIGINS="https://client-a.fr,https://www.client-b.com"
- *
- * Non renseignée, la variable laisse l'intégration ouverte à tous les domaines —
- * c'est le comportement historique, conservé pour ne pas couper sans préavis les
- * sites clients déjà équipés. Un avertissement est émis au build : dès que la
- * liste des domaines est connue, la renseigner ferme la porte (constat S-03).
- */
-function frameAncestors() {
-  const raw = (process.env.WIDGET_ALLOWED_ORIGINS ?? '').trim();
-  if (!raw) {
-    if (process.env.NODE_ENV === 'production') {
-      console.warn(
-        '\x1b[33m[luminae:securite]\x1b[0m WIDGET_ALLOWED_ORIGINS non définie en production — le widget est intégrable par n’importe quel site tiers. Définissez la variable d’environnement (ex. WIDGET_ALLOWED_ORIGINS="https://client.fr") pour fermer l’intégration aux seuls domaines autorisés (SEC-9).'
-      );
-    }
-    return "'self' *";
-  }
-  const origins = raw
-    .split(',')
-    .map((o) => o.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
-
-  // Validation syntaxique de chaque origine
-  for (const origin of origins) {
-    if (!origin.startsWith('https://') && !origin.startsWith('http://localhost')) {
-      console.warn(`[luminae:securite] Avertissement: l'origine ${origin} dans WIDGET_ALLOWED_ORIGINS n'utilise pas le protocole sécurisé https://`);
-    }
-  }
-
-  return ["'self'", ...origins].join(' ');
-}
-
-/**
  * Politique de sécurité du contenu.
  *
- * `script-src` conserve 'unsafe-inline' et 'unsafe-eval' : l'App Router injecte
- * des scripts inline pour l'hydratation, et les bloquer casserait le rendu. La
- * CSP verrouille donc surtout l'exfiltration (connect-src), les injections de
+ * `script-src` conserve 'unsafe-inline' : l'App Router injecte des scripts
+ * inline pour l'hydratation, et les bloquer casserait le rendu. La CSP
+ * verrouille donc surtout l'exfiltration (connect-src), les injections de
  * balise (object-src, base-uri) et le détournement de formulaire — c'est une
  * défense en profondeur, pas une barrière anti-XSS à elle seule. Pour un vrai
  * verrou, l'étape suivante est un nonce par requête posé dans un middleware.
  */
-function contentSecurityPolicy({ frameable }) {
+function contentSecurityPolicy() {
   if (!CSP_ENABLED) return null;
   const supabaseWs = SUPABASE_ORIGIN.replace(/^https:/, 'wss:');
   return [
@@ -71,12 +37,12 @@ function contentSecurityPolicy({ frameable }) {
     "font-src 'self' data:",
     `img-src 'self' data: blob: https: ${SUPABASE_ORIGIN}`.trim(),
     `media-src 'self' blob: ${SUPABASE_ORIGIN}`.trim(),
-    `connect-src 'self' ${SUPABASE_ORIGIN} ${supabaseWs}`.trim(),
+    `connect-src 'self' https://speed.cloudflare.com ${SUPABASE_ORIGIN} ${supabaseWs}`.trim(),
     "frame-src 'self' https:",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
-    frameable ? `frame-ancestors ${frameAncestors()}` : "frame-ancestors 'none'",
+    "frame-ancestors 'none'",
     'upgrade-insecure-requests'
   ].join('; ');
 }
@@ -101,15 +67,9 @@ const nextConfig = {
   async headers() {
     return [
       {
-        // Le widget est cadrable, mais uniquement par les domaines autorisés.
-        // `frame-ancestors` remplace l'ancien X-Frame-Options: ALLOWALL, qui
-        // n'était pas une valeur valide de l'en-tête (donc ignorée par les
-        // navigateurs) et n'offrait de toute façon aucune liste blanche.
+        // La CSP dynamique (`frame-ancestors` par site via `?key=`) est posée par `src/proxy.ts`.
         source: '/widget',
-        headers: headerSet(BASE_HEADERS, {
-          key: 'Content-Security-Policy',
-          value: contentSecurityPolicy({ frameable: true })
-        })
+        headers: headerSet(BASE_HEADERS)
       },
       {
         source: '/embed.js',
@@ -121,7 +81,7 @@ const nextConfig = {
         headers: headerSet(
           BASE_HEADERS,
           { key: 'X-Frame-Options', value: 'DENY' },
-          { key: 'Content-Security-Policy', value: contentSecurityPolicy({ frameable: false }) }
+          { key: 'Content-Security-Policy', value: contentSecurityPolicy() }
         )
       }
     ];

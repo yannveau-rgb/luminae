@@ -7,6 +7,10 @@ export type AgentRole = 'admin' | 'agent';
 export type CannedVisibility = 'personal' | 'shared';
 export type FeedbackValue = 'up' | 'down';
 
+export type BrandStatus = 'active' | 'inactive' | 'archived';
+export type ResourceScope = 'global' | 'scoped';
+export type BrandAccessScope = 'all' | 'restricted';
+
 export interface NotificationPrefs {
   assigned: boolean;
   new_message: boolean;
@@ -22,11 +26,139 @@ export interface Agent {
   avatar_url: string | null;
   notification_prefs: NotificationPrefs;
   silent_mode: boolean;
+  is_online?: boolean;
+  brand_access_scope?: BrandAccessScope;
+  brand_ids?: string[];
   created_at: string;
+}
+
+export interface Organization {
+  id: string;
+  name: string;
+  slug: string;
+  settings: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Brand {
+  id: string;
+  organization_id: string;
+  name: string;
+  slug: string;
+  description: string | null;
+  activity: string | null;
+  logo_url: string | null;
+  primary_color: string;
+  status: BrandStatus;
+  default_locale: string;
+  timezone: string;
+  business_hours: BusinessHours | null;
+  integrations_config: Record<string, unknown>;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BrandSite {
+  id: string;
+  brand_id: string;
+  bot_id: string;
+  name: string;
+  domain: string;
+  allowed_origins: string[];
+  path_prefix: string | null;
+  public_key: string;
+  identity_secret?: string | null;
+  is_active: boolean;
+  verified_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Bot {
+  id: string;
+  organization_id: string;
+  brand_id: string;
+  slug: string;
+  name: string;
+  display_name: string;
+  status: BrandStatus;
+  is_default: boolean;
+  avatar_url: string | null;
+  accent_color: string;
+  presentation: string | null;
+  brand_vibe: string | null;
+  system_instructions: string | null;
+  operating_guidelines: string | null;
+  welcome_message: string;
+  fallback_message: string;
+  offline_message: string;
+  tone: 'formal' | 'casual';
+  reply_length: 'concise' | 'normal' | 'detailed';
+  small_talk_enabled: boolean;
+  suggestions: string[];
+  privacy_url: string | null;
+  rag_threshold: number;
+  rag_top_k: number;
+  ai_provider_override: Record<string, unknown> | null;
+  profiles_config: Record<string, unknown>;
+  prechat_config: Record<string, unknown> | null;
+  triggers_config: unknown[] | null;
+  routing_config: Record<string, unknown> | null;
+  incident_config: Record<string, unknown> | null;
+  webhooks_config: Record<string, unknown> | null;
+  telephony_config: Record<string, unknown> | null;
+  archived_at: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface BotRefSummary {
+  id: string;
+  name: string;
+  display_name?: string;
+  brand_id: string;
+  brand_name: string;
+  brand_color: string;
+}
+
+export interface WorkflowRecord {
+  id: string;
+  organization_id: string;
+  legacy_id: string | null;
+  kind: 'linear' | 'visual';
+  name: string;
+  description: string;
+  enabled: boolean;
+  scope: ResourceScope;
+  definition: Record<string, unknown>;
+  execution_count: number;
+  last_executed_at: string | null;
+  bot_ids?: string[];
+  bots?: BotRefSummary[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface WorkflowExecution {
+  id: string;
+  workflow_id: string | null;
+  workflow_name: string;
+  workflow_kind: 'linear' | 'visual';
+  bot_id: string;
+  brand_id: string;
+  conversation_id: string;
+  trigger_type: string | null;
+  outcome: 'replied' | 'escalated' | 'resolved' | 'tagged' | 'webhook' | 'error';
+  actions_count: number;
+  executed_at: string;
 }
 
 export interface Visitor {
   id: string;
+  brand_id?: string;
+  bot_id?: string;
   token: string;
   display_name: string | null;
   /** Coordonnées fournies volontairement dans le pré-chat (migration 0017). */
@@ -56,8 +188,33 @@ export interface DiagnosticSnapshot {
   network_errors?: Array<{ method?: string; url: string; status: number; at?: string }>;
 }
 
+export interface DecisionTraceArticle {
+  id: string;
+  title: string;
+  category?: string | null;
+  collection_id?: string | null;
+  score: number;
+}
+
+export interface DecisionTrace {
+  kind: 'rule' | 'workflow' | 'rag' | 'smalltalk' | 'escalate' | 'diagnostic';
+  rule_id?: string | null;
+  rule_name?: string | null;
+  rule_position?: number | null;
+  matched_conditions?: string[];
+  workflow_id?: string | null;
+  workflow_name?: string | null;
+  articles?: DecisionTraceArticle[];
+  escalation_reason?: string | null;
+  model?: string | null;
+  latency_ms?: number | null;
+}
+
 export interface Conversation {
   id: string;
+  brand_id?: string;
+  bot_id?: string;
+  site_id?: string | null;
   /** Numéro de dossier lisible (#LUM-1042, migration 0019). */
   ticket_number?: number | null;
   visitor_id: string;
@@ -76,6 +233,7 @@ export interface Conversation {
   browser: string | null;
   device_type: string | null;
   escalated_at: string | null;
+  escalation_reason?: string | null;
   resolved_at: string | null;
   summary: string | null;
   unread_count: number;
@@ -111,10 +269,15 @@ export interface Message {
   deleted_by?: string | null;
   attachments?: Attachment[];
   agent_name?: string | null;
+  decision_trace?: DecisionTrace | null;
 }
 
 export interface Article {
   id: string;
+  organization_id?: string | null;
+  scope?: ResourceScope;
+  bot_ids?: string[];
+  bots?: BotRefSummary[];
   title: string;
   content: string;
   category: string;
@@ -141,6 +304,8 @@ export interface CannedResponse {
 }
 
 export interface BotSettings {
+  bot_id?: string;
+  brand_id?: string;
   bot_name: string;
   avatar_url: string | null;
   welcome_message: string;
@@ -161,6 +326,7 @@ export interface BotSettings {
   company_description?: string | null;
   brand_vibe?: string | null;
   custom_instructions?: string | null;
+  operating_guidelines?: string | null;
 }
 
 export interface BusinessHours {

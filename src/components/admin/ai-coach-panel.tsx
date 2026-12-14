@@ -32,7 +32,7 @@ interface CoachReport {
   botImprovements: BotImprovement[];
 }
 
-export function AiCoachPanel() {
+export function AiCoachPanel({ botId, brandId }: { botId?: string | null; brandId?: string | null } = {}) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<CoachReport | null>(null);
@@ -45,7 +45,14 @@ export function AiCoachPanel() {
     setError(null);
     setPublishedIdx(new Set());
     try {
-      const res = await fetch('/api/admin/ai-coach', { method: 'POST' });
+      const res = await fetch('/api/admin/ai-coach', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...(botId ? { botId } : {}),
+          ...(brandId ? { brandId } : {})
+        })
+      });
       const j = await res.json().catch(() => ({}));
       if (!res.ok) {
         setError(j.error || 'Impossible d’analyser les conversations.');
@@ -70,6 +77,8 @@ export function AiCoachPanel() {
           category: art.category || 'Support',
           tags: ['coach-ia'],
           audiences: Array.isArray(art.audiences) && art.audiences.length > 0 ? art.audiences : ['all'],
+          scope: 'scoped',
+          ...(botId ? { bot_ids: [botId] } : {}),
           content: art.content
         })
       });

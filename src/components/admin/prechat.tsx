@@ -32,19 +32,23 @@ const DEFAULT_PRECHAT: PrechatSettings = {
   consent_text: 'J’accepte que mes coordonnées soient traitées pour répondre à ma demande (RGPD).'
 };
 
-export function PrechatPanel() {
+export function PrechatPanel({ botId }: { botId?: string | null } = {}) {
   const [settings, setSettings] = useState<PrechatSettings>(DEFAULT_PRECHAT);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/advanced-settings?section=prechat', { cache: 'no-store' })
+    setNotice(null);
+    const qs = botId ? `&botId=${encodeURIComponent(botId)}` : '';
+    fetch(`/api/admin/advanced-settings?section=prechat${qs}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
-        if (j.prechat) setSettings(j.prechat);
+        setSettings(j.prechat && typeof j.prechat === 'object' ? { ...DEFAULT_PRECHAT, ...j.prechat } : DEFAULT_PRECHAT);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        setNotice({ kind: 'error', text: 'Impossible de charger les réglages pré-chat.' });
+      });
+  }, [botId]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -53,7 +57,7 @@ export function PrechatPanel() {
     const res = await fetch('/api/admin/advanced-settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ section: 'prechat', data: settings })
+      body: JSON.stringify({ section: 'prechat', data: settings, ...(botId ? { botId } : {}) })
     });
     if (res.ok) {
       setNotice({ kind: 'ok', text: 'Formulaire pré-chat enregistré avec succès.' });

@@ -732,9 +732,28 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
         setCurrentTestError({ nodeId: node.id, message: 'Condition non reliée.' });
       }
     } else if (node.type === 'action') {
+      const actLabel =
+        node.data.actionType === 'trigger_speed_test'
+          ? 'Lancement du test de débit internet + analyse IA au retour'
+          : node.data.actionType === 'trigger_media_test'
+            ? 'Lancement du test Micro & Caméra + analyse IA au retour'
+            : node.data.actionType === 'trigger_technical_diagnostic'
+              ? 'Demande de résumé technique + analyse IA au retour'
+              : node.data.actionType === 'launch_workflow'
+                ? `Enchaînement vers le parcours « ${node.data.actionPayload || 'non défini'} »`
+                : `${node.title} (${node.data.actionPayload || ''})`;
       setSimHistory((prev) => [
         ...prev,
-        { sender: 'bot', text: `[Action] : ${node.title} (${node.data.actionPayload || ''})` }
+        {
+          sender: 'bot',
+          text:
+            node.data.actionPayload &&
+            (node.data.actionType === 'trigger_speed_test' ||
+              node.data.actionType === 'trigger_media_test' ||
+              node.data.actionType === 'trigger_technical_diagnostic')
+              ? `${node.data.actionPayload}\n[${actLabel}]`
+              : `[Action] : ${actLabel}`
+        }
       ]);
       const nextEdge = workflow.edges.find((e) => e.source === node.id);
       if (nextEdge) {
@@ -781,7 +800,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
   const nodeHeight = 85;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-ink-950 text-white select-none overflow-hidden animate-fade-in font-sans">
+    <div className="fixed inset-0 z-50 flex flex-col bg-ink-950 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-white select-none overflow-hidden animate-fade-in font-sans">
       <input
         ref={fileInputRef}
         type="file"
@@ -791,15 +810,16 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
       />
 
       {/* ── BARRE D'OUTILS SUPÉRIEURE ÉPURÉE ────────────────────────────────── */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-ink-900/90 px-3.5 backdrop-blur-md z-30">
-        <div className="flex items-center gap-2">
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-ink-900/90 px-3 py-1.5 backdrop-blur-md z-30 sm:px-3.5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-2xs font-semibold text-white/90 hover:bg-white/10 hover:text-white transition"
+            aria-label="Retour"
+            className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xs font-semibold text-white/90 hover:bg-white/10 hover:text-white transition sm:px-2.5"
           >
             <Icon name="arrow-left" className="h-3.5 w-3.5" />
-            <span>Retour</span>
+            <span className="hidden sm:inline">Retour</span>
           </button>
 
           {/* Undo / Redo */}
@@ -834,7 +854,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
               type="text"
               value={workflow.name}
               onChange={(e) => setWorkflow({ ...workflow, name: e.target.value })}
-              className="bg-transparent font-display text-xs font-semibold text-white outline-none border-b border-transparent hover:border-white/30 focus:border-lagoon-400 px-1 py-0.5 max-w-[160px] sm:max-w-xs truncate"
+              className="bg-transparent font-display text-xs font-semibold text-white outline-none border-b border-transparent hover:border-white/30 focus:border-lagoon-400 px-1 py-0.5 max-w-[115px] sm:max-w-xs truncate"
             />
           </div>
 
@@ -869,15 +889,17 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5">
           {/* Assistant IA */}
           <button
             type="button"
             onClick={() => setAiArchitectOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-aurora-400/40 bg-aurora-500/15 px-2.5 py-1 text-2xs font-medium text-aurora-300 hover:bg-aurora-500/25 transition-colors"
+            aria-label="Assistant IA"
+            title="Assistant IA"
+            className="inline-flex items-center gap-1 rounded-lg border border-aurora-400/40 bg-aurora-500/15 px-2 py-1 text-2xs font-medium text-aurora-300 hover:bg-aurora-500/25 transition-colors sm:px-2.5"
           >
             <Icon name="sparkles" className="h-3.5 w-3.5" />
-            <span>Assistant IA</span>
+            <span className="hidden sm:inline">Assistant IA</span>
           </button>
 
           {/* Réorganiser */}
@@ -914,21 +936,24 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition"
+            aria-label="Ajouter une étape"
+            title="Ajouter une étape"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition sm:px-2.5"
           >
             <Icon name="plus" className="h-3.5 w-3.5" />
-            <span>Étape</span>
+            <span className="hidden sm:inline">Étape</span>
           </button>
 
           {/* Tester */}
           <button
             type="button"
             onClick={startSimulator}
+            aria-label="Tester le scénario"
             title="Simuler le scénario sans impacter vos clients"
-            className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-3 py-1 text-2xs font-medium text-white hover:bg-ink-700 transition-colors"
+            className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-2.5 py-1 text-2xs font-medium text-white hover:bg-ink-700 transition-colors sm:px-3"
           >
             <Icon name="test" className="h-3.5 w-3.5" />
-            <span>Tester</span>
+            <span className="hidden sm:inline">Tester</span>
           </button>
 
           {/* Enregistrer / Publier avec garde-fou si problèmes détectés */}
@@ -942,7 +967,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
               void persist(workflow);
             }}
             disabled={saving}
-            className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-2xs font-semibold text-white hover:bg-lagoon-500 transition"
+            className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-2xs font-semibold text-white hover:bg-lagoon-700 transition"
           >
             <Icon name="check" className="h-3.5 w-3.5" />
             <span>{workflow.enabled ? 'Publier' : 'Enregistrer'}</span>
@@ -1196,7 +1221,17 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
                     {node.type === 'action' && (
                       <div className="rounded-lg bg-aurora-500/10 p-1 text-2xs text-aurora-300 border border-aurora-500/20 truncate">
-                        <span>{node.data.actionPayload || 'Action'}</span>
+                        <span>
+                          {node.data.actionType === 'trigger_speed_test'
+                            ? 'Test de débit internet'
+                            : node.data.actionType === 'trigger_media_test'
+                              ? 'Test Micro & Caméra'
+                              : node.data.actionType === 'trigger_technical_diagnostic'
+                                ? 'Résumé technique'
+                                : node.data.actionType === 'launch_workflow'
+                                  ? `Parcours : ${node.data.actionPayload || '…'}`
+                                  : node.data.actionPayload || 'Action'}
+                        </span>
                       </div>
                     )}
                   </div>
@@ -1218,7 +1253,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                           quickAddParentId === node.id
                             ? 'bg-lagoon-500 ring-2 ring-lagoon-300/60'
                             : isVisited
-                              ? 'bg-lagoon-600 hover:bg-lagoon-500'
+                              ? 'bg-lagoon-600 hover:bg-lagoon-700'
                               : 'bg-aurora-600 hover:bg-aurora-500'
                         )}
                       >
@@ -1377,6 +1412,17 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                   >
                     Retours 14 Jours
                   </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      handleSendAiPrompt(
+                        'Je veux un scénario de dépannage : demander s’il s’agit d’une lenteur réseau, d’un souci micro/caméra ou d’un bug sur la page, puis déclencher le test adapté.'
+                      )
+                    }
+                    className="rounded-lg border border-white/10 bg-white/5 px-2 py-0.5 text-2xs text-white/80 hover:bg-white/15 transition text-left"
+                  >
+                    Diagnostic débit / micro-caméra
+                  </button>
                 </div>
               </div>
             )}
@@ -1456,7 +1502,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
       {/* ── TIROIR PROPRIÉTÉS DU BLOC SÉLECTIONNÉ ────────────────────────────── */}
       {selectedNode && (
-        <div className="absolute top-12 right-0 bottom-0 w-72 sm:w-80 border-l border-white/10 bg-ink-900/95 p-4 shadow-panel backdrop-blur-xl z-40 overflow-y-auto space-y-3 animate-slide-left text-xs">
+        <div className="fixed inset-x-0 bottom-0 top-auto z-40 max-h-[62dvh] space-y-3 overflow-y-auto rounded-t-2xl border-t border-white/10 bg-ink-900/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs shadow-panel backdrop-blur-xl animate-slide-up sm:absolute sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-12 sm:max-h-none sm:w-80 sm:rounded-none sm:border-l sm:border-t-0 sm:pb-4 sm:animate-slide-left">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <h3 className="text-xs font-semibold text-white">Propriétés du bloc</h3>
             <button
@@ -1693,20 +1739,52 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                     <option value="assign_agent">Assigner conseiller</option>
                     <option value="add_internal_note">Note interne</option>
                     <option value="suggest_call">Proposer appel</option>
+                    <option value="trigger_speed_test">Lancer le test de débit internet</option>
+                    <option value="trigger_media_test">Lancer le test Micro &amp; Caméra</option>
+                    <option value="trigger_technical_diagnostic">Demander le résumé technique</option>
+                    <option value="launch_workflow">Lancer un autre parcours</option>
                     <option value="send_webhook">Webhook</option>
                     <option value="resolve_conversation">Clôturer</option>
                   </select>
                 </div>
 
                 <div>
-                  <label className="text-2xs font-semibold text-white/80 block mb-1">Valeur</label>
+                  <label className="text-2xs font-semibold text-white/80 block mb-1">
+                    {selectedNode.data.actionType === 'trigger_speed_test' ||
+                    selectedNode.data.actionType === 'trigger_media_test' ||
+                    selectedNode.data.actionType === 'trigger_technical_diagnostic'
+                      ? 'Message d’accompagnement (optionnel)'
+                      : selectedNode.data.actionType === 'launch_workflow'
+                        ? 'Nom exact ou identifiant du parcours cible'
+                        : 'Valeur'}
+                  </label>
                   <input
                     type="text"
                     value={selectedNode.data.actionPayload || ''}
                     onChange={(e) => updateSelectedData({ actionPayload: e.target.value })}
-                    placeholder="Nom du tag, texte..."
+                    placeholder={
+                      selectedNode.data.actionType === 'trigger_speed_test' ||
+                      selectedNode.data.actionType === 'trigger_media_test' ||
+                      selectedNode.data.actionType === 'trigger_technical_diagnostic'
+                        ? 'Ex. Je lance un test rapide pour analyser votre situation…'
+                        : selectedNode.data.actionType === 'launch_workflow'
+                          ? 'Nom ou ID du parcours cible'
+                          : 'Nom du tag, texte...'
+                    }
                     className="w-full rounded-lg border border-white/15 bg-ink-800 px-2.5 py-1.5 text-xs text-white"
                   />
+                  {selectedNode.data.actionType === 'launch_workflow' && (
+                    <p className="mt-1.5 text-[11px] leading-snug text-aurora-300">
+                      Exécute un autre scénario actif de cet assistant (profondeur max 3, protection anti-boucle).
+                    </p>
+                  )}
+                  {(selectedNode.data.actionType === 'trigger_speed_test' ||
+                    selectedNode.data.actionType === 'trigger_media_test' ||
+                    selectedNode.data.actionType === 'trigger_technical_diagnostic') && (
+                    <p className="mt-1.5 text-[11px] leading-snug text-aurora-300">
+                      Dès que le visiteur envoie le résultat, le bot IA l’analyse automatiquement et poursuit la réponse.
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -1928,7 +2006,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                   void persist({ ...workflow, enabled: true });
                 }}
                 disabled={!workflow.nodes.some((n) => n.type === 'trigger')}
-                className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-500 transition disabled:opacity-50"
+                className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-700 transition disabled:opacity-50"
               >
                 {diagnostics.length > 0 ? 'Publier quand même →' : 'Publier le scénario →'}
               </button>
@@ -1939,7 +2017,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
       {/* ── SIMULATEUR TEST COMPACT ─────────────────────────────────────────── */}
       {simulatorOpen && (
-        <div className="fixed top-14 right-4 z-50 w-80 rounded-2xl border border-white/15 bg-ink-900/95 shadow-panel backdrop-blur-xl p-3 space-y-2 animate-slide-up flex flex-col max-h-[78vh] text-xs">
+        <div className="fixed inset-x-3 top-14 z-50 flex max-h-[78vh] flex-col space-y-2 rounded-2xl border border-white/15 bg-ink-900/95 p-3 text-xs shadow-panel backdrop-blur-xl animate-slide-up sm:inset-x-auto sm:right-4 sm:w-80">
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
             <div className="flex items-center gap-1.5">
               <span className="flex h-5 w-5 items-center justify-center rounded-lg bg-aurora-600 text-white">

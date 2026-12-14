@@ -13,11 +13,14 @@ import type { Agent, Attachment, Conversation, Message, Visitor } from '@/lib/ty
 import { Avatar, DayDivider, StatusBadge } from './parts';
 import { Icon, type IconName } from '@/components/icons';
 import { MessageRow, htmlEnTexte } from './messages';
-import { CobrowseStage, type CobrowseViewport } from './cobrowse';
+import { CobrowseStage, type CobrowseDrawColor, type CobrowseViewport } from './cobrowse';
 import { AgentCallPanel, useAgentCall } from './call-panel';
+import { SnoozePopover } from './snooze-popover';
 import { SupportDrawerTools } from './support-drawer-tools';
 import { formatTicketRef } from '@/lib/support-helpers';
 import { normalizeProfileKey, PROFILE_META } from '@/lib/profiles';
+import { formatIdentifyIssue } from '@/lib/identify-diagnostics-pure';
+import { buildExternalCardUrl, type ExternalVisitorCardConfig } from '@/lib/external-card-pure';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
 import { playAgentNotificationSound } from '@/lib/browser-notify';
 
@@ -55,6 +58,8 @@ function texteVersHtml(text: string): string {
 export function ConversationView({ conversationId, agent }: { conversationId: string; agent: Agent }) {
   const supabase = supabaseBrowser();
   const [conv, setConv] = useState<Conversation | null>(null);
+  const [brandInfo, setBrandInfo] = useState<{ id: string; name: string; primary_color: string } | null>(null);
+  const [botInfo, setBotInfo] = useState<{ id: string; name: string; display_name: string } | null>(null);
   const [visitor, setVisitor] = useState<Visitor | null>(null);
   const [messages, setMessages] = useState<Message[]>([]);
   const [feedback, setFeedback] = useState<Record<string, string>>({});
@@ -64,6 +69,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [drawerTab, setDrawerTab] = useState<'overview' | 'support' | 'history'>('overview');
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [visitorTyping, setVisitorTyping] = useState(false);
+  const [visitorDraft, setVisitorDraft] = useState('');
+  const visitorTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [realtimeDown, setRealtimeDown] = useState(false);
   const [peersViewing, setPeersViewing] = useState<string[]>([]);
   /** Détection de collision : collègues actuellement en train de rédiger une réponse publique. */
@@ -74,6 +81,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDrawer, setShowDrawer] = useState(true);
+  const [externalCard, setExternalCard] = useState<ExternalVisitorCardConfig | null>(null);
 
   // Édition / suppression d'un message d'agent (répercutée en temps réel chez le visiteur).
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -93,10 +101,24 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }, [cobrowseStatus]);
   const cobrowseStoppedAtRef = useRef<number>(0);
   const lastScrollSentRef = useRef<number>(0);
-  const [cobrowseInteractive, setCobrowseInteractive] = useState(true);
-  const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
-  /** Horodatage ISO de la dernière lecture confirmée côté correspondant (visible uniquement côté agent). */
+  // Clic à distance désactivé par défaut : le conseiller doit l'activer explicitement.
+  const [cobrowseInteractive, setCobrowseInteractive] = useState(false);
+  const [assistMenuOpen, setAssistMenuOpen] = useState(false);
+  const [assignMenuOpen, setAssignMenuOpen] = useState(false);
+  const [quickToolBusy, setQuickToolBusy] = useState<
+    'screenshot' | 'speed_test' | 'media_test' | 'diagnostic' | null
+  >(null);
+  const [quickToolNotice, setQuickToolNotice] = useState<string | null>(null);
+  const quickToolTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** Horodatages ISO de réception et lecture côté correspondant (sens unique, visibles uniquement côté agent). */
+  const [visitorDeliveredAt, setVisitorDeliveredAt] = useState<string | null>(null);
   const [visitorReadAt, setVisitorReadAt] = useState<string | null>(null);
+  /** Note interne ciblée pour une réponse en fil (reste strictement en note interne). */
+  const [replyingToNote, setReplyingToNote] = useState<{
+    id: string;
+    author: string;
+    excerpt: string;
+  } | null>(null);
   /** Traduction automatique bidirectionnelle (Correspondant ↔ Français). */
   const [autoTranslateLang, setAutoTranslateLang] = useState<string>('off');
   const [autoTranslations, setAutoTranslations] = useState<Record<string, { text: string; lang?: string }>>({});
@@ -236,6 +258,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
   useEffect(() => {
     setVisibleMsgLimit(40);
+    setVisitorDeliveredAt(null);
+    setVisitorReadAt(null);
+    setReplyingToNote(null);
   }, [conversationId]);
 
   // Raccourcis clavier productivité dans la vue conversation (hors zone éditable)
@@ -265,11 +290,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conv?.status, conversationId]);
 
-  // Brouillon « transformer en article »
-  const [articleDraft, setArticleDraft] = useState<{
+  // Brouillon « enregistrer comme modèle de réponse prédéfinie »
+  const [cannedDraft, setCannedDraft] = useState<{
     title: string;
-    category: string;
-    tags: string;
+    shortcode: string;
+    folder: string;
+    visibility: 'personal' | 'shared';
     content: string;
   } | null>(null);
 
@@ -304,6 +330,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       }
       return j.conversation;
     });
+    if (j.brand !== undefined) setBrandInfo(j.brand);
+    if (j.bot !== undefined) setBotInfo(j.bot);
+    if (j.external_visitor_card !== undefined) setExternalCard(j.external_visitor_card);
     setVisitor((prev) => {
       if (prev && j.visitor && JSON.stringify(prev) === JSON.stringify(j.visitor)) {
         return prev;
@@ -356,6 +385,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       setVisitorHistory((prev) =>
         JSON.stringify(prev) === JSON.stringify(j.visitor_history) ? prev : j.visitor_history
       );
+    }
+    if (j.visitor_receipts && typeof j.visitor_receipts === 'object') {
+      const rec = j.visitor_receipts as { delivered_at?: unknown; read_at?: unknown };
+      if (typeof rec.delivered_at === 'string') {
+        setVisitorDeliveredAt((prev) =>
+          !prev || Date.parse(rec.delivered_at as string) > Date.parse(prev) ? (rec.delivered_at as string) : prev
+        );
+      }
+      if (typeof rec.read_at === 'string') {
+        setVisitorReadAt((prev) =>
+          !prev || Date.parse(rec.read_at as string) > Date.parse(prev) ? (rec.read_at as string) : prev
+        );
+      }
     }
     if (j.conversation.unread_count > 0) {
       fetch(`/api/agent/conversations/${conversationId}`, {
@@ -474,14 +516,44 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         if (reloadTimer) clearTimeout(reloadTimer);
         reloadTimer = setTimeout(() => loadRef.current(), 120);
       };
-      ch.on('broadcast', { event: 'message:new' }, reloadFromServer)
+      ch.on('broadcast', { event: 'message:new' }, ({ payload }: { payload?: { sender?: string } }) => {
+        if (payload?.sender === 'visitor') {
+          if (visitorTypingTimerRef.current) {
+            clearTimeout(visitorTypingTimerRef.current);
+            visitorTypingTimerRef.current = null;
+          }
+          setVisitorTyping(false);
+          setVisitorDraft('');
+        }
+        reloadFromServer();
+      })
         .on('broadcast', { event: 'note:new' }, reloadFromServer)
         .on('broadcast', { event: 'message:update' }, reloadFromServer)
         .on('broadcast', { event: 'message:delete' }, reloadFromServer)
         .on('broadcast', { event: 'conversation:update' }, reloadFromServer)
-        .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { from?: string; on?: boolean } }) => {
-          if (payload?.from === 'visitor') setVisitorTyping(!!payload.on);
-        })
+        .on(
+          'broadcast',
+          { event: 'typing' },
+          ({ payload }: { payload: { from?: string; on?: boolean; preview?: string } }) => {
+            if (payload?.from !== 'visitor') return;
+            if (visitorTypingTimerRef.current) {
+              clearTimeout(visitorTypingTimerRef.current);
+              visitorTypingTimerRef.current = null;
+            }
+            if (payload.on) {
+              setVisitorTyping(true);
+              setVisitorDraft(typeof payload.preview === 'string' ? payload.preview.slice(0, 160) : '');
+              visitorTypingTimerRef.current = setTimeout(() => {
+                setVisitorTyping(false);
+                setVisitorDraft('');
+                visitorTypingTimerRef.current = null;
+              }, 4500);
+            } else {
+              setVisitorTyping(false);
+              setVisitorDraft('');
+            }
+          }
+        )
         .on('broadcast', { event: 'cobrowse:accepted' }, () => {
           // Seulement en réponse à NOTRE demande en cours : une acceptation
           // tardive (après le délai) ou forgée n'ouvre pas de session.
@@ -498,10 +570,6 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           setCobrowseStatus('rejected');
           setCobrowseNotice('Le visiteur a refusé le co-écran.');
         })
-        .on('broadcast', { event: 'visitor:read' }, ({ payload }: { payload: any }) => {
-          const at = typeof payload?.at === 'string' ? payload.at : new Date().toISOString();
-          setVisitorReadAt(at);
-        })
         .on('broadcast', { event: 'cobrowse:stop' }, () => {
           cobrowseStoppedAtRef.current = Date.now();
           cobrowseStatusRef.current = 'idle';
@@ -515,14 +583,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           if (!payload) return;
           // Ignore les paquets résiduels en transit dans les 4 s suivant un arrêt explicite.
           if (Date.now() - cobrowseStoppedAtRef.current < 4000) return;
-          // Reprise automatique si le conseiller a rechargé pendant un co-écran déjà actif côté visiteur.
-          if (cobrowseStatusRef.current === 'idle') {
-            cobrowseStatusRef.current = 'active';
-            setCobrowseStatus('active');
-            setCobrowseFullscreen(true);
-          } else if (cobrowseStatusRef.current !== 'active') {
-            return;
-          }
+          // Seulement pendant une session que CE conseiller a demandée et que le
+          // visiteur a acceptée : un `sync` isolé (route publique) ne doit jamais
+          // ouvrir le plein écran sur un faux miroir.
+          if (cobrowseStatusRef.current !== 'active') return;
           // Le widget émet aussi directement sur le WebSocket, sans passer par
           // l'assainissement serveur : on applique le même filtre à la réception.
           setCobrowseViewport({
@@ -610,10 +674,23 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             });
           }
         })
+        .on('broadcast', { event: 'visitor:receipt' }, ({ payload }: { payload: any }) => {
+          if (typeof payload?.delivered_at === 'string') {
+            setVisitorDeliveredAt((prev) =>
+              !prev || Date.parse(payload.delivered_at) > Date.parse(prev) ? payload.delivered_at : prev
+            );
+          }
+          if (typeof payload?.read_at === 'string') {
+            setVisitorReadAt((prev) =>
+              !prev || Date.parse(payload.read_at) > Date.parse(prev) ? payload.read_at : prev
+            );
+          }
+        })
         // Signal seulement : la charge reçue n'est jamais affichée (voir plus haut).
         .on('broadcast', { event: 'note:new' }, reloadFromServer)
         .on('broadcast', { event: 'message:update' }, reloadFromServer)
         .on('broadcast', { event: 'message:delete' }, reloadFromServer)
+        .on('broadcast', { event: 'conversation:update' }, reloadFromServer)
         .subscribe((st) => {
           if (st === 'SUBSCRIBED') {
             internalCh?.track({ name: agent.full_name ?? agent.email }).catch(() => {});
@@ -625,6 +702,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       disposed = true;
       channelRef.current = null;
       if (reloadTimer) clearTimeout(reloadTimer);
+      if (visitorTypingTimerRef.current) {
+        clearTimeout(visitorTypingTimerRef.current);
+        visitorTypingTimerRef.current = null;
+      }
       if (ch) supabase.removeChannel(ch);
       if (internalCh) supabase.removeChannel(internalCh);
     };
@@ -680,6 +761,36 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     [conversationId]
   );
 
+  // Signe de vie toutes les 60 s pendant une session active : sans lui, le widget
+  // du visiteur la croit abandonnée au bout de 10 min.
+  useEffect(() => {
+    if (cobrowseStatus !== 'active') return;
+    const id = setInterval(() => {
+      fetch('/api/agent/cobrowse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, action: 'ping' })
+      }).catch(() => {});
+    }, 60000);
+    return () => clearInterval(id);
+  }, [cobrowseStatus, conversationId]);
+
+  // Fermeture de l'onglet / rechargement : le démontage React ne s'exécute pas
+  // toujours, et le visiteur resterait avec une session fantôme.
+  useEffect(() => {
+    const onPageHide = () => {
+      if (cobrowseStatusRef.current !== 'active' && cobrowseStatusRef.current !== 'requested') return;
+      fetch('/api/agent/cobrowse', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conversationId, action: 'stop' }),
+        keepalive: true
+      }).catch(() => {});
+    };
+    window.addEventListener('pagehide', onPageHide);
+    return () => window.removeEventListener('pagehide', onPageHide);
+  }, [conversationId]);
+
   // Parcours complet des pages consultées (tous les événements navigation + URL courante).
   const visitedPages = useMemo(() => {
     const entries: Array<{
@@ -708,7 +819,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     if (conv?.source_url) {
       const last = entries[entries.length - 1];
       if (!last || last.url !== conv.source_url) {
-        const nav = parseNavigationDetails(`🧭 Page consultée : ${conv.source_url}`);
+        const nav = parseNavigationDetails(`Page consultée : ${conv.source_url}`);
         entries.push({
           url: conv.source_url,
           title: nav?.title || null,
@@ -737,6 +848,25 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       setConv(j.conversation);
     } catch {
       setError('Erreur réseau : l’action n’a pas pu être effectuée.');
+    }
+  }
+
+  async function doSnooze(snoozedUntil: string | null) {
+    try {
+      const res = await fetch(`/api/agent/conversations/${conversationId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'snooze', snoozed_until: snoozedUntil })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        setError(j.error ?? 'La mise en pause a échoué.');
+        return;
+      }
+      setConv(j.conversation);
+      loadRef.current();
+    } catch {
+      setError('Erreur réseau lors de la mise en pause.');
     }
   }
 
@@ -781,14 +911,29 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     }
   }
 
+  function handleReplyToNote(m: Message) {
+    const rawText = (m.content || htmlEnTexte(m.content_html || '') || 'Note interne').replace(/\s+/g, ' ').trim();
+    const excerpt = rawText.length > 140 ? `${rawText.slice(0, 140)}…` : rawText;
+    const author = m.agent_name || 'Un collègue';
+    setNoteMode(true);
+    setReplyingToNote({ id: m.id, author, excerpt });
+    requestAnimationFrame(() => composerRef.current?.focus());
+  }
+
   async function send(payload: { contentHtml: string; attachments: PendingAttachment[]; forcePublic?: boolean }): Promise<boolean> {
     if (sending || (!payload.contentHtml && payload.attachments.length === 0)) return false;
-    const isInternal = payload.forcePublic ? false : noteMode;
+    // Une réponse à une note interne reste TOUJOURS en note interne (jamais visible au visiteur).
+    const activeReplyNote = replyingToNote;
+    const isInternal = payload.forcePublic && !activeReplyNote ? false : noteMode || Boolean(activeReplyNote);
     setSending(true);
     setError(null);
 
     // Traduction automatique sortante (français → langue du correspondant) hors note interne
     let outgoingHtml = payload.contentHtml;
+    if (isInternal && activeReplyNote) {
+      const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      outgoingHtml = `<blockquote><strong>En réponse à ${esc(activeReplyNote.author)} :</strong> ${esc(activeReplyNote.excerpt)}</blockquote>${outgoingHtml}`;
+    }
     let translationFailed = false;
     const plainSource = payload.contentHtml.replace(/<[^>]*>/g, '').trim();
     if (!isInternal && autoTranslateLang !== 'off' && plainSource.length > 0) {
@@ -846,6 +991,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           conversationId,
           contentHtml: outgoingHtml,
           internalNote: isInternal,
+          ...(isInternal && activeReplyNote ? { replyToNoteId: activeReplyNote.id } : {}),
           attachments: payload.attachments
         })
       });
@@ -868,6 +1014,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         });
       }
       if (j.conversation) setConv(j.conversation);
+      if (activeReplyNote) setReplyingToNote(null);
       return true;
     } catch {
       setMessages((ms) => ms.filter((m) => m.id !== tempId));
@@ -1038,6 +1185,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   async function sendCopilotNow() {
     if (!copilotText.trim() || sending) return;
     setNoteMode(false);
+    setReplyingToNote(null);
     setCopilotOpen(false);
     const escaped = copilotText
       .replace(/&/g, '&amp;')
@@ -1050,8 +1198,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     if (ok === false) composerRef.current?.insertText(copilotText);
   }
 
-  // Transformer en article
-  function openArticleDraft(agentMessage: Message) {
+  // Enregistrer comme modèle de réponse prédéfinie
+  function openCannedDraft(agentMessage: Message) {
     const idx = messages.findIndex((m) => m.id === agentMessage.id);
     let question = '';
     for (let i = idx - 1; i >= 0; i--) {
@@ -1060,38 +1208,49 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         break;
       }
     }
-    setArticleDraft({
-      title: question.slice(0, 120) || 'Nouvel article',
-      category: '',
-      tags: '',
-      content: agentMessage.content
+    const rawTitle = (question || agentMessage.content || 'Nouveau modèle').replace(/\s+/g, ' ').trim();
+    const title = rawTitle.slice(0, 80);
+    const slug = title
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 28);
+    setCannedDraft({
+      title,
+      shortcode: slug || `modele-${Date.now().toString(36).slice(-4)}`,
+      folder: 'Général',
+      visibility: agent.role === 'admin' ? 'shared' : 'personal',
+      content: agentMessage.content_html || agentMessage.content
     });
   }
 
-  async function saveArticleDraft() {
-    if (!articleDraft) return;
+  async function saveCannedDraft() {
+    if (!cannedDraft) return;
     setSending(true);
     setError(null);
     try {
-      const res = await fetch('/api/agent/articles', {
+      const res = await fetch('/api/agent/canned', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: articleDraft.title,
-          content: articleDraft.content,
-          category: articleDraft.category,
-          tags: articleDraft.tags.split(',').map((t) => t.trim()).filter(Boolean)
+          title: cannedDraft.title,
+          shortcode: cannedDraft.shortcode,
+          folder: cannedDraft.folder,
+          visibility: cannedDraft.visibility,
+          content: cannedDraft.content
         })
       });
       const j = await res.json().catch(() => ({}));
       if (res.ok) {
-        setArticleDraft(null);
-        setError(j.indexError ? 'Article créé (indexation à refaire plus tard).' : null);
+        setCannedDraft(null);
+        showQuickToolNotice('Modèle de réponse enregistré.');
       } else {
-        setError(j.error ?? 'L’article n’a pas pu être créé.');
+        setError(j.error ?? 'Le modèle n’a pas pu être enregistré.');
       }
     } catch {
-      setError('Erreur réseau : l’article n’a pas pu être créé.');
+      setError('Erreur réseau : le modèle n’a pas pu être enregistré.');
     } finally {
       setSending(false);
     }
@@ -1110,6 +1269,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       });
       if (!res.ok) throw new Error(String(res.status));
       cobrowseStatusRef.current = 'requested';
+      setCobrowseInteractive(false);
       setCobrowseStatus('requested');
     } catch {
       setCobrowseNotice('La demande de co-écran n’a pas pu être envoyée.');
@@ -1136,7 +1296,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   }
 
   /** Pointeur / clic interactif chez le visiteur : WebSocket, et API seulement si le canal manque. */
-  function sendPointer(kind: 'cursor' | 'click', x: number, y: number, interactive = false) {
+  function sendPointer(kind: 'cursor' | 'click', x: number, y: number, interactive = false, label?: string) {
     setCobrowseLaser({ x, y });
     if (kind === 'cursor') {
       const now = Date.now();
@@ -1147,7 +1307,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       agent_name: formatAgentPublicName(agent.full_name),
       x,
       y,
-      ...(kind === 'click' ? { interactive } : {})
+      ...(kind === 'click' ? { interactive, ...(label ? { label } : {}) } : {})
     };
     if (channelRef.current) {
       try {
@@ -1158,7 +1318,23 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     fetch('/api/agent/cobrowse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId, action: kind, x, y, interactive })
+      body: JSON.stringify({ conversationId, action: kind, x, y, interactive, label })
+    }).catch(() => {});
+  }
+
+  /** Helper générique d'envoi d'une action Co-écran (WebSocket + repli HTTP). */
+  function sendCobrowseEvent(eventSuffix: string, payloadData: Record<string, unknown>) {
+    const payload = { agent_name: formatAgentPublicName(agent.full_name), ...payloadData };
+    if (channelRef.current) {
+      try {
+        channelRef.current.send({ type: 'broadcast', event: `cobrowse:${eventSuffix}`, payload });
+        return;
+      } catch {}
+    }
+    fetch('/api/agent/cobrowse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conversationId, action: eventSuffix, ...payloadData })
     }).catch(() => {});
   }
 
@@ -1168,53 +1344,106 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     if (now - lastScrollSentRef.current < 120) return;
     lastScrollSentRef.current = now;
     const dy = Math.max(-1200, Math.min(1200, Math.round(deltaY)));
-    const payload = { agent_name: formatAgentPublicName(agent.full_name), deltaY: dy };
-    if (channelRef.current) {
-      try {
-        channelRef.current.send({ type: 'broadcast', event: 'cobrowse:scroll', payload });
-        return;
-      } catch {}
-    }
+    sendCobrowseEvent('scroll', { deltaY: dy });
+  }
+
+  function sendCobrowseScrollTop() {
+    sendCobrowseEvent('scroll_top', {});
+  }
+
+  function sendCobrowseRefresh() {
+    sendCobrowseEvent('refresh', {});
+  }
+
+  function sendCobrowseDraw(points: Array<{ x: number; y: number }>, color: CobrowseDrawColor) {
+    sendCobrowseEvent('draw', { points, color });
+  }
+
+  function sendCobrowseClearDraw() {
+    sendCobrowseEvent('clear_draw', {});
+  }
+
+  function sendCobrowseFill(x: number, y: number, value: string) {
+    sendCobrowseEvent('fill', { x, y, value });
+  }
+
+  function sendCobrowseNavigate(url: string, label?: string) {
+    // Passe par l'API serveur pour valider l'URL HTTPS publique avant diffusion.
     fetch('/api/agent/cobrowse', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ conversationId, action: 'scroll', deltaY: dy })
+      body: JSON.stringify({ conversationId, action: 'navigate', url, label })
     }).catch(() => {});
   }
 
-  const cobrowseButton = (
-    <button
-      type="button"
-      disabled={cobrowseBusy}
-      // Pendant la demande, le bouton l'annule (retire aussi la demande chez le visiteur).
-      onClick={() => (cobrowseStatus === 'active' || cobrowseStatus === 'requested' ? stopCobrowse() : requestCobrowse())}
-      aria-pressed={cobrowseStatus === 'active'}
-      title={
-        cobrowseStatus === 'active'
-          ? 'Arrêter le co-écran'
-          : cobrowseStatus === 'requested'
-            ? 'En attente de l’accord du visiteur — cliquer pour annuler'
-            : 'Proposer au visiteur de partager sa page (avec son accord)'
+  useEffect(() => {
+    if (!assistMenuOpen && !assignMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setAssistMenuOpen(false);
+        setAssignMenuOpen(false);
       }
-      className={cn(
-        'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:cursor-default',
-        cobrowseStatus === 'active'
-          ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-          : cobrowseStatus === 'requested'
-            ? 'border-sun-300/70 bg-sun-50 text-sun-700'
-            : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-      )}
-    >
-      {cobrowseStatus === 'requested' ? (
-        <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-current border-t-transparent" aria-hidden />
-      ) : (
-        <Icon name="monitor" className="h-3.5 w-3.5" />
-      )}
-      <span className="hidden 2xl:inline">
-        {cobrowseStatus === 'active' ? 'Co-écran actif' : cobrowseStatus === 'requested' ? 'Annuler la demande' : 'Co-écran'}
-      </span>
-    </button>
-  );
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [assistMenuOpen, assignMenuOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (quickToolTimerRef.current) clearTimeout(quickToolTimerRef.current);
+    };
+  }, []);
+
+  function showQuickToolNotice(text: string) {
+    setQuickToolNotice(text);
+    if (quickToolTimerRef.current) clearTimeout(quickToolTimerRef.current);
+    quickToolTimerRef.current = setTimeout(() => {
+      setQuickToolNotice(null);
+      quickToolTimerRef.current = null;
+    }, 3500);
+  }
+
+  async function triggerQuickAssist(kind: 'screenshot' | 'speed_test' | 'media_test' | 'diagnostic') {
+    setQuickToolBusy(kind);
+    setAssistMenuOpen(false);
+    try {
+      if (kind === 'diagnostic') {
+        const res = await fetch('/api/agent/diagnostic', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId })
+        });
+        const j = await res.json().catch(() => ({}));
+        showQuickToolNotice(
+          res.ok ? 'Demande de résumé technique envoyée au visiteur.' : j.error ?? 'Envoi impossible.'
+        );
+      } else {
+        const action =
+          kind === 'screenshot'
+            ? 'request_screenshot'
+            : kind === 'speed_test'
+              ? 'request_speed_test'
+              : 'request_media_test';
+        const res = await fetch('/api/agent/media-assist', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ conversationId, action })
+        });
+        const j = await res.json().catch(() => ({}));
+        const okMsg =
+          kind === 'screenshot'
+            ? 'Demande de capture d’écran envoyée au visiteur.'
+            : kind === 'speed_test'
+              ? 'Test de débit internet ouvert chez le visiteur.'
+              : 'Test Micro & Caméra ouvert chez le visiteur.';
+        showQuickToolNotice(res.ok ? okMsg : j.error ?? 'Envoi impossible.');
+      }
+    } catch {
+      showQuickToolNotice('Erreur réseau lors de l’envoi de la demande.');
+    } finally {
+      setQuickToolBusy(null);
+    }
+  }
 
   if (error && !conv) {
     return (
@@ -1309,8 +1538,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       {/* ── Section Centrale : Fil de discussion & Composeur ───────────────── */}
       <section className="flex min-w-0 flex-1 flex-col bg-mist">
         {/* En-tête : identité du visiteur, état, actions */}
-        <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 bg-white/90 px-3 backdrop-blur-xl md:px-4">
-          <div className="flex min-w-[120px] flex-1 items-center gap-2.5">
+        <header className="relative z-30 shrink-0 border-b border-mist-300/80 bg-white/90 px-3 pt-[env(safe-area-inset-top)] shadow-[0_2px_10px_-4px_rgba(8,22,36,0.08)] backdrop-blur-md md:px-4 md:pt-0">
+          <div className="flex h-14 items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             <Link
               href="/inbox"
               aria-label="Retour aux conversations"
@@ -1319,21 +1549,50 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               <Icon name="arrow-left" />
             </Link>
 
-            <Avatar name={visitor?.display_name ?? 'Visiteur'} size={32} className="shrink-0" />
+            <Avatar
+              name={visitor?.display_name ?? 'Visiteur'}
+              size={32}
+              className={cn('hidden sm:inline-flex', showDrawer && 'sm:hidden 2xl:inline-flex')}
+            />
 
             <div className="min-w-0 flex-1">
               {/* Le nom seul sur la première ligne : les badges ne l'écrasent plus. */}
               <div className="flex min-w-0 items-center gap-1.5">
                 <h2 className="truncate text-sm font-semibold text-ink">{visitor?.display_name ?? 'Visiteur anonyme'}</h2>
-                <span className="hidden shrink-0 rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500 sm:inline">
+                <span
+                  className={cn(
+                    'shrink-0 rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500',
+                    showDrawer ? 'hidden 2xl:inline' : 'hidden sm:inline'
+                  )}
+                >
                   {formatTicketRef(conv.ticket_number, conv.id)}
                 </span>
               </div>
-              <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
+              <div className={cn('mt-0.5 flex min-w-0 items-center gap-1.5', showDrawer && 'hidden 2xl:flex')}>
                 <StatusBadge status={conv.status} />
+                {(brandInfo || botInfo) && (
+                  <span
+                    className={cn(
+                      'h-5 max-w-[160px] shrink-0 items-center gap-1 rounded-md border border-mist-200 bg-mist-50 px-1.5 text-[10px] font-medium text-ink-600',
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'hidden sm:inline-flex'
+                    )}
+                  >
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full"
+                      style={{ backgroundColor: brandInfo?.primary_color || '#0B7A6E' }}
+                      aria-hidden
+                    />
+                    <span className="truncate">
+                      {[brandInfo?.name, botInfo?.display_name || botInfo?.name].filter(Boolean).join(' · ')}
+                    </span>
+                  </span>
+                )}
                 {peersViewing.length > 0 && (
                   <span
-                    className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600"
+                    className={cn(
+                      'h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600',
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'hidden sm:inline-flex'
+                    )}
                     title={`Consulté en direct par : ${peersViewing.join(', ')}`}
                   >
                     <span className="h-1.5 w-1.5 animate-pulse rounded-full bg-aurora-500" aria-hidden />
@@ -1345,13 +1604,21 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 {csatScore && (
                   <span
                     title={`Satisfaction donnée par le visiteur : ${csatScore}/5`}
-                    className="inline-flex h-5 shrink-0 items-center gap-1 rounded-md border border-sun-300/60 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700"
+                    className={cn(
+                      'h-5 shrink-0 items-center gap-1 rounded-md border border-sun-300/60 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700',
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'hidden sm:inline-flex'
+                    )}
                   >
                     <Icon name="star" className="h-3 w-3" />
                     {csatScore}/5
                   </span>
                 )}
-                <span className="min-w-0 truncate text-2xs text-ink-500">
+                <span
+                  className={cn(
+                    'min-w-0 truncate text-2xs text-ink-500',
+                    showDrawer ? 'hidden 2xl:inline' : 'hidden lg:inline'
+                  )}
+                >
                   {assignedName ? `Assignée à ${assignedName}` : canTake ? 'Non assignée' : 'En cours'}
                   {conv.escalated_at ? ` · escaladée ${timeAgo(conv.escalated_at)}` : ''}
                 </span>
@@ -1359,202 +1626,393 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             </div>
           </div>
 
-          {/* Actions : l'action principale (Prendre) est la seule en aplat. */}
-          <div className="flex shrink-0 items-center gap-1">
-            {detectedPhone && (
-              <a
-                href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
-                title={`Appeler ${detectedPhone}`}
-                className="hidden h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-mist-400 hover:bg-mist-50 2xl:flex"
+          {/* Actions en-tête : 3 groupes clairs (Assistance live · Workflow dossier · Contexte) */}
+          <div className={cn('flex shrink-0 items-center', showDrawer ? 'gap-1 2xl:gap-1.5' : 'gap-1 sm:gap-1.5')}>
+            {/* Groupe 1 : Assistance en direct (menu unifié + pilule d'état live si session active) */}
+            {(call.status !== 'idle' || cobrowseStatus === 'active' || cobrowseStatus === 'requested') && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (call.status !== 'idle') call.hangup();
+                  else stopCobrowse();
+                }}
+                title={
+                  call.status !== 'idle'
+                    ? call.mode === 'screen_only'
+                      ? 'Arrêter le partage d’écran'
+                      : 'Raccrocher l’appel'
+                    : cobrowseStatus === 'active'
+                      ? 'Arrêter le co-écran'
+                      : 'Annuler la demande de co-écran'
+                }
+                className={cn(
+                  'hidden h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold shadow-card transition-colors sm:flex',
+                  call.status === 'connected' || cobrowseStatus === 'active'
+                    ? 'border-lagoon-300 bg-lagoon-50 text-lagoon-700 hover:bg-coral-50 hover:border-coral-300 hover:text-coral-600'
+                    : 'border-sun-300 bg-sun-50 text-sun-700 hover:bg-sun-100'
+                )}
               >
-                <Icon name="phone" className="h-3.5 w-3.5" />
-                {detectedPhone}
-              </a>
+                <span className="h-2 w-2 animate-pulse rounded-full bg-current" aria-hidden />
+                <span>
+                  {call.status !== 'idle'
+                    ? call.mode === 'screen_only'
+                      ? call.status === 'connected'
+                        ? 'Écran · Arrêter'
+                        : 'Écran…'
+                      : call.status === 'connected'
+                        ? 'En appel · Fin'
+                        : 'Appel…'
+                    : cobrowseStatus === 'active'
+                      ? 'Co-écran · Fin'
+                      : 'Co-écran…'}
+                </span>
+              </button>
             )}
 
+            <div className="relative">
+              <button
+                type="button"
+                disabled={quickToolBusy !== null}
+                onClick={() => {
+                  setAssignMenuOpen(false);
+                  setAssistMenuOpen((v) => !v);
+                }}
+                aria-expanded={assistMenuOpen}
+                aria-haspopup="menu"
+                title="Outils d’assistance en direct, capture d’écran et diagnostics"
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-lg border text-xs font-medium shadow-card transition-colors disabled:opacity-50',
+                  showDrawer ? 'px-2 2xl:px-2.5' : 'px-2.5',
+                  assistMenuOpen
+                    ? 'border-lagoon-400 bg-lagoon-50 text-lagoon-700'
+                    : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+                )}
+              >
+                <Icon name="monitor" className="h-3.5 w-3.5 shrink-0 text-lagoon-600" />
+                <span className={showDrawer ? 'hidden 2xl:inline' : 'hidden md:inline'}>Assistance</span>
+                <Icon name="chevron-down" className={cn('h-3 w-3 text-ink-400 transition-transform', assistMenuOpen && 'rotate-180')} />
+              </button>
+
+              {assistMenuOpen && (
+                <>
+                  <div
+                    className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+                    onClick={() => setAssistMenuOpen(false)}
+                    aria-hidden
+                  />
+                  <div
+                    role="menu"
+                    aria-label="Outils d’assistance et diagnostics"
+                    className={cn(
+                      'fixed inset-x-3 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-2xl border border-mist-300 bg-white p-2 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:top-10 sm:max-h-none sm:w-72 sm:overflow-visible',
+                      showDrawer ? 'sm:right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'sm:right-0'
+                    )}
+                  >
+                    <div className="mb-1.5 flex items-center justify-between border-b border-mist-200 px-2.5 pb-2 sm:hidden">
+                      <span className="text-xs font-semibold text-ink">Outils d’assistance</span>
+                      <button
+                        type="button"
+                        onClick={() => setAssistMenuOpen(false)}
+                        aria-label="Fermer le menu"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 hover:bg-mist-100 hover:text-ink"
+                      >
+                        <Icon name="close" className="h-4 w-4" />
+                      </button>
+                    </div>
+                    <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                      Assistance en direct
+                    </p>
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={call.busy || (call.status !== 'idle' && call.mode === 'screen_only')}
+                        onClick={() => {
+                          setAssistMenuOpen(false);
+                          if (call.status === 'idle') call.startCall();
+                          else call.hangup();
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 disabled:opacity-40 sm:py-2"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-700">
+                          <Icon name="phone" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">
+                            {call.status !== 'idle' && call.mode === 'audio' ? 'Raccrocher l’appel' : 'Appeler (audio)'}
+                          </span>
+                          <span className="block text-[11px] text-ink-500">Appel vocal + partage d’écran à la demande</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={call.busy || (call.status !== 'idle' && call.mode === 'audio')}
+                        onClick={() => {
+                          setAssistMenuOpen(false);
+                          if (call.status === 'idle') call.startScreenOnly();
+                          else call.hangup();
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 disabled:opacity-40 sm:py-2"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-700">
+                          <Icon name="monitor" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">
+                            {call.status !== 'idle' && call.mode === 'screen_only'
+                              ? 'Arrêter le partage d’écran'
+                              : 'Partage d’écran en direct'}
+                          </span>
+                          <span className="block text-[11px] text-ink-500">Voir l’écran complet sans appel audio</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('screenshot')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-aurora-100/70 text-aurora-600">
+                          <Icon name="camera" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Demander une capture d’écran</span>
+                          <span className="block text-[11px] text-ink-500">Photo instantanée en 1 clic dans le chat</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={cobrowseBusy}
+                        onClick={() => {
+                          setAssistMenuOpen(false);
+                          if (cobrowseStatus === 'active' || cobrowseStatus === 'requested') stopCobrowse();
+                          else requestCobrowse();
+                        }}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 disabled:opacity-40 sm:py-2"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="compass" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">
+                            {cobrowseStatus === 'active'
+                              ? 'Arrêter le Co-écran'
+                              : cobrowseStatus === 'requested'
+                                ? 'Annuler la demande de Co-écran'
+                                : 'Co-écran (guide sur la page)'}
+                          </span>
+                          <span className="block text-[11px] text-ink-500">Pointeur laser, dessin et navigation guidée</span>
+                        </span>
+                      </button>
+                    </div>
+
+                    <div className="my-1.5 h-px bg-mist-200" />
+                    <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                      Diagnostics 1-clic
+                    </p>
+                    <div className="space-y-0.5">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('speed_test')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="gauge" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Test de débit internet</span>
+                          <span className="block text-[11px] text-ink-500">Mesure débit, ping et gigue en direct</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('media_test')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="mic" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Test Micro &amp; Caméra</span>
+                          <span className="block text-[11px] text-ink-500">Vérifie permissions et périphériques</span>
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="menuitem"
+                        onClick={() => void triggerQuickAssist('diagnostic')}
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
+                      >
+                        <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
+                          <Icon name="activity" className="h-3.5 w-3.5" />
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs font-semibold text-ink">Résumé technique</span>
+                          <span className="block text-[11px] text-ink-500">Erreurs console JS, réseau et écran</span>
+                        </span>
+                      </button>
+                    </div>
+
+                    {detectedPhone && (
+                      <>
+                        <div className="my-1.5 h-px bg-mist-200" />
+                        <a
+                          href={`tel:${detectedPhone.replace(/[\s.-]/g, '')}`}
+                          className="flex w-full items-center gap-2 rounded-xl px-2.5 py-2 text-xs font-semibold text-lagoon-700 hover:bg-lagoon-50"
+                        >
+                          <Icon name="phone" className="h-3.5 w-3.5" />
+                          <span>Téléphoner au {detectedPhone}</span>
+                        </a>
+                      </>
+                    )}
+                  </div>
+                </>
+              )}
+            </div>
+
+            <span className={cn('h-5 w-px bg-mist-200', showDrawer ? 'hidden 2xl:inline-block' : 'hidden sm:inline-block')} aria-hidden />
+
+            {/* Groupe 2 : Gestion du dossier (Prendre · Assigner · Pause · Résoudre) */}
             {canTake && (
               <button
                 type="button"
                 onClick={() => doAction('take')}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
+                title="Prendre la conversation en charge"
+                aria-label="Prendre la conversation en charge"
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-lg bg-ink-900 text-xs font-medium text-white shadow-card transition-colors hover:bg-ink-800 active:translate-y-px',
+                  showDrawer ? 'px-2 2xl:px-2.5' : 'px-2 sm:px-2.5'
+                )}
               >
                 <Icon name="user" className="h-3.5 w-3.5" />
-                Prendre
+                <span className="hidden sm:inline">Prendre</span>
               </button>
             )}
 
             {!resolved ? (
               <>
-                <select
-                  value=""
-                  onChange={(e) => e.target.value && doAction('assign', e.target.value)}
-                  aria-label="Assigner à un conseiller"
-                  title="Assigner à un conseiller"
-                  className="hidden h-8 w-[104px] cursor-pointer truncate rounded-lg border border-mist-300 bg-white px-2 text-xs text-ink-700 shadow-card outline-none transition-colors hover:border-mist-400 focus:border-lagoon-500 sm:block"
-                >
-                  <option value="">Assigner…</option>
-                  {team.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.full_name ?? 'Conseiller'}
-                    </option>
-                  ))}
-                </select>
+                <div className="relative hidden sm:block">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssistMenuOpen(false);
+                      setAssignMenuOpen((v) => !v);
+                    }}
+                    aria-expanded={assignMenuOpen}
+                    aria-haspopup="menu"
+                    title="Assigner la conversation à un conseiller"
+                    className={cn(
+                      'flex h-8 items-center gap-1.5 rounded-lg border text-xs font-medium shadow-card transition-colors',
+                      showDrawer ? 'px-2 2xl:px-2.5' : 'px-2.5',
+                      assignMenuOpen
+                        ? 'border-lagoon-400 bg-lagoon-50 text-lagoon-700'
+                        : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
+                    )}
+                  >
+                    <Icon name="user" className="h-3.5 w-3.5 shrink-0 text-ink-500" />
+                    <span className={cn('max-w-[92px] truncate', showDrawer ? 'hidden 2xl:inline' : 'hidden xl:inline')}>
+                      {assignedName ? assignedName.split(' ')[0] : 'Assigner'}
+                    </span>
+                    <Icon name="chevron-down" className={cn('h-3 w-3 text-ink-400 transition-transform', assignMenuOpen && 'rotate-180')} />
+                  </button>
+
+                  {assignMenuOpen && (
+                    <>
+                      <div
+                        className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+                        onClick={() => setAssignMenuOpen(false)}
+                        aria-hidden
+                      />
+                      <div
+                        role="menu"
+                        aria-label="Choisir un conseiller"
+                        className={cn(
+                          'fixed inset-x-3 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-2xl border border-mist-300 bg-white p-1.5 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:top-10 sm:max-h-none sm:w-56 sm:overflow-visible',
+                          showDrawer ? 'sm:right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'sm:right-0'
+                        )}
+                      >
+                        <div className="mb-1.5 flex items-center justify-between border-b border-mist-200 px-2.5 pb-2 sm:hidden">
+                          <span className="text-xs font-semibold text-ink">Assigner à un conseiller</span>
+                          <button
+                            type="button"
+                            onClick={() => setAssignMenuOpen(false)}
+                            aria-label="Fermer le menu"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 hover:bg-mist-100 hover:text-ink"
+                          >
+                            <Icon name="close" className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <p className="hidden px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400 sm:block">
+                          Assigner à un conseiller
+                        </p>
+                        <div className="max-h-60 space-y-0.5 overflow-y-auto">
+                          {team.map((t) => {
+                            const isCurrent = t.id === conv.assigned_agent_id;
+                            return (
+                              <button
+                                key={t.id}
+                                type="button"
+                                role="menuitem"
+                                onClick={() => {
+                                  setAssignMenuOpen(false);
+                                  if (!isCurrent) void doAction('assign', t.id);
+                                }}
+                                className={cn(
+                                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2.5 text-left text-xs transition-colors sm:py-1.5',
+                                  isCurrent
+                                    ? 'bg-lagoon-50 font-semibold text-lagoon-700'
+                                    : 'text-ink-700 hover:bg-mist-50'
+                                )}
+                              >
+                                <span className="truncate">{t.full_name ?? 'Conseiller'}</span>
+                                {isCurrent && <Icon name="check" className="h-3.5 w-3.5 shrink-0 text-lagoon-600" />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  )}
+                </div>
+
+                <SnoozePopover snoozedUntil={conv.snoozed_until} compact={showDrawer} onSnooze={doSnooze} />
 
                 <button
                   type="button"
                   onClick={() => doAction('resolve')}
                   title="Marquer la conversation comme résolue"
-                  className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:border-lagoon-200 hover:bg-lagoon-50 hover:text-lagoon-700"
+                  aria-label="Marquer la conversation comme résolue"
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2 sm:px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
                 >
-                  <Icon name="check" className="h-3.5 w-3.5" />
-                  <span className="hidden xl:inline">Résoudre</span>
+                  <Icon name="check" className="h-4 w-4 shrink-0" strokeWidth={2.2} />
+                  <span className="hidden sm:inline">Résoudre</span>
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={() => doAction('reopen')}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50"
+                title="Rouvrir la conversation"
+                aria-label="Rouvrir la conversation"
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2 sm:px-3 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50"
               >
                 <Icon name="refresh" className="h-3.5 w-3.5" />
-                Rouvrir
+                <span className="hidden sm:inline">Rouvrir</span>
               </button>
             )}
 
-            {/* Desktop : boutons directs Appeler, Partage écran et Co-écran */}
-            <div className="hidden items-center gap-1 sm:flex">
-              <button
-                type="button"
-                disabled={call.busy || (call.status !== 'idle' && call.mode === 'screen_only')}
-                onClick={() => (call.status === 'idle' ? call.startCall() : call.hangup())}
-                aria-pressed={call.status !== 'idle' && call.mode === 'audio'}
-                title={
-                  call.status !== 'idle' && call.mode === 'screen_only'
-                    ? 'Partage d’écran en cours (arrêtez-le avant de lancer un appel audio)'
-                    : call.status === 'connected' && call.mode === 'audio'
-                      ? 'Raccrocher'
-                      : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
-                        ? 'Annuler l’appel en cours'
-                        : 'Appeler le visiteur (audio + partage d’écran à la demande)'
-                }
-                className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
-                  call.status === 'connected' && call.mode === 'audio'
-                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
-                      ? 'border-sun-300/70 bg-sun-50 text-sun-700'
-                      : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-                )}
-              >
-                <Icon name="phone" className="h-3.5 w-3.5" />
-                <span className="hidden xl:inline">
-                  {call.status === 'connected' && call.mode === 'audio'
-                    ? 'En appel'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'audio'
-                      ? 'Appel…'
-                      : 'Appeler'}
-                </span>
-              </button>
+            <span className={cn('h-5 w-px bg-mist-200', showDrawer && 'hidden 2xl:inline-block')} aria-hidden />
 
-              <button
-                type="button"
-                disabled={call.busy || (call.status !== 'idle' && call.mode === 'audio')}
-                onClick={() => (call.status === 'idle' ? call.startScreenOnly() : call.hangup())}
-                aria-pressed={call.status !== 'idle' && call.mode === 'screen_only'}
-                title={
-                  call.status !== 'idle' && call.mode === 'screen_only'
-                    ? 'Arrêter le partage d’écran'
-                    : 'Demander au correspondant de partager son écran en direct (sans appel audio)'
-                }
-                className={cn(
-                  'flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium shadow-card transition-colors disabled:opacity-50',
-                  call.status === 'connected' && call.mode === 'screen_only'
-                    ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700 hover:bg-lagoon-100'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'screen_only'
-                      ? 'border-sun-300/70 bg-sun-50 text-sun-700'
-                      : 'border-mist-300 bg-white text-ink-700 hover:border-mist-400 hover:bg-mist-50'
-                )}
-              >
-                <Icon name="monitor" className="h-3.5 w-3.5" />
-                <span className="hidden 2xl:inline">
-                  {call.status === 'connected' && call.mode === 'screen_only'
-                    ? 'Écran partagé'
-                    : (call.status === 'ringing' || call.status === 'connecting') && call.mode === 'screen_only'
-                      ? 'Demande…'
-                      : 'Partage écran'}
-                </span>
-              </button>
-
-              {cobrowseButton}
-            </div>
-
-            {/* Mobile : menu unique « Assistance live » clair et libellé (zéro icône ambiguë) */}
-            <div className="relative sm:hidden">
-              <button
-                type="button"
-                onClick={() => setMobileActionsOpen((v) => !v)}
-                aria-expanded={mobileActionsOpen}
-                aria-label="Outils d’assistance en direct"
-                className={cn(
-                  'flex h-8 w-8 items-center justify-center rounded-lg border text-xs font-bold shadow-card transition-colors',
-                  call.status !== 'idle' || cobrowseStatus === 'active'
-                    ? 'border-lagoon-300 bg-lagoon-50 text-lagoon-700'
-                    : 'border-mist-300 bg-white text-ink-700'
-                )}
-              >
-                ⋯
-              </button>
-              {mobileActionsOpen && (
-                <>
-                  <div className="fixed inset-0 z-40" onClick={() => setMobileActionsOpen(false)} aria-hidden />
-                  <div className="absolute right-0 top-10 z-50 w-56 animate-pop-in overflow-hidden rounded-xl border border-mist-200 bg-white p-1.5 shadow-pop">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileActionsOpen(false);
-                        if (call.status === 'idle') call.startCall();
-                        else call.hangup();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
-                    >
-                      <span>📞</span>
-                      <span>{call.status !== 'idle' && call.mode === 'audio' ? 'Raccrocher l’appel' : 'Appeler (audio)'}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileActionsOpen(false);
-                        if (call.status === 'idle') call.startScreenOnly();
-                        else call.hangup();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
-                    >
-                      <span>🖥️</span>
-                      <span>
-                        {call.status !== 'idle' && call.mode === 'screen_only'
-                          ? 'Arrêter partage écran'
-                          : 'Partage d’écran (sans appel)'}
-                      </span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setMobileActionsOpen(false);
-                        if (cobrowseStatus === 'active' || cobrowseStatus === 'requested') stopCobrowse();
-                        else requestCobrowse();
-                      }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-xs font-medium text-ink hover:bg-mist-50"
-                    >
-                      <span>🧭</span>
-                      <span>
-                        {cobrowseStatus === 'active' ? 'Arrêter le Co-écran' : 'Co-écran (miroir de page)'}
-                      </span>
-                    </button>
-                  </div>
-                </>
-              )}
-            </div>
-
+            {/* Groupe 3 : Tiroir contexte */}
             <button
               type="button"
               onClick={() => setShowDrawer(!showDrawer)}
@@ -1562,14 +2020,34 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               aria-label="Afficher le contexte du visiteur"
               title="Contexte du visiteur"
               className={cn(
-                'flex h-8 w-8 items-center justify-center rounded-lg transition-colors',
-                showDrawer ? 'bg-lagoon-50 text-lagoon-700' : 'text-ink-500 hover:bg-mist-100 hover:text-ink'
+                'flex h-8 w-8 items-center justify-center rounded-lg border transition-colors',
+                showDrawer
+                  ? 'border-lagoon-200 bg-lagoon-50 text-lagoon-700'
+                  : 'border-mist-300 bg-white text-ink-500 hover:bg-mist-50 hover:text-ink'
               )}
             >
               <Icon name="panel-right" />
             </button>
           </div>
+          </div>
         </header>
+
+        {quickToolNotice && (
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-lagoon-200 bg-lagoon-50 px-4 py-1.5 text-xs font-medium text-lagoon-700">
+            <span className="flex items-center gap-1.5">
+              <Icon name="check" className="h-3.5 w-3.5 shrink-0" />
+              <span>{quickToolNotice}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() => setQuickToolNotice(null)}
+              aria-label="Fermer la notification"
+              className="rounded p-0.5 text-lagoon-700 hover:bg-lagoon-100"
+            >
+              <Icon name="close" className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
 
         {/* Bandeau co-écran : session active, attente ou échec de la demande */}
         {cobrowseStatus === 'active' && (
@@ -1620,6 +2098,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         )}
 
         <AgentCallPanel call={call} visitorLabel={visitor?.display_name ?? 'Visiteur'} />
+
+        {/* Bandeau Mise en pause active */}
+        {!resolved && conv.snoozed_until && new Date(conv.snoozed_until).getTime() > Date.now() && (
+          <div
+            role="status"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-sun-300/70 bg-sun-50 px-4 py-2 text-xs text-sun-700"
+          >
+            <span className="flex min-w-0 items-center gap-2">
+              <Icon name="pause" className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">
+                <strong>Conversation en pause</strong> — retour dans « À traiter » prévu le{' '}
+                {new Date(conv.snoozed_until).toLocaleString('fr-FR', { dateStyle: 'short', timeStyle: 'short' })} (ou dès un nouveau message).
+              </span>
+            </span>
+            <button
+              type="button"
+              onClick={() => void doSnooze(null)}
+              className="inline-flex h-7 shrink-0 items-center gap-1 rounded-md border border-sun-300 bg-white px-2.5 font-semibold text-sun-700 shadow-card hover:bg-sun-100"
+            >
+              <Icon name="play" className="h-3 w-3" />
+              <span>Reprendre maintenant</span>
+            </button>
+          </div>
+        )}
 
         {/* Fiche de passation (Handoff Brief), rédigée par l'IA */}
         {conv.summary && (
@@ -1686,19 +2188,34 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               Math.abs(new Date(next.created_at).getTime() - new Date(m.created_at).getTime()) < 120_000;
 
             const stableKey = clientKeys[m.id] ?? m.id;
-            const effectiveReadIso = visitorReadAt || null;
-            const readByVisitor =
+            const msgCreatedMs = Date.parse(m.created_at);
+            const isVisitorRead =
               m.sender === 'agent' &&
               !m.internal_note &&
-              Boolean(effectiveReadIso) &&
-              new Date(effectiveReadIso!).getTime() >= new Date(m.created_at).getTime();
+              Boolean(visitorReadAt) &&
+              Date.parse(visitorReadAt!) >= msgCreatedMs;
+            const isVisitorDelivered =
+              m.sender === 'agent' &&
+              !m.internal_note &&
+              (isVisitorRead || (Boolean(visitorDeliveredAt) && Date.parse(visitorDeliveredAt!) >= msgCreatedMs));
+            const deliveryState: 'sending' | 'sent' | 'delivered' | 'read' | undefined =
+              m.sender === 'agent' && !m.internal_note
+                ? m.id.startsWith('tmp-')
+                  ? 'sending'
+                  : isVisitorRead
+                    ? 'read'
+                    : isVisitorDelivered
+                      ? 'delivered'
+                      : 'sent'
+                : undefined;
             return (
               <div key={stableKey} className="animate-msg-in">
                 {newDay && m.created_at && <DayDivider iso={m.created_at} />}
                 <MessageRow
                   m={m}
                   feedback={feedback?.[m.id]}
-                  onMakeArticle={openArticleDraft}
+                  onSaveCanned={openCannedDraft}
+                  onReplyNote={handleReplyToNote}
                   canManage={m.sender === 'agent' && (m.agent_id === agent.id || agent.role === 'admin')}
                   editing={editingId === m.id}
                   editDraft={editDraft}
@@ -1710,7 +2227,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   busy={busyMessageId === m.id}
                   groupedWithPrev={groupedWithPrev}
                   groupedWithNext={groupedWithNext}
-                  readByVisitor={readByVisitor}
+                  prevIsSystem={Boolean(prev && prev.sender === 'system')}
+                  readByVisitor={isVisitorRead}
+                  deliveryState={deliveryState}
+                  visitorDeliveredAt={visitorDeliveredAt}
+                  visitorReadAt={visitorReadAt}
                   autoTranslated={autoTranslateLang !== 'off' ? (autoTranslations[m.id] ?? null) : null}
                 />
               </div>
@@ -1725,9 +2246,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           )}
 
           {visitorTyping && (
-            <div className="flex items-center gap-2 pl-9 pt-1 text-2xs text-ink-500">
-              <TypingDots accent="#0B7A6E" />
-              <span>Le visiteur écrit…</span>
+            <div className="flex items-end gap-2 pt-2 animate-fade-in">
+              <span className="hidden w-[26px] shrink-0 sm:block" aria-hidden />
+              <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-dashed border-lagoon-300/80 bg-white/90 px-3.5 py-2 shadow-card sm:max-w-[72%]">
+                <div className="flex items-center gap-2 text-2xs font-medium text-lagoon-700">
+                  <TypingDots accent="#0B7A6E" />
+                  <span>En train d’écrire…</span>
+                </div>
+                {visitorDraft && (
+                  <p className="mt-1 whitespace-pre-wrap break-words text-xs italic text-ink-600">
+                    {visitorDraft}
+                  </p>
+                )}
+              </div>
             </div>
           )}
           </div>
@@ -1872,7 +2403,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         <div
           className={cn(
             'shrink-0 border-t px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 transition-colors duration-200',
-            noteMode ? 'border-sun-300/70 bg-sun-50' : 'border-mist-200 bg-white'
+            noteMode ? 'border-sun-300/70 bg-sun-50' : 'border-mist-300/80 bg-mist-100/95'
           )}
         >
           <div className="mx-auto max-w-3xl">
@@ -1883,8 +2414,9 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               className="mb-2 flex items-center gap-2 rounded-xl border border-sun-300 bg-sun-50 px-3 py-2 text-xs font-semibold text-sun-700 animate-fade-in"
             >
               <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-sun-500" />
+              <Icon name="alert" className="h-3.5 w-3.5 shrink-0" />
               <span>
-                ⚠️ {Object.values(peersTyping).join(', ')}{' '}
+                {Object.values(peersTyping).join(', ')}{' '}
                 {Object.keys(peersTyping).length > 1 ? 'sont' : 'est'} en train de rédiger une réponse à ce correspondant…
               </span>
             </div>
@@ -1893,21 +2425,25 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-lagoon-200 bg-lagoon-50/70 px-3 py-1.5 text-xs">
               {autoTranslateLang === 'off' && detectedForeignLang ? (
                 <>
-                  <span className="font-medium text-ink">
-                    🌐 Langue détectée : <strong>{detectedForeignLang.label}</strong>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-ink">
+                    <Icon name="globe" className="h-3.5 w-3.5 text-lagoon-600" />
+                    <span>
+                      Langue détectée : <strong>{detectedForeignLang.label}</strong>
+                    </span>
                   </span>
                   <button
                     type="button"
                     onClick={() => setAutoTranslateLang(detectedForeignLang.code)}
-                    className="rounded-lg bg-lagoon-600 px-3 py-1 text-[11px] font-semibold text-white shadow-card transition hover:bg-lagoon-500"
+                    className="rounded-lg bg-lagoon-600 px-3 py-1 text-[11px] font-semibold text-white shadow-card transition hover:bg-lagoon-700"
                   >
                     Activer la traduction auto
                   </button>
                 </>
               ) : (
                 <>
-                  <span className="font-medium text-lagoon-700">
-                    🌐 Traduction auto active ({detectedForeignLang?.label || autoTranslateLang.toUpperCase()} ⇄ Français)
+                  <span className="inline-flex items-center gap-1.5 font-medium text-lagoon-700">
+                    <Icon name="globe" className="h-3.5 w-3.5" />
+                    <span>Traduction auto active ({detectedForeignLang?.label || autoTranslateLang.toUpperCase()} ⇄ Français)</span>
                   </span>
                   <button
                     type="button"
@@ -1931,12 +2467,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   type="button"
                   onClick={() => {
                     const lastAgentMsg = [...messages].reverse().find((m) => m.sender === 'agent' && !m.internal_note);
-                    if (lastAgentMsg) openArticleDraft(lastAgentMsg);
+                    if (lastAgentMsg) openCannedDraft(lastAgentMsg);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-aurora-300/70 bg-aurora-100/50 px-2.5 py-1 font-medium text-aurora-600 transition-colors hover:bg-aurora-100"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 py-1 font-medium text-ink-600 transition-colors hover:bg-mist-50 hover:text-ink"
                 >
-                  <Icon name="sparkles" className="h-3.5 w-3.5" />
-                  Publier cette résolution dans la base RAG
+                  <Icon name="canned" className="h-3.5 w-3.5" />
+                  Enregistrer comme modèle
                 </button>
               )}
               <button type="button" onClick={() => doAction('reopen')} className="font-medium text-lagoon-700 hover:underline">
@@ -1954,6 +2490,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               <Composer
                 ref={composerRef}
                 conversationId={conversationId}
+                botId={conv?.bot_id ?? null}
                 visitorName={visitor?.display_name ?? 'Visiteur'}
                 visitorEmail={visitor?.email ?? null}
                 visitorCompany={(visitor as any)?.company ?? null}
@@ -1962,6 +2499,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 agentName={agent.full_name ?? ''}
                 noteMode={noteMode}
                 onToggleNoteMode={setNoteMode}
+                replyingToNote={replyingToNote}
+                onCancelReplyNote={() => setReplyingToNote(null)}
                 onRunCopilot={() => runCopilot('draft')}
                 copilotBusy={copilotBusy}
                 sending={sending}
@@ -1986,10 +2525,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           />
           <aside
             aria-label="Contexte du visiteur"
-            className="fixed inset-y-0 right-0 z-50 flex w-[340px] max-w-[92vw] animate-slide-left flex-col overflow-hidden border-l border-mist-200 bg-mist-50 shadow-panel xl:static xl:z-auto xl:shadow-none"
+            className="fixed inset-y-0 right-0 z-50 flex w-[300px] 2xl:w-[340px] max-w-[92vw] animate-slide-left flex-col overflow-hidden border-l border-mist-300/80 bg-mist-100 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-panel xl:static xl:z-auto xl:pb-0 xl:pt-0 xl:shadow-none"
           >
             {/* En-tête compact + Carte identité toujours visible */}
-            <div className="shrink-0 border-b border-mist-200 bg-white px-3.5 pb-2.5 pt-3">
+            <div className="shrink-0 border-b border-mist-300/70 bg-mist-50/95 px-3.5 pb-2.5 pt-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Avatar name={visitor?.display_name ?? 'Visiteur'} size={36} className="shrink-0" />
@@ -2010,6 +2549,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       <span className="rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500">
                         {formatTicketRef(conv.ticket_number, conv.id)}
                       </span>
+                      {(visitor as any)?.identify_status === 'incomplete' && (
+                        <span
+                          title={
+                            Array.isArray((visitor as any)?.identify_issues) && (visitor as any).identify_issues.length > 0
+                              ? (visitor as any).identify_issues.map((c: string) => formatIdentifyIssue(c)).join(' · ')
+                              : 'Données identify() incomplètes ou invalides'
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-sun-300 bg-sun-50 px-1.5 py-0.5 text-[10px] font-semibold text-sun-700"
+                        >
+                          <Icon name="alert" className="h-3 w-3 shrink-0" />
+                          <span>Identification incomplète</span>
+                        </span>
+                      )}
+                      {(visitor as any)?.identify_status === 'missing' &&
+                        !visitor?.email &&
+                        !(visitor as any)?.external_id &&
+                        (!visitor?.display_name || visitor.display_name === 'Visiteur') && (
+                          <span
+                            title="Aucun appel window.Luminae.identify() reçu pour ce visiteur"
+                            className="inline-flex items-center rounded-md border border-mist-300 bg-mist-100 px-1.5 py-0.5 text-[10px] font-medium text-ink-600"
+                          >
+                            Non identifié
+                          </span>
+                        )}
                     </div>
                   </div>
                 </div>
@@ -2121,7 +2684,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                     <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
-                        <Icon name="monitor" className="h-3 w-3 text-aurora-600" />
+                        <Icon name="cpu" className="h-3 w-3 text-aurora-600" />
                         <span>Système</span>
                       </div>
                       <p className="mt-1 truncate text-xs font-semibold text-ink" title={conv.os ?? 'Inconnu'}>
@@ -2131,7 +2694,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                     <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
-                        <Icon name="user" className="h-3 w-3 text-ink-500" />
+                        <Icon name={conv.device_type === 'mobile' ? 'smartphone' : 'laptop'} className="h-3 w-3 text-ink-500" />
                         <span>Appareil</span>
                       </div>
                       <p className="mt-1 truncate text-xs font-semibold capitalize text-ink">
@@ -2141,7 +2704,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                     <div className="rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
                       <div className="flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wide text-ink-400">
-                        <Icon name="clock" className="h-3 w-3 text-sun-600" />
+                        <Icon name="activity" className="h-3 w-3 text-sun-600" />
                         <span>Activité</span>
                       </div>
                       <p className="mt-1 truncate text-xs font-semibold text-ink">
@@ -2149,6 +2712,43 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       </p>
                     </div>
                   </section>
+
+                    {(() => {
+                      if (!externalCard?.enabled) return null;
+                      const cardUrl = buildExternalCardUrl(externalCard.url_template, {
+                        visitorId: visitor?.id ?? conv.visitor_id,
+                        externalId: (visitor as any)?.external_id ?? null,
+                        email: visitor?.email ?? null,
+                        conversationId: conv.id
+                      });
+                      if (!cardUrl) return null;
+                      return (
+                        <section className="rounded-xl border border-mist-200 bg-white p-3 shadow-card">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <h3 className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-ink-500">
+                              <Icon name="integrations" className="h-3.5 w-3.5 text-lagoon-600" />
+                              <span className="truncate">{externalCard.title || 'Fiche métier externe'}</span>
+                            </h3>
+                            <a
+                              href={cardUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="shrink-0 text-[11px] font-medium text-lagoon-700 hover:underline"
+                            >
+                              Ouvrir
+                            </a>
+                          </div>
+                          <iframe
+                            src={cardUrl}
+                            title={externalCard.title || 'Fiche métier externe'}
+                            sandbox="allow-scripts allow-same-origin allow-forms"
+                            referrerPolicy="no-referrer"
+                            style={{ height: `${externalCard.height}px` }}
+                            className="w-full rounded-lg border border-mist-200 bg-mist-50"
+                          />
+                        </section>
+                      );
+                    })()}
 
                   {/* Contexte métier structuré (custom_context transmis par window.Luminae.identify) */}
                   {(conv as any).custom_context &&
@@ -2178,7 +2778,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <section className="rounded-xl border border-mist-200 bg-white p-3 shadow-card">
                     <div className="mb-2 flex items-center justify-between gap-2">
                       <h3 className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-ink-500">
-                        <Icon name="globe" className="h-3.5 w-3.5 text-lagoon-600" />
+                        <Icon name="compass" className="h-3.5 w-3.5 text-lagoon-600" />
                         <span>Parcours pages ({visitedPages.length})</span>
                       </h3>
                       {visitor?.first_seen_at && !isNaN(new Date(visitor.first_seen_at).getTime()) && (
@@ -2240,20 +2840,6 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       </ol>
                     )}
                   </section>
-
-                  {/* Priorité, SLA & Snooze */}
-                  <SupportDrawerTools
-                    key={`${conv.id}-${visitor?.id ?? ''}-overview`}
-                    section="overview"
-                    conv={conv}
-                    visitor={visitor}
-                    visitorHistory={visitorHistory}
-                    onConversationUpdated={(fresh) => setConv(fresh)}
-                    onVisitorNotesSaved={(notes) => setVisitor((v) => (v ? { ...v, notes } : v))}
-                    onMerged={(targetId) => {
-                      window.location.href = `/inbox/${targetId}`;
-                    }}
-                  />
                 </>
               )}
 
@@ -2292,7 +2878,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <section className="space-y-2.5">
                   {visitorHistory.length === 0 ? (
                     <div className="rounded-xl border border-mist-200 bg-white p-6 text-center shadow-card">
-                      <Icon name="clock" className="mx-auto h-5 w-5 text-ink-300" />
+                      <Icon name="clock" className="mx-auto h-5 w-5 text-ink-400" />
                       <p className="mt-2 text-xs font-medium text-ink-600">Premier échange avec ce visiteur</p>
                       <p className="mt-0.5 text-2xs text-ink-400">Ses futures conversations apparaîtront ici.</p>
                     </div>
@@ -2407,80 +2993,113 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         </>
       )}
 
-      {/* Modale : transformer une réponse en article */}
-      {articleDraft && (
+      {/* Modale : enregistrer une réponse comme modèle prédéfini */}
+      {cannedDraft && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="article-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+          aria-labelledby="canned-modal-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-ink-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
           onKeyDown={(e) => {
-            if (e.key === 'Escape') setArticleDraft(null);
+            if (e.key === 'Escape') setCannedDraft(null);
           }}
         >
-          <div className="w-full max-w-lg animate-slide-up rounded-2xl bg-white p-6 shadow-panel">
-            <h3 id="article-modal-title" className="font-display text-base font-bold text-ink">
-              Créer un article de connaissances
+          <div className="w-full max-w-lg animate-slide-up rounded-t-2xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-panel sm:rounded-2xl sm:p-6">
+            <h3 id="canned-modal-title" className="font-display text-base font-bold text-ink">
+              Enregistrer comme modèle de réponse
             </h3>
             <p className="mt-1 text-xs text-ink-500">
-              Cet article sera automatiquement indexé et utilisé par le bot pour répondre instantanément aux questions similaires.
+              Réutilisez cette réponse en un clic dans le composeur via son raccourci <code className="rounded bg-mist-100 px-1 font-mono text-ink">/</code>.
             </p>
 
             <div className="mt-4 space-y-3">
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Titre de l&apos;article</span>
+                <span className="mb-1 block text-xs font-medium text-ink-600">Titre du modèle</span>
                 <input
-                  className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs outline-none focus:border-lagoon-400"
-                  value={articleDraft.title}
-                  onChange={(e) => setArticleDraft({ ...articleDraft, title: e.target.value })}
+                  className="w-full rounded-xl border border-mist-300 px-3.5 py-2 text-xs outline-none focus:border-lagoon-400"
+                  value={cannedDraft.title}
+                  onChange={(e) => setCannedDraft({ ...cannedDraft, title: e.target.value })}
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-ink-600">Catégorie</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-600">Raccourci (/)</span>
                   <input
-                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs outline-none focus:border-lagoon-400"
-                    value={articleDraft.category}
-                    onChange={(e) => setArticleDraft({ ...articleDraft, category: e.target.value })}
-                    placeholder="Ex. Facturation"
+                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2 font-mono text-xs outline-none focus:border-lagoon-400"
+                    value={cannedDraft.shortcode}
+                    onChange={(e) =>
+                      setCannedDraft({
+                        ...cannedDraft,
+                        shortcode: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40)
+                      })
+                    }
+                    placeholder="ex. bonjour-support"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-ink-600">Tags contextuels</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-600">Dossier</span>
                   <input
-                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs outline-none focus:border-lagoon-400"
-                    value={articleDraft.tags}
-                    onChange={(e) => setArticleDraft({ ...articleDraft, tags: e.target.value })}
-                    placeholder="windows, safari"
+                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2 text-xs outline-none focus:border-lagoon-400"
+                    value={cannedDraft.folder}
+                    onChange={(e) => setCannedDraft({ ...cannedDraft, folder: e.target.value })}
+                    placeholder="Général"
                   />
                 </label>
               </div>
 
+              {agent.role === 'admin' && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-medium text-ink-600">Visibilité :</span>
+                  {(
+                    [
+                      ['shared', 'Partagé avec l’équipe'],
+                      ['personal', 'Personnel']
+                    ] as const
+                  ).map(([vis, lbl]) => (
+                    <button
+                      key={vis}
+                      type="button"
+                      onClick={() => setCannedDraft({ ...cannedDraft, visibility: vis })}
+                      className={cn(
+                        'rounded-lg border px-2.5 py-1 text-2xs font-medium transition-colors',
+                        cannedDraft.visibility === vis
+                          ? 'border-lagoon-600 bg-lagoon-50 text-lagoon-700'
+                          : 'border-mist-300 bg-white text-ink-600 hover:bg-mist-50'
+                      )}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Contenu de la solution</span>
+                <span className="mb-1 block text-xs font-medium text-ink-600">Contenu du modèle</span>
                 <textarea
-                  rows={6}
-                  className="w-full resize-y rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs leading-relaxed outline-none focus:border-lagoon-400 font-sans"
-                  value={articleDraft.content}
-                  onChange={(e) => setArticleDraft({ ...articleDraft, content: e.target.value })}
+                  rows={5}
+                  className="w-full resize-y rounded-xl border border-mist-300 px-3.5 py-2 text-xs leading-relaxed outline-none focus:border-lagoon-400 font-sans"
+                  value={cannedDraft.content}
+                  onChange={(e) => setCannedDraft({ ...cannedDraft, content: e.target.value })}
                 />
               </label>
             </div>
 
             <div className="mt-5 flex items-center justify-end gap-2 border-t border-mist-300/60 pt-4">
               <button
-                onClick={() => setArticleDraft(null)}
+                type="button"
+                onClick={() => setCannedDraft(null)}
                 className="rounded-xl border border-mist-300 px-4 py-2 text-xs font-semibold text-ink-600 hover:bg-mist"
               >
                 Annuler
               </button>
               <button
-                onClick={saveArticleDraft}
-                disabled={sending || !articleDraft.title.trim() || !articleDraft.content.trim()}
-                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-40 shadow-glow-sm"
+                type="button"
+                onClick={saveCannedDraft}
+                disabled={sending || !cannedDraft.title.trim() || !cannedDraft.shortcode.trim() || !cannedDraft.content.trim()}
+                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-lagoon-700 disabled:opacity-40 shadow-glow-sm"
               >
-                {sending ? 'Indexation en cours…' : 'Enregistrer dans la base de connaissances'}
+                {sending ? 'Enregistrement…' : 'Enregistrer le modèle'}
               </button>
             </div>
           </div>
@@ -2543,6 +3162,20 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               onToggleMode={() => setCobrowseMode((m) => (m === 'dom' ? 'iframe' : 'dom'))}
               onPoint={sendPointer}
               onScroll={sendCobrowseScroll}
+              onScrollTop={sendCobrowseScrollTop}
+              onRefresh={sendCobrowseRefresh}
+              onDraw={sendCobrowseDraw}
+              onClearDraw={sendCobrowseClearDraw}
+              onFillField={sendCobrowseFill}
+              onNavigateUrl={sendCobrowseNavigate}
+              onStartScreenShare={
+                call.status === 'idle'
+                  ? () => {
+                      setCobrowseFullscreen(false);
+                      call.startScreenOnly();
+                    }
+                  : undefined
+              }
               interactiveClick={cobrowseInteractive}
               onToggleInteractive={() => setCobrowseInteractive((v) => !v)}
             />

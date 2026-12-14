@@ -116,8 +116,23 @@ function testConditionBranches() {
   console.log('ok     branches de condition (true/false et open/closed)');
 }
 
+function testDiagnosticWorkflowTemplate() {
+  const diagTmpl = VISUAL_WORKFLOW_TEMPLATES.find((t) => t.id === 'vwf_auto_diagnostics');
+  assert.ok(diagTmpl, 'Le modèle vwf_auto_diagnostics doit exister');
+  const checklist = validateVisualWorkflow(diagTmpl);
+  assert.strictEqual(checklist.canPublish, true, 'Le modèle diagnostic doit être publiable');
+  const actionTypes = diagTmpl.nodes
+    .filter((n) => n.type === 'action')
+    .map((n) => n.data.actionType);
+  assert.ok(actionTypes.includes('trigger_speed_test'));
+  assert.ok(actionTypes.includes('trigger_media_test'));
+  assert.ok(actionTypes.includes('trigger_technical_diagnostic'));
+  console.log('ok     validation workflow diagnostic interactif');
+}
+
 testWorkflowValidation();
 testWorkflowImportExport();
 testConditionBranches();
+testDiagnosticWorkflowTemplate();
 
 console.log('\nTous les tests de validation de workflows passent avec succès.');

@@ -10,6 +10,7 @@
  */
 
 import { useEffect, useId, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { cn } from '@/lib/utils';
 import { Icon } from '@/components/icons';
 
@@ -274,13 +275,30 @@ export function Switch({
   );
 }
 
-/** Aide contextuelle accessible (survol, focus clavier, clic sur mobile). */
+/** Aide contextuelle accessible (survol, focus clavier, clic sur mobile), rendue en portail pour éviter le rognage sur mobile. */
 export function InfoHint({ text, label = 'Aide' }: { text: string; label?: string }) {
   const [open, setOpen] = useState(false);
+  const [coords, setCoords] = useState<{ top: number; left: number; above: boolean } | null>(null);
   const ref = useRef<HTMLSpanElement>(null);
+  const btnRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     if (!open) return;
+    function updatePosition() {
+      const btn = btnRef.current;
+      if (!btn) return;
+      const rect = btn.getBoundingClientRect();
+      const width = 240;
+      const margin = 12;
+      const left = Math.max(margin, Math.min(rect.left + rect.width / 2 - width / 2, window.innerWidth - width - margin));
+      const above = rect.bottom + 120 > window.innerHeight && rect.top > 120;
+      setCoords({
+        top: above ? rect.top - 6 : rect.bottom + 6,
+        left,
+        above
+      });
+    }
+    updatePosition();
     function onDocPointer(e: MouseEvent) {
       if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false);
     }
@@ -289,15 +307,20 @@ export function InfoHint({ text, label = 'Aide' }: { text: string; label?: strin
     }
     document.addEventListener('mousedown', onDocPointer);
     document.addEventListener('keydown', onKey);
+    window.addEventListener('resize', updatePosition);
+    window.addEventListener('scroll', updatePosition, true);
     return () => {
       document.removeEventListener('mousedown', onDocPointer);
       document.removeEventListener('keydown', onKey);
+      window.removeEventListener('resize', updatePosition);
+      window.removeEventListener('scroll', updatePosition, true);
     };
   }, [open]);
 
   return (
     <span ref={ref} className="relative inline-flex">
       <button
+        ref={btnRef}
         type="button"
         aria-label={label}
         aria-expanded={open}
@@ -310,14 +333,23 @@ export function InfoHint({ text, label = 'Aide' }: { text: string; label?: strin
       >
         <Icon name="info" className="h-3.5 w-3.5" />
       </button>
-      {open && (
-        <span
-          role="tooltip"
-          className="absolute left-1/2 top-6 z-50 w-60 -translate-x-1/2 animate-pop-in rounded-lg bg-ink-950 px-2.5 py-2 text-2xs font-normal normal-case tracking-normal text-mist-200 shadow-pop"
-        >
-          {text}
-        </span>
-      )}
+      {open &&
+        coords &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <span
+            role="tooltip"
+            style={{
+              top: coords.top,
+              left: coords.left,
+              transform: coords.above ? 'translateY(-100%)' : undefined
+            }}
+            className="fixed z-[90] w-60 animate-pop-in rounded-lg bg-ink-950 px-2.5 py-2 text-2xs font-normal normal-case tracking-normal text-mist-200 shadow-pop"
+          >
+            {text}
+          </span>,
+          document.body
+        )}
     </span>
   );
 }
@@ -580,7 +612,7 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         className={cn(
-          'relative z-10 flex max-h-[90vh] w-full flex-col overflow-hidden rounded-t-2xl border border-mist-300 bg-white shadow-panel outline-none animate-slide-up sm:rounded-2xl',
+          'relative z-10 flex max-h-[90dvh] w-full flex-col overflow-hidden rounded-t-2xl border border-mist-300 bg-white shadow-panel outline-none animate-slide-up sm:rounded-2xl',
           size === 'sm' && 'sm:max-w-md',
           size === 'md' && 'sm:max-w-xl',
           size === 'lg' && 'sm:max-w-3xl'
@@ -595,8 +627,12 @@ export function Modal({
             <Icon name="close" />
           </IconButton>
         </div>
-        <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">{children}</div>
-        {footer && <div className="flex items-center justify-end gap-2 border-t border-mist-200 px-5 py-3">{footer}</div>}
+        <div className={cn('min-h-0 flex-1 overflow-y-auto px-5 py-4', !footer && 'pb-[max(1rem,env(safe-area-inset-bottom))]')}>{children}</div>
+        {footer && (
+          <div className="flex items-center justify-end gap-2 border-t border-mist-200 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
+            {footer}
+          </div>
+        )}
       </div>
     </div>
   );
@@ -616,7 +652,13 @@ export function Tabs<T extends string>({
   className?: string;
 }) {
   return (
-    <div role="tablist" className={cn('inline-flex max-w-full gap-0.5 overflow-x-auto rounded-lg bg-mist-200/70 p-0.5', className)}>
+    <div
+      role="tablist"
+      className={cn(
+        'flex w-full flex-wrap gap-1 rounded-xl bg-mist-200/70 p-1 sm:inline-flex sm:w-auto sm:flex-nowrap sm:gap-0.5 sm:rounded-lg sm:p-0.5',
+        className
+      )}
+    >
       {tabs.map((t) => {
         const active = t.key === value;
         return (
@@ -626,7 +668,7 @@ export function Tabs<T extends string>({
             aria-selected={active}
             onClick={() => onChange(t.key)}
             className={cn(
-              'flex h-7 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium',
+              'flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-medium sm:h-7 sm:min-h-0 sm:shrink-0 sm:rounded-md sm:py-0',
               active
                 ? 'bg-white text-ink shadow-[inset_0_1px_0_rgba(255,255,255,0.9),0_1px_2px_rgba(8,22,36,0.08)]'
                 : 'text-ink-500 hover:bg-white/50 hover:text-ink'

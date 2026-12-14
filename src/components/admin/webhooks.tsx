@@ -23,28 +23,52 @@ const AVAILABLE_EVENTS = [
   { id: 'feedback.submitted', label: 'Évaluation satisfaction (Pouce haut / bas) reçue' }
 ];
 
+function generateWebhookSecret(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && crypto.getRandomValues) {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return 'whsec_' + Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 const DEFAULT_WEBHOOK: WebhookSettings = {
   url: '',
-  secret: 'whsec_' + Math.random().toString(36).substring(2, 15),
+  secret: '',
   enabled: false,
   events: ['conversation.escalated', 'conversation.resolved']
 };
 
-export function WebhooksPanel() {
-  const [settings, setSettings] = useState<WebhookSettings>(DEFAULT_WEBHOOK);
+export function WebhooksPanel({ brandId }: { brandId?: string } = {}) {
+  const [settings, setSettings] = useState<WebhookSettings>(() => ({
+    ...DEFAULT_WEBHOOK,
+    secret: generateWebhookSecret()
+  }));
   const [busy, setBusy] = useState(false);
   const [testBusy, setTestBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [testResult, setTestResult] = useState<{ success: boolean; status?: number; message: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/advanced-settings?section=webhooks', { cache: 'no-store' })
+    setNotice(null);
+    setTestResult(null);
+    const qs = brandId ? `&brandId=${encodeURIComponent(brandId)}` : '';
+    fetch(`/api/admin/advanced-settings?section=webhooks${qs}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
-        if (j.webhooks) setSettings(j.webhooks);
+        if (j.webhooks) {
+          setSettings({
+            ...DEFAULT_WEBHOOK,
+            ...j.webhooks,
+            secret: j.webhooks.secret || generateWebhookSecret()
+          });
+        } else {
+          setSettings({ ...DEFAULT_WEBHOOK, secret: generateWebhookSecret() });
+        }
       })
       .catch(() => {});
-  }, []);
+  }, [brandId]);
 
   function toggleEvent(evtId: string) {
     setSettings((s) => {
@@ -95,7 +119,7 @@ export function WebhooksPanel() {
     const res = await fetch('/api/admin/advanced-settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ section: 'webhooks', data: settings })
+      body: JSON.stringify({ section: 'webhooks', data: settings, ...(brandId ? { brandId } : {}) })
     });
     const j = await res.json().catch(() => ({}));
     if (res.ok) {
@@ -163,7 +187,7 @@ export function WebhooksPanel() {
                   onClick={() =>
                     setSettings((s) => ({
                       ...s,
-                      secret: 'whsec_' + Math.random().toString(36).substring(2, 15)
+                      secret: generateWebhookSecret()
                     }))
                   }
                   className="shrink-0 self-start"

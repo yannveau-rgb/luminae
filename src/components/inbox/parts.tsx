@@ -58,22 +58,19 @@ export function Avatar({
 }) {
   const style = { width: size, height: size };
   return (
-    <div className="relative shrink-0" style={style}>
+    <div className={cn('relative shrink-0', className)} style={style}>
       {url ? (
         /* eslint-disable-next-line @next/next/no-img-element */
         <img
           src={url}
           alt={name ?? 'Avatar'}
           style={style}
-          className={cn('shrink-0 rounded-full object-cover ring-1 ring-black/5', className)}
+          className="h-full w-full shrink-0 rounded-full object-cover ring-1 ring-black/5"
         />
       ) : (
         <div
           style={style}
-          className={cn(
-            'flex shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-ink-700 to-ink-900 font-display font-bold text-white shadow-sm',
-            className
-          )}
+          className="flex h-full w-full shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-ink-700 to-ink-900 font-display font-bold text-white shadow-sm"
         >
           <span style={{ fontSize: Math.max(10, size * 0.38) }}>{initials(name)}</span>
         </div>

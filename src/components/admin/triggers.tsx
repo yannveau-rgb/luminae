@@ -35,19 +35,23 @@ const DEFAULT_TRIGGERS: ProactiveTrigger[] = [
   }
 ];
 
-export function TriggersPanel() {
+export function TriggersPanel({ botId }: { botId?: string | null } = {}) {
   const [triggers, setTriggers] = useState<ProactiveTrigger[]>(DEFAULT_TRIGGERS);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   useEffect(() => {
-    fetch('/api/admin/advanced-settings?section=triggers', { cache: 'no-store' })
+    setNotice(null);
+    const qs = botId ? `&botId=${encodeURIComponent(botId)}` : '';
+    fetch(`/api/admin/advanced-settings?section=triggers${qs}`, { cache: 'no-store' })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('http'))))
       .then((j) => {
-        if (Array.isArray(j.triggers)) setTriggers(j.triggers);
+        setTriggers(Array.isArray(j.triggers) ? j.triggers : DEFAULT_TRIGGERS);
       })
-      .catch(() => {});
-  }, []);
+      .catch(() => {
+        setNotice({ kind: 'error', text: 'Impossible de charger les messages proactifs.' });
+      });
+  }, [botId]);
 
   function addTrigger() {
     const newTrg: ProactiveTrigger = {
@@ -76,7 +80,7 @@ export function TriggersPanel() {
     const res = await fetch('/api/admin/advanced-settings', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ section: 'triggers', data: triggers })
+      body: JSON.stringify({ section: 'triggers', data: triggers, ...(botId ? { botId } : {}) })
     });
     if (res.ok) {
       setNotice({ kind: 'ok', text: 'Campagnes proactives enregistrées avec succès.' });
@@ -167,7 +171,7 @@ export function TriggersPanel() {
 
               <div className="sm:col-span-2">
                 <Field
-                  label="Message proactif envoyé par Lumi"
+                  label="Message proactif envoyé par l’assistant"
                   hint="Le visiteur recevra ce message dans le widget de façon engageante."
                 >
                   <textarea
