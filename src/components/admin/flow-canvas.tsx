@@ -798,7 +798,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
   const nodeHeight = 85;
 
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-ink-950 text-white select-none overflow-hidden animate-fade-in font-sans">
+    <div className="fixed inset-0 z-50 flex flex-col bg-ink-950 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] text-white select-none overflow-hidden animate-fade-in font-sans">
       <input
         ref={fileInputRef}
         type="file"
@@ -808,15 +808,16 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
       />
 
       {/* ── BARRE D'OUTILS SUPÉRIEURE ÉPURÉE ────────────────────────────────── */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 bg-ink-900/90 px-3.5 backdrop-blur-md z-30">
-        <div className="flex items-center gap-2">
+      <header className="flex min-h-12 shrink-0 flex-wrap items-center justify-between gap-2 border-b border-white/10 bg-ink-900/90 px-3 py-1.5 backdrop-blur-md z-30 sm:px-3.5">
+        <div className="flex min-w-0 items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={onClose}
-            className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-2xs font-semibold text-white/90 hover:bg-white/10 hover:text-white transition"
+            aria-label="Retour"
+            className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-2xs font-semibold text-white/90 hover:bg-white/10 hover:text-white transition sm:px-2.5"
           >
             <Icon name="arrow-left" className="h-3.5 w-3.5" />
-            <span>Retour</span>
+            <span className="hidden sm:inline">Retour</span>
           </button>
 
           {/* Undo / Redo */}
@@ -851,7 +852,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
               type="text"
               value={workflow.name}
               onChange={(e) => setWorkflow({ ...workflow, name: e.target.value })}
-              className="bg-transparent font-display text-xs font-semibold text-white outline-none border-b border-transparent hover:border-white/30 focus:border-lagoon-400 px-1 py-0.5 max-w-[160px] sm:max-w-xs truncate"
+              className="bg-transparent font-display text-xs font-semibold text-white outline-none border-b border-transparent hover:border-white/30 focus:border-lagoon-400 px-1 py-0.5 max-w-[115px] sm:max-w-xs truncate"
             />
           </div>
 
@@ -886,15 +887,17 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
           </button>
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 sm:gap-1.5">
           {/* Assistant IA */}
           <button
             type="button"
             onClick={() => setAiArchitectOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-aurora-400/40 bg-aurora-500/15 px-2.5 py-1 text-2xs font-medium text-aurora-300 hover:bg-aurora-500/25 transition-colors"
+            aria-label="Assistant IA"
+            title="Assistant IA"
+            className="inline-flex items-center gap-1 rounded-lg border border-aurora-400/40 bg-aurora-500/15 px-2 py-1 text-2xs font-medium text-aurora-300 hover:bg-aurora-500/25 transition-colors sm:px-2.5"
           >
             <Icon name="sparkles" className="h-3.5 w-3.5" />
-            <span>Assistant IA</span>
+            <span className="hidden sm:inline">Assistant IA</span>
           </button>
 
           {/* Réorganiser */}
@@ -931,21 +934,24 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
           <button
             type="button"
             onClick={() => setPaletteOpen(true)}
-            className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2.5 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition"
+            aria-label="Ajouter une étape"
+            title="Ajouter une étape"
+            className="inline-flex items-center gap-1 rounded-lg border border-white/20 bg-white/10 px-2 py-1 text-2xs font-semibold text-white hover:bg-white/20 transition sm:px-2.5"
           >
             <Icon name="plus" className="h-3.5 w-3.5" />
-            <span>Étape</span>
+            <span className="hidden sm:inline">Étape</span>
           </button>
 
           {/* Tester */}
           <button
             type="button"
             onClick={startSimulator}
+            aria-label="Tester le scénario"
             title="Simuler le scénario sans impacter vos clients"
-            className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-3 py-1 text-2xs font-medium text-white hover:bg-ink-700 transition-colors"
+            className="inline-flex items-center gap-1 rounded-lg bg-aurora-600 px-2.5 py-1 text-2xs font-medium text-white hover:bg-ink-700 transition-colors sm:px-3"
           >
             <Icon name="test" className="h-3.5 w-3.5" />
-            <span>Tester</span>
+            <span className="hidden sm:inline">Tester</span>
           </button>
 
           {/* Enregistrer / Publier avec garde-fou si problèmes détectés */}
@@ -959,7 +965,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
               void persist(workflow);
             }}
             disabled={saving}
-            className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-2xs font-semibold text-white hover:bg-lagoon-500 transition"
+            className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-3 py-1 text-2xs font-semibold text-white hover:bg-lagoon-700 transition"
           >
             <Icon name="check" className="h-3.5 w-3.5" />
             <span>{workflow.enabled ? 'Publier' : 'Enregistrer'}</span>
@@ -1243,7 +1249,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                           quickAddParentId === node.id
                             ? 'bg-lagoon-500 ring-2 ring-lagoon-300/60'
                             : isVisited
-                              ? 'bg-lagoon-600 hover:bg-lagoon-500'
+                              ? 'bg-lagoon-600 hover:bg-lagoon-700'
                               : 'bg-aurora-600 hover:bg-aurora-500'
                         )}
                       >
@@ -1492,7 +1498,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
       {/* ── TIROIR PROPRIÉTÉS DU BLOC SÉLECTIONNÉ ────────────────────────────── */}
       {selectedNode && (
-        <div className="absolute top-12 right-0 bottom-0 w-72 sm:w-80 border-l border-white/10 bg-ink-900/95 p-4 shadow-panel backdrop-blur-xl z-40 overflow-y-auto space-y-3 animate-slide-left text-xs">
+        <div className="fixed inset-x-0 bottom-0 top-auto z-40 max-h-[62dvh] space-y-3 overflow-y-auto rounded-t-2xl border-t border-white/10 bg-ink-900/95 p-4 pb-[max(1rem,env(safe-area-inset-bottom))] text-xs shadow-panel backdrop-blur-xl animate-slide-up sm:absolute sm:inset-x-auto sm:bottom-0 sm:right-0 sm:top-12 sm:max-h-none sm:w-80 sm:rounded-none sm:border-l sm:border-t-0 sm:pb-4 sm:animate-slide-left">
           <div className="flex items-center justify-between border-b border-white/10 pb-2">
             <h3 className="text-xs font-semibold text-white">Propriétés du bloc</h3>
             <button
@@ -1986,7 +1992,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                   void persist({ ...workflow, enabled: true });
                 }}
                 disabled={!workflow.nodes.some((n) => n.type === 'trigger')}
-                className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-500 transition disabled:opacity-50"
+                className="rounded-xl bg-lagoon-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-700 transition disabled:opacity-50"
               >
                 {diagnostics.length > 0 ? 'Publier quand même →' : 'Publier le scénario →'}
               </button>
@@ -1997,7 +2003,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
 
       {/* ── SIMULATEUR TEST COMPACT ─────────────────────────────────────────── */}
       {simulatorOpen && (
-        <div className="fixed top-14 right-4 z-50 w-80 rounded-2xl border border-white/15 bg-ink-900/95 shadow-panel backdrop-blur-xl p-3 space-y-2 animate-slide-up flex flex-col max-h-[78vh] text-xs">
+        <div className="fixed inset-x-3 top-14 z-50 flex max-h-[78vh] flex-col space-y-2 rounded-2xl border border-white/15 bg-ink-900/95 p-3 text-xs shadow-panel backdrop-blur-xl animate-slide-up sm:inset-x-auto sm:right-4 sm:w-80">
           <div className="flex items-center justify-between border-b border-white/10 pb-1.5">
             <div className="flex items-center gap-1.5">
               <span className="flex h-5 w-5 items-center justify-center rounded-lg bg-aurora-600 text-white">

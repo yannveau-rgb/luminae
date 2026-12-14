@@ -133,11 +133,15 @@ export function SnoozePopover({
 
       {open && (
         <>
-          <div className="fixed inset-0 z-40" onClick={() => setOpen(false)} aria-hidden />
+          <div
+            className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+            onClick={() => setOpen(false)}
+            aria-hidden
+          />
           <div
             role="dialog"
             aria-label="Programmer la mise en pause"
-            className="absolute right-0 top-10 z-50 w-72 animate-pop-in rounded-2xl border border-mist-200 bg-white p-3.5 shadow-pop"
+            className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-2xl border border-mist-300 bg-white p-3.5 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:right-0 sm:top-10 sm:max-h-none sm:w-72"
           >
             <div className="flex items-center justify-between gap-2 pb-2">
               <div className="flex items-center gap-1.5">

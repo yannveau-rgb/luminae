@@ -11,9 +11,10 @@ import { authenticateWidgetAction } from '@/lib/widget-context';
 export async function POST(req: Request) {
   try {
     const body = await req.json().catch(() => ({}));
-    const { conversationId, typing, token, contextToken } = body as {
+    const { conversationId, typing, preview, token, contextToken } = body as {
       conversationId?: string;
       typing?: boolean;
+      preview?: string;
       token?: string;
       contextToken?: string;
     };
@@ -35,7 +36,16 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: auth.error }, { status: auth.status });
     }
 
-    await broadcast(`conv:${conversationId}`, 'typing', { from: 'visitor', on: Boolean(typing) });
+    const cleanPreview =
+      typing && typeof preview === 'string'
+        ? preview.replace(/\s+/g, ' ').trim().slice(0, 160)
+        : '';
+
+    await broadcast(`conv:${conversationId}`, 'typing', {
+      from: 'visitor',
+      on: Boolean(typing),
+      preview: cleanPreview
+    });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error('[widget/typing]', err);

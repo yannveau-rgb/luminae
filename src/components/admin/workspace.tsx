@@ -44,7 +44,7 @@ export function AdminWorkspace({
 
   return (
     <PageChromeContext.Provider value={true}>
-      <div className="w-full px-4 py-5 sm:px-6 sm:py-6">
+      <div className="w-full px-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] pt-5 sm:px-6 sm:py-6">
         <div className={wide ? 'mx-auto w-full max-w-6xl' : 'mx-auto w-full max-w-3xl'}>
           <PageHeader eyebrow={group?.label ?? 'Pilotage'} title={meta.label} description={meta.description} />
           <div className="mt-5">

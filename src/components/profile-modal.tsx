@@ -18,10 +18,16 @@ import { Avatar } from '@/components/inbox/parts';
 import { cn } from '@/lib/utils';
 import {
   getNotificationPermission,
+  getPushDeviceStatus,
+  isIosDevice,
+  isStandalonePwa,
   notificationSupported,
   playAgentNotificationSound,
   requestNotificationPermission,
-  showBrowserNotification
+  sendServerPushTest,
+  showBrowserNotification,
+  syncPushSubscription,
+  type PushDeviceStatus
 } from '@/lib/browser-notify';
 import type { Agent } from '@/lib/types';
 
@@ -31,7 +37,9 @@ export interface AgentNotificationPrefs {
   sound: boolean;
   escalation: boolean;
   visitor_message: boolean;
+  new_message?: boolean;
   assigned: boolean;
+  mention: boolean;
 }
 
 const DEFAULT_PREFS: AgentNotificationPrefs = {
@@ -40,7 +48,9 @@ const DEFAULT_PREFS: AgentNotificationPrefs = {
   sound: true,
   escalation: true,
   visitor_message: true,
-  assigned: true
+  new_message: true,
+  assigned: true,
+  mention: true
 };
 
 type ProfileTab = 'presence' | 'account';
@@ -64,6 +74,8 @@ export function ProfileModal({
   const [silentMode, setSilentMode] = useState(false);
   const [prefs, setPrefs] = useState<AgentNotificationPrefs>(DEFAULT_PREFS);
   const [perm, setPerm] = useState<NotificationPermission | null>(() => getNotificationPermission());
+  const [pushStatus, setPushStatus] = useState<PushDeviceStatus | null>(null);
+  const [testingPush, setTestingPush] = useState(false);
   const [busy, setBusy] = useState(false);
   const [togglingOnline, setTogglingOnline] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
@@ -89,38 +101,106 @@ export function ProfileModal({
         if (cancelled || !j?.agent) return;
         setSilentMode(Boolean(j.agent.silent_mode));
         if (j.agent.notification_prefs) {
-          setPrefs({ ...DEFAULT_PREFS, ...j.agent.notification_prefs });
+          const p = j.agent.notification_prefs as Partial<AgentNotificationPrefs>;
+          const visitorMsg = p.visitor_message !== false && p.new_message !== false;
+          setPrefs({
+            ...DEFAULT_PREFS,
+            ...p,
+            visitor_message: visitorMsg,
+            new_message: visitorMsg,
+            mention: p.mention !== false
+          });
         }
       })
       .catch(() => {});
+
+    getPushDeviceStatus()
+      .then((st) => {
+        if (!cancelled && st) setPushStatus(st);
+      })
+      .catch(() => {});
+
     return () => {
       cancelled = true;
     };
   }, []);
 
   async function enableAndTestNotification() {
-    if (!notificationSupported()) {
+    if (isIosDevice() && !isStandalonePwa()) {
       setNotice({
         kind: 'error',
         text: 'Sur iPhone, ajoutez d’abord Luminae à l’écran d’accueil (Partager → Sur l’écran d’accueil) pour activer les notifications.'
       });
       return;
     }
-    const nextPerm = await requestNotificationPermission();
-    setPerm(nextPerm);
-    if (nextPerm === 'granted') {
-      playAgentNotificationSound();
-      showBrowserNotification({
-        title: 'Luminae · Notifications actives',
-        body: 'Vous recevrez les alertes de support directement sur cet appareil.',
-        url: '/inbox'
-      });
-      setNotice({ kind: 'ok', text: 'Notification de test envoyée sur cet appareil.' });
-    } else {
+    if (!notificationSupported()) {
       setNotice({
         kind: 'error',
-        text: 'Permission refusée : autorisez les notifications pour ce site dans les réglages de votre navigateur.'
+        text: 'Les notifications ne sont pas prises en charge par ce navigateur.'
       });
+      return;
+    }
+
+    setTestingPush(true);
+    setNotice(null);
+    try {
+      const nextPerm = await requestNotificationPermission();
+      setPerm(nextPerm);
+      if (nextPerm !== 'granted') {
+        setNotice({
+          kind: 'error',
+          text: 'Permission refusée : autorisez les notifications pour ce site dans les réglages de votre navigateur ou téléphone.'
+        });
+        return;
+      }
+
+      playAgentNotificationSound();
+      const syncRes = await syncPushSubscription();
+      const refreshedStatus = await getPushDeviceStatus();
+      if (refreshedStatus) setPushStatus(refreshedStatus);
+
+      if (syncRes.synced) {
+        const testRes = await sendServerPushTest(syncRes.endpoint);
+        if (testRes.ok) {
+          setNotice({
+            kind: 'ok',
+            text: 'Notification Push envoyée depuis le serveur : les alertes en arrière-plan sont actives sur cet appareil.'
+          });
+          return;
+        }
+        await showBrowserNotification({
+          title: 'Luminae · Notifications actives',
+          body: 'Alertes locales actives (le relais Push serveur a renvoyé une erreur : ' + (testRes.error || 'inconnue') + ').',
+          url: '/inbox'
+        });
+        setNotice({
+          kind: 'error',
+          text: testRes.error || 'L’abonnement est enregistré mais le test serveur Push a échoué.'
+        });
+        return;
+      }
+
+      await showBrowserNotification({
+        title: 'Luminae · Notifications actives',
+        body: 'Vous recevrez les alertes tant que l’application est ouverte.',
+        url: '/inbox'
+      });
+
+      if (syncRes.reason === 'not_configured') {
+        setNotice({
+          kind: 'ok',
+          text: 'Notification locale envoyée. Pour recevoir les alertes app fermée (Push mobile), configurez VAPID_PUBLIC_KEY et VAPID_PRIVATE_KEY sur le serveur.'
+        });
+      } else if (syncRes.reason === 'migration_pending') {
+        setNotice({
+          kind: 'ok',
+          text: 'Notification locale envoyée. Appliquez la migration 0026_push_subscriptions.sql pour activer le Push en arrière-plan.'
+        });
+      } else {
+        setNotice({ kind: 'ok', text: 'Notification de test envoyée sur cet appareil.' });
+      }
+    } finally {
+      setTestingPush(false);
     }
   }
 
@@ -248,6 +328,7 @@ export function ProfileModal({
           <Tabs<ProfileTab>
             value={tab}
             onChange={setTab}
+            className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto"
             tabs={[
               { key: 'presence', label: 'Disponibilité & alertes' },
               { key: 'account', label: 'Compte & mot de passe' }
@@ -299,11 +380,17 @@ export function ProfileModal({
                       <div>
                         <h3 className="text-ui font-semibold text-ink">Notifications sur cet appareil</h3>
                         <p className="text-2xs text-ink-500">
-                          {perm === 'granted'
-                            ? 'Autorisées dans ce navigateur'
+                          {isIosDevice() && !isStandalonePwa()
+                            ? 'Ajoutez l’app à l’écran d’accueil (Partager → Sur l’écran d’accueil)'
                             : perm === 'denied'
-                              ? 'Bloquées dans les réglages du navigateur'
-                              : 'Non encore activées sur cet appareil'}
+                              ? 'Bloquées dans les réglages du navigateur / téléphone'
+                              : perm === 'granted' && pushStatus?.deviceSubscribed
+                                ? `Push arrière-plan actif (${pushStatus.deviceCount} appareil${pushStatus.deviceCount > 1 ? 's' : ''})`
+                                : perm === 'granted' && pushStatus && !pushStatus.configured
+                                  ? 'Actives app ouverte (clés VAPID serveur requises pour l’arrière-plan)'
+                                  : perm === 'granted'
+                                    ? 'Autorisées — testez pour enregistrer cet appareil'
+                                    : 'Non encore activées sur cet appareil'}
                         </p>
                       </div>
                     </div>
@@ -311,11 +398,12 @@ export function ProfileModal({
                       type="button"
                       size="sm"
                       variant="secondary"
+                      loading={testingPush}
                       onClick={enableAndTestNotification}
                       className="shrink-0 self-start sm:self-center"
                     >
                       <Icon name="bell" className="h-3.5 w-3.5" />
-                      <span>{perm === 'granted' ? 'Envoyer un test' : 'Activer'}</span>
+                      <span>{perm === 'granted' ? 'Tester sur cet appareil' : 'Activer'}</span>
                     </Button>
                   </div>
 
@@ -365,9 +453,17 @@ export function ProfileModal({
                     />
                     <PrefToggleCard
                       checked={prefs.visitor_message}
-                      onChange={(checked) => setPrefs((p) => ({ ...p, visitor_message: checked }))}
+                      onChange={(checked) =>
+                        setPrefs((p) => ({ ...p, visitor_message: checked, new_message: checked }))
+                      }
                       label="Nouveaux messages"
                       hint="Réponses visiteurs"
+                    />
+                    <PrefToggleCard
+                      checked={prefs.mention}
+                      onChange={(checked) => setPrefs((p) => ({ ...p, mention: checked }))}
+                      label="Mentions @collègue"
+                      hint="Notes internes"
                     />
                   </div>
                 </div>
@@ -438,7 +534,7 @@ export function ProfileModal({
           </div>
 
           {/* Pied de modale fixe */}
-          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-mist-200 bg-mist-50/70 px-5 py-3">
+          <div className="flex shrink-0 items-center justify-end gap-2 border-t border-mist-200 bg-mist-50/70 px-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-3">
             <Button type="button" variant="secondary" size="sm" onClick={onClose} disabled={busy}>
               Fermer
             </Button>

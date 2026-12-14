@@ -73,9 +73,6 @@ export async function POST(req: Request) {
     }
 
     if (action === 'request_screenshot') {
-      await broadcast(`conv:${conversationId}`, 'assist:screenshot', {
-        agent_name: publicAgentName
-      });
       const { data: sysMsg } = await db
         .from('messages')
         .insert({
@@ -87,6 +84,10 @@ export async function POST(req: Request) {
         .select('*')
         .single();
       if (sysMsg) await broadcast(`conv:internal:${conversationId}`, 'note:new', sysMsg);
+      await broadcast(`conv:${conversationId}`, 'assist:screenshot', {
+        id: sysMsg?.id ?? null,
+        agent_name: publicAgentName
+      });
       return NextResponse.json({ ok: true });
     }
 

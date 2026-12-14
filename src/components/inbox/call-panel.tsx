@@ -772,7 +772,7 @@ export function AgentCallPanel({
             )}
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 flex-wrap items-center gap-1.5">
             {audioBlocked && call.remoteAudioStream && (
               <button
                 type="button"
@@ -814,7 +814,7 @@ export function AgentCallPanel({
                       <button
                         type="button"
                         onClick={() => setScreenFullscreen(true)}
-                        className="flex h-7 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-lagoon-500"
+                        className="flex h-7 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 text-xs font-medium text-white transition-colors hover:bg-lagoon-700"
                       >
                         <Icon name="maximize" className="h-3.5 w-3.5" />
                         <span>Plein écran</span>
@@ -838,7 +838,7 @@ export function AgentCallPanel({
             <button
               type="button"
               onClick={call.hangup}
-              className="flex h-7 items-center gap-1.5 rounded-lg bg-coral-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-coral-500"
+              className="flex h-7 items-center gap-1.5 rounded-lg bg-coral-600 px-2.5 text-xs font-semibold text-white transition-colors hover:bg-coral-700"
             >
               <Icon
                 name={call.mode === 'screen_only' ? 'close' : 'phone'}
@@ -907,7 +907,7 @@ export function AgentCallPanel({
           onKeyDown={(e) => {
             if (e.key === 'Escape') setScreenFullscreen(false);
           }}
-          className="fixed inset-0 z-50 flex flex-col bg-ink-950/95 p-3 backdrop-blur-sm sm:p-4"
+          className="fixed inset-0 z-50 flex flex-col bg-ink-950/95 px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] pt-[max(0.75rem,env(safe-area-inset-top))] backdrop-blur-sm sm:p-4"
         >
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-ink-900 px-4 py-2 text-white">
             <div className="flex items-center gap-2.5 text-sm font-semibold">
@@ -975,7 +975,7 @@ export function AgentCallPanel({
               <button
                 type="button"
                 onClick={call.hangup}
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-coral-600 px-3 text-xs font-semibold text-white hover:bg-coral-500"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-coral-600 px-3 text-xs font-semibold text-white hover:bg-coral-700"
               >
                 <Icon
                   name={call.mode === 'screen_only' ? 'close' : 'phone'}

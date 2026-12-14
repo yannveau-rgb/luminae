@@ -241,14 +241,17 @@ export function isDisposableEmail(email: string): boolean {
 
 /**
  * Adresse de l'appelant.
- * Priorité absolue aux headers injectés de manière fiable par l'infrastructure :
- * 1. `x-vercel-forwarded-for` (défini par Vercel, non falsifiable par le client)
+ * Priorité aux headers injectés de manière fiable par l'infrastructure :
+ * 1. `x-vercel-forwarded-for` uniquement sous Vercel (`process.env.VERCEL` défini) —
+ *    hors Vercel (auto-hébergement), cet en-tête est ignoré car falsifiable par le client.
  * 2. Première IP de `x-forwarded-for`
  * 3. `x-real-ip`
  */
 export function clientIp(req: Request): string {
-  const vercelIp = req.headers.get('x-vercel-forwarded-for')?.trim();
-  if (vercelIp) return vercelIp;
+  if (process.env.VERCEL) {
+    const vercelIp = req.headers.get('x-vercel-forwarded-for')?.trim();
+    if (vercelIp) return vercelIp;
+  }
 
   const forwarded = req.headers.get('x-forwarded-for');
   if (forwarded) {

@@ -62,9 +62,9 @@ export function AnalyticsScopeBar({
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-mist-200 bg-white px-3.5 py-2.5 shadow-card">
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex w-full flex-col gap-1.5 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:gap-2">
         <span className="text-2xs font-semibold uppercase tracking-wider text-ink-400">Lecture :</span>
-        <div className="inline-flex rounded-lg border border-mist-200 bg-mist-50 p-0.5">
+        <div className="grid w-full grid-cols-3 rounded-lg border border-mist-200 bg-mist-50 p-0.5 sm:inline-flex sm:w-auto">
           {(
             [
               { key: 'global', label: 'Vue globale' },
@@ -94,9 +94,9 @@ export function AnalyticsScopeBar({
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto">
         {(level === 'brand' || level === 'bot') && brands.length > 0 && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex w-full items-center gap-1.5 sm:w-auto">
             {selectedBrand && (
               <span
                 className="h-2.5 w-2.5 shrink-0 rounded-full"
@@ -116,7 +116,7 @@ export function AnalyticsScopeBar({
                   onChange({ brandId: nextBrand, botId: null });
                 }
               }}
-              className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              className="h-8 w-full max-w-full min-w-0 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500 sm:w-auto"
             >
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -136,7 +136,7 @@ export function AnalyticsScopeBar({
               const owner = brands.find((b) => b.bots.some((bt) => bt.id === nextBot));
               onChange({ brandId: owner?.id ?? brandId, botId: nextBot });
             }}
-            className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+            className="h-8 w-full max-w-full min-w-0 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500 sm:w-auto"
           >
             {availableBots.map((bt) => (
               <option key={bt.id} value={bt.id}>

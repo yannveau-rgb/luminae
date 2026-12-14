@@ -179,8 +179,22 @@ export async function PATCH(req: Request) {
     if (typeof silent_mode === 'boolean') patch.silent_mode = silent_mode;
     if (notification_prefs && typeof notification_prefs === 'object') {
       const prefs: Record<string, boolean> = {};
-      for (const key of ['assigned', 'new_message', 'mention']) {
-        prefs[key] = notification_prefs[key] !== false;
+      for (const key of [
+        'assigned',
+        'new_message',
+        'mention',
+        'visitor_message',
+        'escalation',
+        'browser',
+        'sound',
+        'mute_when_offline'
+      ]) {
+        if (key in notification_prefs || ['assigned', 'new_message', 'mention'].includes(key)) {
+          prefs[key] = notification_prefs[key] !== false;
+        }
+      }
+      if ('new_message' in prefs) {
+        prefs.visitor_message = prefs.new_message;
       }
       patch.notification_prefs = prefs as unknown as Json;
     }

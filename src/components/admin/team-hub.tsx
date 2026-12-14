@@ -22,14 +22,14 @@ export function TeamHub({ selfId, initialTab = 'members' }: { selfId: string; in
 
   return (
     <div className="space-y-4">
-      <div className="inline-flex flex-wrap rounded-xl border border-mist-200 bg-white p-1 shadow-card">
+      <div className="grid w-full grid-cols-2 gap-1 rounded-xl border border-mist-200 bg-white p-1 shadow-card sm:inline-flex sm:w-auto sm:flex-wrap">
         {SUB_TABS.map((t) => (
           <button
             key={t.key}
             type="button"
             onClick={() => setSub(t.key)}
             className={cn(
-              'inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+              'inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition sm:min-h-0',
               sub === t.key ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
             )}
           >

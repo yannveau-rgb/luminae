@@ -687,15 +687,17 @@ export async function escalateConversation(
     .select('*')
     .single();
 
-  await broadcast(`conv:${conv.id}`, 'typing', { from: 'bot', on: false });
-  await broadcast(`conv:${conv.id}`, 'message:new', msg);
-  await broadcast(`conv:${conv.id}`, 'conversation:update', {
-    id: conv.id,
-    status: nextStatus,
-    escalated_at: escalatedAt,
-    ...(routedAgentId ? { assigned_agent_id: routedAgentId } : {})
-  });
-  await broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id });
+  await Promise.all([
+    broadcast(`conv:${conv.id}`, 'typing', { from: 'bot', on: false }),
+    broadcast(`conv:${conv.id}`, 'message:new', msg),
+    broadcast(`conv:${conv.id}`, 'conversation:update', {
+      id: conv.id,
+      status: nextStatus,
+      escalated_at: escalatedAt,
+      ...(routedAgentId ? { assigned_agent_id: routedAgentId } : {})
+    }),
+    broadcast('inbox:all', 'inbox:update', { conversation_id: conv.id })
+  ]);
 
   const lastText = await lastVisitorText(conv.id);
   const queued = reaction.state === 'open' && availableAgents.length > 0;

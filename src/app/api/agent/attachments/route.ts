@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
-import { AuthError, requireAgent } from '@/lib/auth';
-import { supabaseAdmin } from '@/lib/supabase/admin';
+import { AuthError, assertConversationAccess, requireAgent } from '@/lib/auth';
 import { ALLOWED_MIME, MAX_ATTACHMENT_BYTES, uploadAttachment } from '@/lib/storage';
 import { verifierSignature } from '@/lib/file-signature';
 import { origineEtrangere } from '@/lib/csrf';
@@ -21,7 +20,7 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
     }
 
-    await requireAgent();
+    const agent = await requireAgent();
     const form = await req.formData();
     const file = form.get('file');
     const conversationId = (form.get('conversationId') ?? '').toString();
@@ -40,10 +39,8 @@ export async function POST(req: Request) {
       return NextResponse.json({ error: 'Type de fichier non autorisé.' }, { status: 415 });
     }
 
-    // Vérifie que la conversation existe (évite d'écrire des orphelins).
-    const { data: conv } = await supabaseAdmin()
-      .from('conversations').select('id').eq('id', conversationId).maybeSingle();
-    if (!conv) return NextResponse.json({ error: 'Conversation introuvable.' }, { status: 404 });
+    // Vérifie l'existence de la conversation et l'accès de l'agent à sa marque.
+    await assertConversationAccess(agent, conversationId);
 
     const bytes = new Uint8Array(await file.arrayBuffer());
 

@@ -223,13 +223,15 @@ export async function POST(req: Request) {
       }
     }
 
-    await broadcast(`conv:${conv.id}`, 'message:new', { ...msg, attachments: signedMsgAttachments });
-    await broadcast(`conv:${conv.id}`, 'conversation:update', { id: conv.id, status: conv.status });
-    await broadcast('inbox:all', 'inbox:update', {
-      conversation_id: conv.id,
-      brand_id: ctx.brandId,
-      bot_id: ctx.botId
-    });
+    await Promise.all([
+      broadcast(`conv:${conv.id}`, 'message:new', { ...msg, attachments: signedMsgAttachments }),
+      broadcast(`conv:${conv.id}`, 'conversation:update', { id: conv.id, status: conv.status }),
+      broadcast('inbox:all', 'inbox:update', {
+        conversation_id: conv.id,
+        brand_id: ctx.brandId,
+        bot_id: ctx.botId
+      })
+    ]);
 
     if (isNewConversation) {
       void dispatchBrandWebhook(ctx.brandId, 'conversation.created', {

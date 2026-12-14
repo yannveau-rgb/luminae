@@ -156,7 +156,7 @@ export function HelpCenterClient({
             </p>
             <Link
               href="/widget"
-              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white hover:bg-lagoon-500"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white hover:bg-lagoon-700"
             >
               Ouvrir le chat support
             </Link>

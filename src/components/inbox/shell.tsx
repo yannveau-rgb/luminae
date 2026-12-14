@@ -19,23 +19,29 @@ import {
   SegmentFilters,
   SelectionBar,
   type FilterSegment,
+  type ListTab,
   type ProfileFilter
 } from './list';
 import { normalizeProfileKey } from '@/lib/profiles';
 import { CannedPanel } from './canned-panel';
+import { FloatingAlertsStack, type FloatingAlert } from './floating-alerts';
 import { AdminWorkspace } from '@/components/admin/workspace';
 import { WorkspaceSidebar } from '@/components/workspace-sidebar';
 import { CommandBar } from '@/components/command-bar';
-import { PwaInstallBanner } from '@/components/pwa-install-banner';
+import { PwaInstallBanner, PwaInstallButton } from '@/components/pwa-install-banner';
 import { Icon } from '@/components/icons';
-import { resolveTab, type AdminTabKey, type NavKey } from '@/lib/navigation';
+import { resolveTab, tabMeta, type AdminTabKey, type NavKey } from '@/lib/navigation';
 import {
   getNotificationPermission,
+  isIosDevice,
+  isStandalonePwa,
   notificationSupported,
   playNotificationSound,
   registerNotificationServiceWorker,
   requestNotificationPermission,
-  showBrowserNotification
+  setAppBadgeCount,
+  showBrowserNotification,
+  syncPushSubscription
 } from '@/lib/browser-notify';
 
 export interface InboxItem {
@@ -221,16 +227,85 @@ export function InboxShell({
   const [notifOpen, setNotifOpen] = useState(false);
   const [cannedOpen, setCannedOpen] = useState(false);
   const [browserPermission, setBrowserPermission] = useState<NotificationPermission | null>(null);
-  const [incomingAlert, setIncomingAlert] = useState<{
-    id: string;
-    visitorName: string;
-    brandName: string | null;
-    preview: string;
-    at: number;
-  } | null>(null);
+  const [floatingAlerts, setFloatingAlerts] = useState<FloatingAlert[]>([]);
+  const [realtimeEpoch, setRealtimeEpoch] = useState(0);
   const prevOpenSnapshotRef = useRef<Map<string, { lastAt: string; unread: number }> | null>(null);
   const hasLoadedOpenOnceRef = useRef<boolean>(false);
-  const incomingToastTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const alertTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
+  const lastAlertedByConvRef = useRef<Map<string, number>>(new Map());
+  const realtimeHealthyRef = useRef<{ inbox: boolean; perso: boolean }>({ inbox: false, perso: false });
+  const lastInboxLoadAtRef = useRef<number>(0);
+  const selectedIdRef = useRef<string | null>(selectedId);
+  const currentViewRef = useRef<NavKey>(currentView);
+  const tabRef = useRef<ListTab>(tab);
+  useEffect(() => {
+    selectedIdRef.current = selectedId;
+    currentViewRef.current = currentView;
+    tabRef.current = tab;
+  }, [selectedId, currentView, tab]);
+
+  const dismissFloatingAlert = useCallback((key: string) => {
+    const timer = alertTimersRef.current.get(key);
+    if (timer) {
+      clearTimeout(timer);
+      alertTimersRef.current.delete(key);
+    }
+    setFloatingAlerts((prev) => prev.filter((a) => a.key !== key));
+  }, []);
+
+  const scheduleAlertDismiss = useCallback(
+    (key: string, delayMs = 9000) => {
+      const existing = alertTimersRef.current.get(key);
+      if (existing) clearTimeout(existing);
+      const timer = setTimeout(() => {
+        alertTimersRef.current.delete(key);
+        setFloatingAlerts((prev) => prev.filter((a) => a.key !== key));
+      }, delayMs);
+      alertTimersRef.current.set(key, timer);
+    },
+    []
+  );
+
+  const pauseAlertDismiss = useCallback((key: string) => {
+    const existing = alertTimersRef.current.get(key);
+    if (existing) {
+      clearTimeout(existing);
+      alertTimersRef.current.delete(key);
+    }
+  }, []);
+
+  const pushFloatingAlert = useCallback(
+    (alert: FloatingAlert) => {
+      setFloatingAlerts((prev) => {
+        const match = prev.find((a) =>
+          alert.conversationId ? a.conversationId === alert.conversationId : a.key === alert.key
+        );
+        // Si une notification serveur (`notifId`) vient d'arriver pour cette conversation,
+        // on enrichit sa marque sans écraser son intitulé (escalade / mention / assignation).
+        if (match && match.notifId && !alert.notifId && alert.at - match.at < 2500) {
+          scheduleAlertDismiss(match.key);
+          return prev.map((a) =>
+            a.key === match.key ? { ...a, subtitle: a.subtitle || alert.subtitle } : a
+          );
+        }
+
+        const rest = prev.filter((a) =>
+          alert.conversationId ? a.conversationId !== alert.conversationId : a.key !== alert.key
+        );
+        const next = [alert, ...rest].slice(0, 3);
+        const keepKeys = new Set(next.map((a) => a.key));
+        for (const [k, t] of alertTimersRef.current.entries()) {
+          if (!keepKeys.has(k)) {
+            clearTimeout(t);
+            alertTimersRef.current.delete(k);
+          }
+        }
+        return next;
+      });
+      scheduleAlertDismiss(alert.key);
+    },
+    [scheduleAlertDismiss]
+  );
   const agentNotifPrefsRef = useRef<{
     is_online: boolean;
     silent_mode: boolean;
@@ -293,9 +368,13 @@ export function InboxShell({
   useEffect(() => {
     const perm = getNotificationPermission();
     setBrowserPermission(perm);
-    if (perm === 'granted') {
-      registerNotificationServiceWorker().catch(() => {});
-    }
+    registerNotificationServiceWorker()
+      .then(() => {
+        if (perm === 'granted') {
+          return syncPushSubscription();
+        }
+      })
+      .catch(() => {});
   }, []);
 
   // Échap ferme le tiroir de navigation et le centre de notifications.
@@ -326,6 +405,9 @@ export function InboxShell({
   async function enableBrowserNotifications() {
     const perm = await requestNotificationPermission();
     setBrowserPermission(perm);
+    if (perm === 'granted') {
+      await syncPushSubscription().catch(() => {});
+    }
   }
 
   const load = useCallback(async (resolved: boolean) => {
@@ -386,12 +468,69 @@ export function InboxShell({
     loadNotifs();
   }, [loadNotifs]);
 
-  // Temps réel : mises à jour de la boîte + notifications personnelles
+  // Pont Service Worker -> fenêtre ouverte : navigation directe et réveil instantané sur Push reçu.
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const msg = event.data as {
+        type?: string;
+        url?: string;
+        payload?: { title?: string; body?: string; conversationId?: string | null; tag?: string };
+      } | null;
+      if (msg?.type === 'LUMINAE_NAVIGATE' && typeof msg.url === 'string' && msg.url.startsWith('/')) {
+        router.push(msg.url);
+        return;
+      }
+      if (msg?.type === 'LUMINAE_PUSH_RECEIVED' && msg.payload) {
+        const p = msg.payload;
+        void load(tabRef.current === 'resolved');
+        void loadNotifs();
+        const prefs = agentNotifPrefsRef.current;
+        const viewingSame =
+          typeof document !== 'undefined' &&
+          document.visibilityState === 'visible' &&
+          currentViewRef.current === 'inbox' &&
+          Boolean(p.conversationId) &&
+          selectedIdRef.current === p.conversationId;
+        if (!prefs.silent_mode && (!prefs.mute_when_offline || prefs.is_online) && !viewingSame) {
+          pushFloatingAlert({
+            key: p.conversationId ? `conv:${p.conversationId}` : `push:${p.tag ?? Date.now()}`,
+            conversationId: p.conversationId ?? null,
+            eyebrow: 'Notification',
+            title: p.title || 'Luminae · Nouveau message',
+            preview: p.body || 'Nouvelle activité dans la boîte de réception.',
+            at: Date.now()
+          });
+        }
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => navigator.serviceWorker.removeEventListener('message', onSwMessage);
+  }, [router, load, loadNotifs, pushFloatingAlert]);
+
+  // Temps réel : mises à jour de la boîte + notifications personnelles + auto-reconnexion & rafraîchissement JWT
   useEffect(() => {
     let inbox: ReturnType<typeof supabase.channel> | null = null;
     let perso: ReturnType<typeof supabase.channel> | null = null;
     let inboxDebounce: ReturnType<typeof setTimeout> | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
     let disposed = false;
+
+    const {
+      data: { subscription: authSub }
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (session?.access_token && !disposed) {
+        void supabase.realtime.setAuth(session.access_token);
+      }
+    });
+
+    const scheduleReconnect = () => {
+      if (disposed || reconnectTimer) return;
+      reconnectTimer = setTimeout(() => {
+        reconnectTimer = null;
+        if (!disposed) setRealtimeEpoch((n) => n + 1);
+      }, 2000);
+    };
 
     (async () => {
       const { data } = await supabase.auth.getSession();
@@ -400,22 +539,32 @@ export function InboxShell({
       await supabase.realtime.setAuth(accessToken);
       if (disposed) return;
 
-      // Debounce 600 ms sur inbox:update : réactif dès l'arrivée d'un message tout en évitant les rafales.
+      // Exécution immédiate si calme depuis 300 ms, sinon coalescence 120 ms pour éviter les rafales.
       const scheduleInboxReload = () => {
+        const now = Date.now();
+        if (now - lastInboxLoadAtRef.current >= 300 && !inboxDebounce) {
+          lastInboxLoadAtRef.current = now;
+          if (!disposed) void load(tab === 'resolved');
+          return;
+        }
         if (inboxDebounce) clearTimeout(inboxDebounce);
         inboxDebounce = setTimeout(() => {
           inboxDebounce = null;
-          if (!disposed) load(tab === 'resolved');
-        }, 600);
+          lastInboxLoadAtRef.current = Date.now();
+          if (!disposed) void load(tab === 'resolved');
+        }, 120);
       };
-
-      // Anti-spam notifications : au plus 1 alerte sonore/navigateur toutes les 5 s.
-      let lastNotifAlertAt = 0;
 
       // Canaux privés : voir `src/lib/broadcast.ts`.
       inbox = supabase.channel('inbox:all', { config: { private: true } });
       inbox.on('broadcast', { event: 'inbox:update' }, scheduleInboxReload).subscribe((st) => {
-        if (!disposed) setInboxRealtimeOk(st === 'SUBSCRIBED');
+        if (disposed) return;
+        const ok = st === 'SUBSCRIBED';
+        realtimeHealthyRef.current.inbox = ok;
+        setInboxRealtimeOk(ok && realtimeHealthyRef.current.perso);
+        if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+          scheduleReconnect();
+        }
       });
 
       perso = supabase.channel(`agent:${agent.id}`, { config: { private: true } });
@@ -425,15 +574,47 @@ export function InboxShell({
           const prefs = agentNotifPrefsRef.current;
           if (prefs.silent_mode) return;
           if (prefs.mute_when_offline && !prefs.is_online) return;
+
           const now = Date.now();
-          if (now - lastNotifAlertAt >= 5000) {
-            lastNotifAlertAt = now;
-            if (prefs.sound) playNotificationSound();
-            if (prefs.browser) {
-              showBrowserNotification({
+          const convKey = payload.conversation_id ?? payload.id;
+          const prevConvAlert = lastAlertedByConvRef.current.get(convKey) ?? 0;
+          const viewingSameConv =
+            typeof document !== 'undefined' &&
+            document.visibilityState === 'visible' &&
+            currentViewRef.current === 'inbox' &&
+            Boolean(payload.conversation_id) &&
+            selectedIdRef.current === payload.conversation_id;
+
+          if (!viewingSameConv) {
+            pushFloatingAlert({
+              key: payload.conversation_id ? `conv:${payload.conversation_id}` : `notif:${payload.id}`,
+              conversationId: payload.conversation_id ?? null,
+              notifId: payload.id,
+              eyebrow:
+                payload.type === 'assigned'
+                  ? 'Assignation'
+                  : payload.type === 'mention'
+                    ? 'Mention'
+                    : payload.type === 'new_message'
+                      ? 'Nouveau message'
+                      : 'Notification',
+              title: payload.title,
+              preview: payload.body || 'Nouvelle activité dans la boîte de réception.',
+              at: now
+            });
+          }
+
+          if (now - prevConvAlert >= 1500) {
+            lastAlertedByConvRef.current.set(convKey, now);
+            if (prefs.sound && !viewingSameConv) {
+              playNotificationSound();
+            }
+            if (prefs.browser && !viewingSameConv) {
+              void showBrowserNotification({
                 title: payload.title,
                 body: payload.body,
                 url: payload.conversation_id ? `/inbox/${payload.conversation_id}` : '/inbox',
+                tag: payload.conversation_id ? `luminae-conv-${payload.conversation_id}` : `luminae-notif-${payload.id}`,
                 onClick: () => {
                   if (payload.conversation_id) {
                     router.push(`/inbox/${payload.conversation_id}`);
@@ -443,18 +624,28 @@ export function InboxShell({
             }
           }
         })
-        .subscribe();
+        .subscribe((st) => {
+          if (disposed) return;
+          const ok = st === 'SUBSCRIBED';
+          realtimeHealthyRef.current.perso = ok;
+          setInboxRealtimeOk(ok && realtimeHealthyRef.current.inbox);
+          if (st === 'CHANNEL_ERROR' || st === 'TIMED_OUT' || st === 'CLOSED') {
+            scheduleReconnect();
+          }
+        });
     })();
 
     return () => {
       disposed = true;
+      authSub.unsubscribe();
       if (inboxDebounce) clearTimeout(inboxDebounce);
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       if (inbox) supabase.removeChannel(inbox);
       if (perso) supabase.removeChannel(perso);
     };
-  }, [supabase, agent.id, tab, load, router]);
+  }, [supabase, agent.id, tab, load, router, pushFloatingAlert, realtimeEpoch]);
 
-  // Filet de sécurité adaptatif : 15 s si Realtime indisponible, 60 s seulement en mode nominal + resync au retour sur l'onglet
+  // Filet de sécurité adaptatif : 15 s si Realtime indisponible, 60 s seulement en mode nominal + resync au retour / reconnexion réseau
   useEffect(() => {
     const ms = inboxRealtimeOk ? 60_000 : 15_000;
     const id = setInterval(() => {
@@ -462,18 +653,29 @@ export function InboxShell({
       load(tab === 'resolved');
       loadNotifs();
     }, ms);
-    const onVisible = () => {
-      if (document.visibilityState === 'visible') {
-        load(tab === 'resolved');
-        loadNotifs();
+    const onWake = () => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+      load(tab === 'resolved');
+      loadNotifs();
+      void supabase.auth.getSession().then(({ data }) => {
+        const tok = data.session?.access_token;
+        if (tok) void supabase.realtime.setAuth(tok);
+        if (!realtimeHealthyRef.current.inbox || !realtimeHealthyRef.current.perso) {
+          setRealtimeEpoch((n) => n + 1);
+        }
+      });
+      if (getNotificationPermission() === 'granted') {
+        void syncPushSubscription().catch(() => {});
       }
     };
-    document.addEventListener('visibilitychange', onVisible);
+    document.addEventListener('visibilitychange', onWake);
+    window.addEventListener('online', onWake);
     return () => {
       clearInterval(id);
-      document.removeEventListener('visibilitychange', onVisible);
+      document.removeEventListener('visibilitychange', onWake);
+      window.removeEventListener('online', onWake);
     };
-  }, [inboxRealtimeOk, load, loadNotifs, tab]);
+  }, [inboxRealtimeOk, load, loadNotifs, tab, supabase]);
 
   async function logout() {
     await supabase.auth.signOut();
@@ -650,8 +852,9 @@ export function InboxShell({
     };
   }, [openItems, agent.id, nowMs]);
 
-  // Indicateur dans le titre de l'onglet navigateur
+  // Indicateur dans le titre de l'onglet navigateur et pastille sur l'icône PWA
   useEffect(() => {
+    setAppBadgeCount(counts.actionable);
     if (typeof document === 'undefined') return;
     document.title =
       counts.actionable > 0
@@ -677,7 +880,7 @@ export function InboxShell({
 
     const candidates = openItems
       .filter((i) => {
-        if (i.status === 'resolved') return false;
+        if (i.status === 'resolved' || i.status === 'bot') return false;
         if (i.snoozed_until && new Date(i.snoozed_until).getTime() > Date.now()) return false;
         if (i.last_message?.sender !== 'visitor') return false;
         if (currentView === 'inbox' && selectedId === i.id) return false;
@@ -689,37 +892,57 @@ export function InboxShell({
       .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
 
     if (candidates.length === 0) return;
-    const latest = candidates[0];
-    setIncomingAlert({
-      id: latest.id,
-      visitorName: latest.visitor_name || 'Visiteur anonyme',
-      brandName: latest.brand_name || null,
-      preview: latest.last_message?.content || 'Nouveau message reçu',
-      at: Date.now()
-    });
-
     const prefs = agentNotifPrefsRef.current;
-    if (!prefs.silent_mode && prefs.sound && (!prefs.mute_when_offline || prefs.is_online)) {
-      playNotificationSound();
+    const now = Date.now();
+    if (!prefs.silent_mode && (!prefs.mute_when_offline || prefs.is_online)) {
+      for (const item of candidates.slice(0, 3).reverse()) {
+        pushFloatingAlert({
+          key: `conv:${item.id}`,
+          conversationId: item.id,
+          eyebrow: 'Nouveau message',
+          title: item.visitor_name || 'Visiteur anonyme',
+          subtitle: item.brand_name || null,
+          preview: item.last_message?.content || 'Nouveau message reçu',
+          at: now
+        });
+      }
     }
 
-    if (incomingToastTimerRef.current) clearTimeout(incomingToastTimerRef.current);
-    incomingToastTimerRef.current = setTimeout(() => {
-      setIncomingAlert(null);
-      incomingToastTimerRef.current = null;
-    }, 9000);
-  }, [openItems, currentView, selectedId]);
+    const latest = candidates[0];
+    const lastForConv = lastAlertedByConvRef.current.get(latest.id) ?? 0;
+    if (
+      !prefs.silent_mode &&
+      prefs.sound &&
+      (!prefs.mute_when_offline || prefs.is_online) &&
+      now - lastForConv >= 6000
+    ) {
+      lastAlertedByConvRef.current.set(latest.id, now);
+      playNotificationSound();
+    }
+  }, [openItems, currentView, selectedId, pushFloatingAlert]);
 
   // Ferme automatiquement l'alerte si l'agent ouvre cette conversation
   useEffect(() => {
-    if (incomingAlert && currentView === 'inbox' && selectedId === incomingAlert.id) {
-      setIncomingAlert(null);
+    if (currentView === 'inbox' && selectedId) {
+      const key = `conv:${selectedId}`;
+      const timer = alertTimersRef.current.get(key);
+      if (timer) {
+        clearTimeout(timer);
+        alertTimersRef.current.delete(key);
+      }
+      setFloatingAlerts((prev) =>
+        prev.some((a) => a.conversationId === selectedId)
+          ? prev.filter((a) => a.conversationId !== selectedId)
+          : prev
+      );
     }
-  }, [incomingAlert, currentView, selectedId]);
+  }, [currentView, selectedId]);
 
   useEffect(() => {
+    const timers = alertTimersRef.current;
     return () => {
-      if (incomingToastTimerRef.current) clearTimeout(incomingToastTimerRef.current);
+      for (const timer of timers.values()) clearTimeout(timer);
+      timers.clear();
     };
   }, []);
 
@@ -773,7 +996,7 @@ export function InboxShell({
   }
 
   return (
-    <div className="flex h-[100dvh] w-screen overflow-hidden bg-mist-100">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-mist-100">
       {/* Backdrop Mobile Drawer */}
       {mobileMenuOpen && (
         <div
@@ -817,7 +1040,7 @@ export function InboxShell({
             {/* ── Colonne Liste des conversations ─────────────────────────────────── */}
             <aside
               className={cn(
-                'flex w-full shrink-0 flex-col border-r border-mist-200 bg-white md:w-[280px] lg:w-[300px] xl:w-[320px]',
+                'flex w-full shrink-0 flex-col border-r border-mist-300/80 bg-mist-100 pt-[env(safe-area-inset-top)] md:w-[280px] md:pt-0 lg:w-[300px] xl:w-[320px]',
                 selectedId ? 'hidden md:flex' : 'flex'
               )}
             >
@@ -825,7 +1048,7 @@ export function InboxShell({
               <PwaInstallBanner />
 
               {/* En-tête : titre, réponses rapides, notifications */}
-              <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 px-3">
+              <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-300/70 bg-mist-50/90 px-3 backdrop-blur-md">
                 <div className="flex min-w-0 items-center gap-1.5">
                   <button
                     type="button"
@@ -845,6 +1068,7 @@ export function InboxShell({
                 </div>
 
                 <div className="flex items-center gap-0.5">
+                  <PwaInstallButton variant="header" />
                   <button
                     type="button"
                     onClick={() => setCannedOpen(true)}
@@ -873,11 +1097,15 @@ export function InboxShell({
 
                     {notifOpen && (
                       <>
-                        <div className="fixed inset-0 z-40" onClick={() => setNotifOpen(false)} aria-hidden />
+                        <div
+                          className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+                          onClick={() => setNotifOpen(false)}
+                          aria-hidden
+                        />
                         <div
                           role="dialog"
                           aria-label="Centre de notifications"
-                          className="absolute -right-2 top-11 z-50 w-80 max-w-[calc(100vw-24px)] animate-pop-in rounded-xl border border-mist-300/70 bg-white/95 p-2 shadow-pop backdrop-blur-xl"
+                          className="fixed inset-x-3 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-xl border border-mist-300 bg-white p-2 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:-right-2 sm:top-11 sm:max-h-none sm:w-80 sm:overflow-visible"
                         >
                           <div className="flex items-center justify-between px-2 pb-2 pt-1">
                             <span className="text-xs font-semibold text-ink">Notifications</span>
@@ -887,16 +1115,24 @@ export function InboxShell({
                               </button>
                             )}
                           </div>
-                          {notificationSupported() && browserPermission === 'default' && (
+                          {isIosDevice() && !isStandalonePwa() ? (
+                            <p className="mb-1 rounded-lg bg-sun-50 px-3 py-2 text-2xs leading-relaxed text-sun-700">
+                              Sur iPhone, ajoutez Luminae à l’écran d’accueil (<strong>Partager → Sur l’écran d’accueil</strong>) pour recevoir les notifications.
+                            </p>
+                          ) : notificationSupported() && browserPermission === 'default' ? (
                             <button
                               type="button"
                               onClick={enableBrowserNotifications}
                               className="mb-1 flex w-full items-center gap-2 rounded-lg bg-lagoon-50 px-3 py-2 text-left text-xs font-medium text-lagoon-700 transition-colors hover:bg-lagoon-100"
                             >
                               <Icon name="bell" className="h-3.5 w-3.5" />
-                              Activer les notifications du navigateur
+                              Activer les alertes sur cet appareil
                             </button>
-                          )}
+                          ) : notificationSupported() && browserPermission === 'denied' ? (
+                            <p className="mb-1 rounded-lg bg-coral-50 px-3 py-2 text-2xs text-coral-600">
+                              Notifications bloquées dans les réglages du navigateur / téléphone.
+                            </p>
+                          ) : null}
                           {notifs.length === 0 ? (
                             <p className="px-2 py-6 text-center text-xs text-ink-500">Aucune notification.</p>
                           ) : (
@@ -924,7 +1160,7 @@ export function InboxShell({
               </header>
 
               {/* Recherche, état, filtres essentiels (secondaires repliés par défaut) */}
-              <div className="space-y-2 border-b border-mist-200 p-3">
+              <div className="space-y-2 border-b border-mist-300/70 bg-mist-50/75 p-3">
                 <div className="flex items-center gap-1.5">
                   <div className="min-w-0 flex-1">
                     <SearchField ref={searchRef} value={searchQuery} onChange={setSearchQuery} />
@@ -1103,7 +1339,7 @@ export function InboxShell({
                           />
                           <button
                             type="submit"
-                            className="h-6 rounded-md bg-lagoon-600 px-2 text-2xs font-semibold text-white hover:bg-lagoon-500"
+                            className="h-6 rounded-md bg-lagoon-600 px-2 text-2xs font-semibold text-white hover:bg-lagoon-700"
                           >
                             OK
                           </button>
@@ -1151,7 +1387,7 @@ export function InboxShell({
                 />
               )}
 
-              <ul className="flex-1 divide-y divide-mist-200/70 overflow-y-auto overscroll-contain" aria-label="Liste des conversations">
+              <ul className="flex-1 space-y-1.5 overflow-y-auto overscroll-contain py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]" aria-label="Liste des conversations">
                 {loading && <ListSkeleton />}
 
                 {!loading && loadError && (
@@ -1241,22 +1477,24 @@ export function InboxShell({
           /* ── Espace d'administration : un seul rendu pour tous les écrans ────── */
           <main className="caustic-canvas flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto">
             {/* En-tête mobile collant : menu + retour direct aux conversations en 1 clic. */}
-            <div className="liquid-glass sticky top-0 z-10 flex items-center justify-between gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 py-2 md:hidden">
-              <div className="flex items-center gap-2">
+            <div className="liquid-glass sticky top-0 z-30 flex items-center justify-between gap-2 rounded-none border-x-0 border-t-0 border-b-mist-300/70 px-3 pb-2 pt-[max(0.5rem,env(safe-area-inset-top))] md:hidden">
+              <div className="flex min-w-0 items-center gap-2">
                 <button
                   type="button"
                   onClick={() => setMobileMenuOpen(true)}
-                  className="flex h-8 w-8 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-mist"
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-ink-600 transition-colors hover:bg-mist"
                   aria-label="Ouvrir le menu de navigation"
                 >
                   <Icon name="menu" className="h-4 w-4" />
                 </button>
-                <span className="font-display text-ui font-semibold text-ink">Luminae</span>
+                <span className="truncate font-display text-ui font-semibold text-ink">
+                  {tabMeta(currentView as AdminTabKey).label}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => switchNav('inbox')}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-white/90 px-2.5 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:bg-mist-100 hover:text-ink"
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-mist-300 bg-white/90 px-2.5 py-1.5 text-xs font-medium text-ink-700 transition-colors hover:bg-mist-100 hover:text-ink"
               >
                 <Icon name="arrow-left" className="h-3.5 w-3.5" />
                 <span>Conversations</span>
@@ -1280,56 +1518,36 @@ export function InboxShell({
 
       {cannedOpen && <CannedPanel agent={agent} variant="modal" onClose={() => setCannedOpen(false)} />}
 
-      {/* Alerte visuelle flottante : nouveau message visiteur à traiter */}
-      {incomingAlert && (
-        <div
-          role="status"
-          aria-live="polite"
-          className="fixed bottom-5 right-5 z-[60] flex w-[340px] max-w-[calc(100vw-2rem)] animate-pop-in items-start gap-3 rounded-2xl border border-coral-300 bg-white p-3.5 shadow-pop"
-        >
-          <span className="relative mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-coral-50 text-coral-600">
-            <Icon name="inbox" className="h-4 w-4" />
-            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 animate-ping rounded-full bg-coral-500 opacity-75" aria-hidden />
-            <span className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-coral-500" aria-hidden />
-          </span>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-2">
-              <p className="text-2xs font-bold uppercase tracking-wide text-coral-600">
-                Nouveau message à traiter
-              </p>
-              <button
-                type="button"
-                onClick={() => setIncomingAlert(null)}
-                aria-label="Fermer l’alerte"
-                className="flex h-5 w-5 items-center justify-center rounded text-ink-400 hover:bg-mist-100 hover:text-ink"
-              >
-                <Icon name="close" className="h-3.5 w-3.5" />
-              </button>
-            </div>
-            <p className="mt-0.5 truncate text-xs font-semibold text-ink">
-              {incomingAlert.visitorName}
-              {incomingAlert.brandName ? (
-                <span className="font-normal text-ink-500"> · {incomingAlert.brandName}</span>
-              ) : null}
-            </p>
-            <p className="mt-0.5 line-clamp-2 text-xs text-ink-600">{incomingAlert.preview}</p>
-            <div className="mt-2 flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const targetId = incomingAlert.id;
-                  setIncomingAlert(null);
-                  router.push(`/inbox/${targetId}`);
-                }}
-                className="inline-flex items-center gap-1 rounded-lg bg-lagoon-600 px-2.5 py-1 text-2xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700"
-              >
-                <span>Ouvrir la conversation</span>
-                <Icon name="arrow-right" className="h-3 w-3" />
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <FloatingAlertsStack
+        alerts={floatingAlerts}
+        onOpen={(alert) => {
+          dismissFloatingAlert(alert.key);
+          if (alert.notifId) {
+            setNotifs((prev) => prev.filter((n) => n.id !== alert.notifId));
+            fetch('/api/agent/notifications', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: alert.notifId })
+            }).catch(() => {});
+          }
+          router.push(alert.conversationId ? `/inbox/${alert.conversationId}` : '/inbox');
+        }}
+        onDismiss={dismissFloatingAlert}
+        onPause={pauseAlertDismiss}
+        onResume={scheduleAlertDismiss}
+        onReplied={(conversationId, notifId) => {
+          dismissFloatingAlert(`conv:${conversationId}`);
+          if (notifId) {
+            setNotifs((prev) => prev.filter((n) => n.id !== notifId));
+            fetch('/api/agent/notifications', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: notifId })
+            }).catch(() => {});
+          }
+          void load(tab === 'resolved');
+        }}
+      />
 
       <CommandBar
         open={commandOpen}

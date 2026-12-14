@@ -1,5 +1,6 @@
 import { supabaseAdmin } from './supabase/admin';
 import { broadcast } from './broadcast';
+import { isWebPushConfigured, sendWebPush } from './web-push';
 import type { Notification } from './types';
 
 /**
@@ -46,6 +47,7 @@ export async function notifyAgents(params: {
 
   const allowedForBrand = new Set((brandAccessRes.data ?? []).map((r: { agent_id: string }) => r.agent_id));
   const rows = [];
+  const pushAgentIds: string[] = [];
   for (const agent of agents) {
     if (params.exceptAgentId && agent.id === params.exceptAgentId) continue;
     if (params.onlyAgentId && agent.id !== params.onlyAgentId) continue;
@@ -79,12 +81,72 @@ export async function notifyAgents(params: {
       body: params.body ?? null,
       conversation_id: params.conversationId ?? null
     });
+    if (prefs.browser !== false) {
+      pushAgentIds.push(agent.id);
+    }
   }
 
   if (rows.length === 0) return;
   const { data: inserted } = await db.from('notifications').insert(rows).select('*');
+  const insertedRows = inserted ?? [];
 
-  for (const n of inserted ?? []) {
-    await broadcast(`agent:${n.agent_id}`, 'notification:new', n);
-  }
+  // Diffusion Realtime et envoi Web Push en parallèle pour une latence minimale.
+  const realtimeTask = Promise.allSettled(
+    insertedRows.map((n) => broadcast(`agent:${n.agent_id}`, 'notification:new', n))
+  );
+
+  const webPushTask =
+    pushAgentIds.length > 0 && isWebPushConfigured()
+      ? (async () => {
+          try {
+            const [{ data: subs, error: subErr }, { data: unreadRows }] = await Promise.all([
+              db
+                .from('push_subscriptions')
+                .select('id, agent_id, endpoint, p256dh, auth')
+                .in('agent_id', pushAgentIds),
+              db
+                .from('notifications')
+                .select('agent_id')
+                .in('agent_id', pushAgentIds)
+                .eq('read', false)
+            ]);
+
+            if (!subErr && subs && subs.length > 0) {
+              const unreadByAgent = new Map<string, number>();
+              for (const row of unreadRows ?? []) {
+                unreadByAgent.set(row.agent_id, (unreadByAgent.get(row.agent_id) ?? 0) + 1);
+              }
+
+              const targetUrl = params.conversationId ? `/inbox/${params.conversationId}` : '/inbox';
+              const tag = params.conversationId ? `luminae-conv-${params.conversationId}` : `luminae-type-${params.type}`;
+              const results = await Promise.allSettled(
+                subs.map((sub) =>
+                  sendWebPush(
+                    { endpoint: sub.endpoint, p256dh: sub.p256dh, auth: sub.auth },
+                    {
+                      title: params.title,
+                      body: params.body ?? '',
+                      url: targetUrl,
+                      tag,
+                      conversationId: params.conversationId ?? null,
+                      badgeCount: unreadByAgent.get(sub.agent_id)
+                    }
+                  ).then((res) => ({ id: sub.id, gone: res.gone }))
+                )
+              );
+
+              const goneIds = results
+                .filter((r): r is PromiseFulfilledResult<{ id: string; gone: boolean }> => r.status === 'fulfilled' && r.value.gone)
+                .map((r) => r.value.id);
+              if (goneIds.length > 0) {
+                await db.from('push_subscriptions').delete().in('id', goneIds);
+              }
+            }
+          } catch (err) {
+            console.warn('[notify] Web Push ignoré:', err);
+          }
+        })()
+      : Promise.resolve();
+
+  await Promise.all([realtimeTask, webPushTask]);
 }

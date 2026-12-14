@@ -752,7 +752,7 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
             <button
               type="button"
               onClick={call.hangup}
-              className="shrink-0 rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-coral-500"
+              className="shrink-0 rounded-lg bg-coral-600 px-2.5 py-1 text-[11px] font-semibold text-white transition hover:bg-coral-700"
             >
               {call.callMode === 'screen_only' ? 'Arrêter' : 'Raccrocher'}
             </button>
@@ -788,7 +788,7 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
                 <button
                   type="button"
                   onClick={call.stopScreenShare}
-                  className="flex-1 rounded-lg bg-coral-600/90 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-coral-500"
+                  className="flex-1 rounded-lg bg-coral-600/90 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-coral-700"
                 >
                   Arrêter l’écran
                 </button>
@@ -796,7 +796,7 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
                 <button
                   type="button"
                   onClick={call.startScreenShare}
-                  className="flex-1 rounded-lg bg-lagoon-600 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-lagoon-500"
+                  className="flex-1 rounded-lg bg-lagoon-600 px-2 py-1 text-[11px] font-semibold text-white transition hover:bg-lagoon-700"
                 >
                   Partager mon écran
                 </button>
@@ -857,7 +857,7 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
                 type="button"
                 disabled={call.busy}
                 onClick={call.acceptCall}
-                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 disabled:opacity-50"
+                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-700 disabled:opacity-50"
               >
                 {call.busy
                   ? 'Connexion…'
@@ -908,7 +908,7 @@ export function VisitorCallOverlay({ call }: { call: VisitorCallController }) {
               <button
                 type="button"
                 onClick={call.startScreenShare}
-                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500"
+                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-700"
               >
                 Partager mon écran
               </button>

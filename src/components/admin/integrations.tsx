@@ -579,7 +579,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
             </div>
 
             <Field
-              label="Secret d’authentification (en-tête X-Telephony-Secret ou ?secret=…)"
+              label="Secret d’authentification (en-tête X-Telephony-Secret ou Authorization: Bearer …)"
               hint="Cliquez sur « Enregistrer » juste en dessous après avoir généré le secret."
             >
               <div className="flex gap-2">
@@ -706,7 +706,7 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
             </Field>
 
             <Field
-              label="Secret d’authentification (en-tête X-Email-Secret ou ?secret=…)"
+              label="Secret d’authentification (en-tête X-Email-Secret ou Authorization: Bearer …)"
               hint="Cliquez sur « Enregistrer » ci-dessous après avoir généré le secret."
             >
               <div className="flex gap-2">

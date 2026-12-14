@@ -77,14 +77,14 @@ export function WidgetHub({ initialTab = 'install' }: { initialTab?: SubTab }) {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="inline-flex flex-wrap rounded-xl border border-mist-200 bg-white p-1 shadow-card">
+        <div className="grid w-full grid-cols-1 gap-1 rounded-xl border border-mist-200 bg-white p-1 shadow-card sm:inline-flex sm:w-auto sm:flex-wrap">
           {SUB_TABS.map((t) => (
             <button
               key={t.key}
               type="button"
               onClick={() => setSub(t.key)}
               className={cn(
-                'rounded-lg px-3.5 py-1.5 text-xs font-semibold transition',
+                'min-h-[36px] rounded-lg px-3.5 py-1.5 text-xs font-semibold transition sm:min-h-0',
                 sub === t.key ? 'bg-ink-900 text-white shadow-card' : 'text-ink-600 hover:text-ink'
               )}
             >
@@ -94,12 +94,12 @@ export function WidgetHub({ initialTab = 'install' }: { initialTab?: SubTab }) {
         </div>
 
         {brands.length > 0 && (
-          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-mist-200 bg-white px-3 py-1.5 shadow-card">
+          <div className="flex w-full flex-col gap-2 rounded-xl border border-mist-200 bg-white px-3 py-2 shadow-card sm:w-auto sm:flex-row sm:flex-wrap sm:items-center sm:py-1.5">
             <select
               aria-label="Marque"
               value={brandId}
               onChange={(e) => onSelectBrand(e.target.value)}
-              className="rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              className="w-full min-w-0 rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-xs font-medium text-ink outline-none focus:border-lagoon-500 sm:w-auto"
             >
               {brands.map((b) => (
                 <option key={b.id} value={b.id}>
@@ -117,7 +117,7 @@ export function WidgetHub({ initialTab = 'install' }: { initialTab?: SubTab }) {
                   const st = brandSites.find((s) => s.id === e.target.value);
                   if (st) setBotId(st.bot_id);
                 }}
-                className="rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+                className="w-full min-w-0 rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-xs font-medium text-ink outline-none focus:border-lagoon-500 sm:w-auto"
               >
                 {brandSites.length === 0 ? (
                   <option value="">Aucun site configuré</option>
@@ -134,7 +134,7 @@ export function WidgetHub({ initialTab = 'install' }: { initialTab?: SubTab }) {
                 aria-label="Assistant"
                 value={botId}
                 onChange={(e) => setBotId(e.target.value)}
-                className="rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+                className="w-full min-w-0 rounded-lg border border-mist-300 bg-white px-2.5 py-1 text-xs font-medium text-ink outline-none focus:border-lagoon-500 sm:w-auto"
               >
                 {brandBots.map((bt) => (
                   <option key={bt.id} value={bt.id}>

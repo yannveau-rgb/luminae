@@ -3,17 +3,30 @@ import { anonymizeIp, clientIp, isDisposableEmail } from './rate-limit.ts';
 
 console.log('--- Test Rate Limit & Détection IP (clientIp) ---');
 
-// 1. x-vercel-forwarded-for prioritaire
+// 1. x-vercel-forwarded-for prioritaire sur Vercel, ignoré hors Vercel
 {
-  const req = new Request('http://localhost', {
-    headers: {
-      'x-vercel-forwarded-for': '203.0.113.195',
-      'x-forwarded-for': '198.51.100.1, 10.0.0.1',
-      'x-real-ip': '192.0.2.1'
+  const prevVercel = process.env.VERCEL;
+  try {
+    process.env.VERCEL = '1';
+    const req = new Request('http://localhost', {
+      headers: {
+        'x-vercel-forwarded-for': '203.0.113.195',
+        'x-forwarded-for': '198.51.100.1, 10.0.0.1',
+        'x-real-ip': '192.0.2.1'
+      }
+    });
+    assert.equal(clientIp(req), '203.0.113.195', 'x-vercel-forwarded-for doit être prioritaire sur Vercel');
+
+    delete process.env.VERCEL;
+    assert.equal(clientIp(req), '198.51.100.1', 'x-vercel-forwarded-for doit être ignoré hors Vercel');
+  } finally {
+    if (prevVercel === undefined) {
+      delete process.env.VERCEL;
+    } else {
+      process.env.VERCEL = prevVercel;
     }
-  });
-  assert.equal(clientIp(req), '203.0.113.195', 'x-vercel-forwarded-for doit être prioritaire');
-  console.log('✓ x-vercel-forwarded-for prioritaire');
+  }
+  console.log('✓ x-vercel-forwarded-for prioritaire sur Vercel et ignoré hors Vercel');
 }
 
 // 2. x-forwarded-for si pas de x-vercel-forwarded-for

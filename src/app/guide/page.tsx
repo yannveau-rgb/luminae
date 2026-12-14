@@ -90,7 +90,7 @@ export default function GuidePage() {
             </Link>
             <Link
               href="/admin"
-              className="rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-lagoon-500"
+              className="rounded-xl bg-lagoon-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-lagoon-700"
             >
               Administration
             </Link>

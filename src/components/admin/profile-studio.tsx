@@ -1304,7 +1304,7 @@ export function ProfileStudio({
             <button
               type="submit"
               disabled={!simInput.trim() || simBusy}
-              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-600 text-white hover:bg-lagoon-500 disabled:opacity-40"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-lagoon-600 text-white hover:bg-lagoon-700 disabled:opacity-40"
               aria-label="Tester"
             >
               <Icon name="send" className="h-4 w-4" />

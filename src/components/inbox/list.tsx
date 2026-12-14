@@ -383,12 +383,12 @@ export function ConversationRow({
   const needsReply = item.status !== 'resolved' && !isSnoozed && lastSender === 'visitor';
 
   return (
-    <li className="group relative">
+    <li className="group relative mx-2">
       {/* Liseré de la conversation ouverte : seul accent fort de la liste. */}
       <span
         aria-hidden
         className={cn(
-          'absolute inset-y-1.5 left-0 w-[3px] rounded-r-full transition-all duration-200 ease-out-soft',
+          'absolute inset-y-2 left-0 z-10 w-[3px] rounded-r-full transition-all duration-200 ease-out-soft',
           active
             ? 'bg-lagoon-600 shadow-[0_0_8px_rgba(14,140,125,0.45)]'
             : needsReply
@@ -400,8 +400,12 @@ export function ConversationRow({
       />
       <div
         className={cn(
-          'flex items-start gap-2 py-3 pl-3 pr-3 transition-colors duration-150',
-          checked ? 'bg-lagoon-50' : active ? 'bg-lagoon-50/60' : 'hover:bg-mist-50'
+          'flex items-start gap-2 rounded-xl border py-2.5 pl-3 pr-3 transition-all duration-150',
+          checked
+            ? 'border-lagoon-300 bg-lagoon-50 shadow-card'
+            : active
+              ? 'border-lagoon-300/80 bg-white shadow-card ring-1 ring-lagoon-500/20'
+              : 'border-mist-300/60 bg-white/80 hover:border-mist-300 hover:bg-white hover:shadow-card'
         )}
       >
         <button

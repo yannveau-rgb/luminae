@@ -277,12 +277,13 @@ html.dark .btn-moment-danger-ghost {
     linear-gradient(180deg, #0c1b2a 0%, #081624 100%);
 }
 
-/* Fond de page : caustiques très diffuses, comme la lumière au fond de l'eau. */
+/* Fond de page : caustiques diffuses et dégradé subtil pour détacher les cartes blanches. */
 .caustic-canvas {
   background:
-    radial-gradient(1100px 420px at 88% -12%, rgba(47, 198, 212, 0.1), transparent 62%),
-    radial-gradient(800px 360px at 6% -8%, rgba(14, 140, 125, 0.07), transparent 60%),
-    #f4f7f9;
+    radial-gradient(1100px 440px at 88% -10%, rgba(47, 198, 212, 0.14), transparent 62%),
+    radial-gradient(840px 380px at 6% -8%, rgba(14, 140, 125, 0.1), transparent 60%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.28) 0%, rgba(212, 226, 234, 0.34) 100%),
+    #e6eef3;
 }
 
 /* Surfaces sombres (connexion, accès refusé, pages légales) */
@@ -330,7 +331,7 @@ html.dark .btn-moment-danger-ghost {
 
 /* ── Thème « Lumen Nocturne » (Dark Mode du poste conseiller & administration) ── */
 html.dark body {
-  background-color: #081624;
+  background-color: #06111b;
   color: #e6eef5;
 }
 html.dark .bg-mist-100,
@@ -338,8 +339,12 @@ html.dark .bg-mist,
 html.dark .bg-mist-50,
 html.dark .bg-mist-50\/50,
 html.dark .bg-mist-50\/70,
-html.dark .bg-mist-50\/80 {
-  background-color: #081624;
+html.dark .bg-mist-50\/75,
+html.dark .bg-mist-50\/80,
+html.dark .bg-mist-50\/90,
+html.dark .bg-mist-50\/95,
+html.dark .bg-mist-100\/95 {
+  background-color: #0a1927;
 }
 html.dark .bg-mist-200,
 html.dark .bg-mist-200\/70,
@@ -350,7 +355,8 @@ html.dark .bg-white,
 html.dark .bg-white\/95,
 html.dark .bg-white\/90,
 html.dark .bg-white\/80 {
-  background-color: #0c1b2a;
+  background-color: #102335;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
 }
 html.dark .liquid-glass {
   background: rgba(12, 27, 42, 0.85);
@@ -381,7 +387,10 @@ html.dark .bg-jade-50 {
   background-color: rgba(16, 185, 129, 0.14);
 }
 html.dark .caustic-canvas {
-  background: radial-gradient(circle at 20% 0%, rgba(14, 140, 125, 0.14), transparent 55%), #081624;
+  background:
+    radial-gradient(circle at 20% 0%, rgba(14, 140, 125, 0.18), transparent 55%),
+    radial-gradient(circle at 85% 90%, rgba(47, 198, 212, 0.08), transparent 50%),
+    #06111b;
 }
 html.dark .border-mist-100,
 html.dark .border-mist-200,
@@ -411,14 +420,9 @@ html.dark select {
   border-color: rgba(159, 180, 200, 0.22);
 }
 
-/* ── Mode App Mobile installée (PWA iOS / Android) : zones sûres et toucher fluide ── */
-@media (display-mode: standalone) {
-  body {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-}
-
+/* ── Mode App Mobile installée (PWA iOS / Android) : toucher fluide ──
+   Les zones sûres (encoche / barre système) sont gérées par chaque barre
+   d'en-tête et de pied de page afin de ne pas casser h-[100dvh]. */
 button,
 a {
   -webkit-tap-highlight-color: transparent;

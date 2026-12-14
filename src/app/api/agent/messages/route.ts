@@ -170,19 +170,22 @@ export async function POST(req: Request) {
       // SEC-C01 : ne jamais diffuser une note interne sur `conv:{id}` auquel le visiteur est abonné.
       await broadcast(`conv:internal:${conv.id}`, 'note:new', enriched);
 
-      // Notifie l'auteur de la note parente ainsi que les collègues mentionnés via @Prénom (best-effort)
+      // Notifie l'auteur de la note parente ainsi que les collègues mentionnés via @Prénom
       const notifiedIds = new Set<string>();
+      const notifyTasks: Promise<void>[] = [];
       if (parentNote?.agent_id && parentNote.agent_id !== agent.id) {
         notifiedIds.add(parentNote.agent_id);
-        notifyAgents({
-          type: 'mention',
-          title: `Réponse de ${publicAgentName} à votre note interne`,
-          body: text.slice(0, 140),
-          conversationId: conv.id,
-          onlyAgentId: parentNote.agent_id,
-          exceptAgentId: agent.id,
-          brandId: conv.brand_id
-        }).catch(() => {});
+        notifyTasks.push(
+          notifyAgents({
+            type: 'mention',
+            title: `Réponse de ${publicAgentName} à votre note interne`,
+            body: text.slice(0, 140),
+            conversationId: conv.id,
+            onlyAgentId: parentNote.agent_id,
+            exceptAgentId: agent.id,
+            brandId: conv.brand_id
+          })
+        );
       }
 
       const mentionMatches = [...text.matchAll(/@([^\s@,.;:!?]{2,32})/g)].map((m) => m[1].toLowerCase());
@@ -195,17 +198,22 @@ export async function POST(req: Request) {
           const emailLocal = (member.email ?? '').split('@')[0]?.toLowerCase() ?? '';
           if (mentionMatches.some((q) => (first && first.startsWith(q)) || (full && full.includes(q)) || (emailLocal && emailLocal.startsWith(q)))) {
             notifiedIds.add(member.id);
-            notifyAgents({
-              type: 'mention',
-              title: `${agent.full_name ?? agent.email} vous a mentionné`,
-              body: text.slice(0, 140),
-              conversationId: conv.id,
-              onlyAgentId: member.id,
-              exceptAgentId: agent.id,
-              brandId: conv.brand_id
-            }).catch(() => {});
+            notifyTasks.push(
+              notifyAgents({
+                type: 'mention',
+                title: `${agent.full_name ?? agent.email} vous a mentionné`,
+                body: text.slice(0, 140),
+                conversationId: conv.id,
+                onlyAgentId: member.id,
+                exceptAgentId: agent.id,
+                brandId: conv.brand_id
+              })
+            );
           }
         }
+      }
+      if (notifyTasks.length > 0) {
+        await Promise.allSettled(notifyTasks);
       }
     } else {
       await broadcast(`conv:${conv.id}`, 'message:new', enriched);

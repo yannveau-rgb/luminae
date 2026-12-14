@@ -42,7 +42,7 @@ export default function ConversationErrorBoundary({
           <button
             type="button"
             onClick={() => reset()}
-            className="flex items-center justify-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-500 active:scale-95"
+            className="flex items-center justify-center gap-1.5 rounded-xl bg-lagoon-600 px-4 py-2.5 text-xs font-semibold text-white shadow-glow-sm transition hover:bg-lagoon-700 active:scale-95"
           >
             <Icon name="refresh" className="h-4 w-4" />
             <span>Réessayer</span>

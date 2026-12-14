@@ -374,7 +374,7 @@ export function AgentStudio({
     <div className="mb-4 space-y-3">
       {botsList.length > 0 && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-mist-300/70 bg-white px-4 py-2.5 shadow-card">
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-2.5">
             {activeBotMeta?.brand && (
               <span
                 className="h-3 w-3 shrink-0 rounded-full"
@@ -391,7 +391,7 @@ export function AgentStudio({
                 setSelectedBotId(e.target.value || null);
                 setNotice(null);
               }}
-              className="h-8 min-w-[220px] py-1 text-xs font-medium"
+              className="h-8 w-full min-w-0 py-1 text-xs font-medium sm:w-auto sm:min-w-[220px]"
             >
               {botsList.map((b) => (
                 <option key={b.id} value={b.id}>

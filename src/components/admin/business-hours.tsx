@@ -412,7 +412,7 @@ export function BusinessHoursForm() {
               Configurez exactement ce que voit le visiteur et ce que le chat répond lorsqu’il passe la main à un agent.
             </p>
           </div>
-          <div className="inline-flex flex-wrap rounded-xl border border-mist-200 bg-mist-50 p-1">
+          <div className="grid w-full grid-cols-1 gap-1 rounded-xl border border-mist-200 bg-mist-50 p-1 sm:inline-flex sm:w-auto sm:flex-wrap">
             {[
               { id: 'open' as const, label: 'Pendant les horaires', icon: 'check' as const },
               { id: 'busy' as const, label: 'Équipe occupée', icon: 'team' as const },

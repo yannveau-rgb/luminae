@@ -371,7 +371,7 @@ export function CobrowseStage({
             onChange={(e) => setSpotlightLabel(e.target.value)}
             placeholder="Message personnalisé…"
             aria-label="Message affiché avec le spotlight"
-            className="h-6 min-w-[140px] flex-1 rounded-md border border-mist-300 bg-white px-2 text-2xs text-ink outline-none focus:border-lagoon-500"
+            className="h-6 w-full min-w-0 flex-1 rounded-md border border-mist-300 bg-white px-2 text-2xs text-ink outline-none focus:border-lagoon-500 sm:w-auto sm:min-w-[140px]"
           />
         </div>
       )}
@@ -415,7 +415,7 @@ export function CobrowseStage({
             value={fillValue}
             onChange={(e) => setFillValue(e.target.value)}
             placeholder="Texte à saisir (les champs sensibles restent protégés)…"
-            className="h-6 min-w-[200px] flex-1 rounded-md border border-mist-300 bg-white px-2 text-2xs text-ink outline-none focus:border-lagoon-500"
+            className="h-6 w-full min-w-0 flex-1 rounded-md border border-mist-300 bg-white px-2 text-2xs text-ink outline-none focus:border-lagoon-500 sm:w-auto sm:min-w-[180px]"
           />
           <span className="text-ink-600">Puis cliquez sur le champ cible dans l’aperçu ci-dessous.</span>
         </div>
@@ -433,11 +433,11 @@ export function CobrowseStage({
             value={navUrl}
             onChange={(e) => setNavUrl(e.target.value)}
             placeholder="https://votre-site.fr/aide/etape-2"
-            className="h-6 min-w-[220px] flex-1 rounded-md border border-mist-300 bg-white px-2 text-2xs text-ink outline-none focus:border-lagoon-500"
+            className="h-6 w-full min-w-0 flex-1 rounded-md border border-mist-300 bg-white px-2 text-2xs text-ink outline-none focus:border-lagoon-500 sm:w-auto sm:min-w-[180px]"
           />
           <button
             type="submit"
-            className="h-6 rounded-md bg-lagoon-600 px-2.5 font-semibold text-white hover:bg-lagoon-500"
+            className="h-6 rounded-md bg-lagoon-600 px-2.5 font-semibold text-white hover:bg-lagoon-700"
           >
             Envoyer l’invitation
           </button>

@@ -131,7 +131,6 @@ export async function POST(req: Request) {
     const providedSecret =
       req.headers.get('x-email-secret')?.trim() ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '').trim() ||
-      searchParams.get('secret')?.trim() ||
       '';
 
     if (!inboundSecret) {

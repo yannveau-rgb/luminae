@@ -1388,8 +1388,23 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
 
             {toolsMenuOpen && (
               <>
-                <div className="fixed inset-0 z-30" onClick={() => setToolsMenuOpen(false)} aria-hidden />
-                <div className="absolute right-0 top-10 z-40 w-64 animate-pop-in rounded-xl border border-mist-200 bg-white p-1.5 shadow-pop">
+                <div
+                  className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+                  onClick={() => setToolsMenuOpen(false)}
+                  aria-hidden
+                />
+                <div className="fixed inset-x-3 bottom-[max(0.75rem,env(safe-area-inset-bottom))] top-auto z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-2xl border border-mist-300 bg-white p-2 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:bottom-auto sm:left-auto sm:right-0 sm:top-10 sm:max-h-none sm:w-64 sm:overflow-visible sm:rounded-xl sm:p-1.5">
+                  <div className="mb-1 flex items-center justify-between border-b border-mist-200 px-2 pb-2 sm:hidden">
+                    <span className="text-xs font-semibold text-ink">Importer &amp; outils</span>
+                    <button
+                      type="button"
+                      onClick={() => setToolsMenuOpen(false)}
+                      aria-label="Fermer le menu"
+                      className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 hover:bg-mist-100 hover:text-ink"
+                    >
+                      <Icon name="close" className="h-4 w-4" />
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
@@ -1398,7 +1413,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                       setUrlModalOpen(true);
                       setUrlResults(null);
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100 sm:min-h-0"
                   >
                     <Icon name="globe" className="h-4 w-4 text-lagoon-600" />
                     <div>
@@ -1421,7 +1436,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                       });
                       setNotice(null);
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100 sm:min-h-0"
                   >
                     <Icon name="upload" className="h-4 w-4 text-ink-500" />
                     <div>
@@ -1435,7 +1450,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                       setToolsMenuOpen(false);
                       openKnowledgeGaps();
                     }}
-                    className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                    className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100 sm:min-h-0"
                   >
                     <Icon name="search" className="h-4 w-4 text-sun-600" />
                     <div>
@@ -1450,7 +1465,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                         setToolsMenuOpen(false);
                         exportKnowledgeBase();
                       }}
-                      className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100"
+                      className="flex min-h-[44px] w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-ink hover:bg-mist-100 sm:min-h-0"
                     >
                       <Icon name="download" className="h-4 w-4 text-ink-500" />
                       <span>Exporter toute la base (.json)</span>

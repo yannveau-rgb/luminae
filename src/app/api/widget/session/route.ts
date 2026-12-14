@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { NextResponse } from 'next/server';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
+import { formatAgentPublicName } from '@/lib/cobrowse';
 import { teamAvailability } from '@/lib/business-hours';
 import { interpolateHoursMessage } from '@/lib/hours-behavior';
 import { enforce, WIDGET_RULES } from '@/lib/rate-limit';
@@ -254,6 +255,53 @@ export async function POST(req: Request) {
       sid: site?.id ?? null
     });
 
+    let pendingScreenshot: { id: string; agentName: string; createdAt: string } | null = null;
+    if (active && active.status !== 'resolved') {
+      try {
+        const fiveMinAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+        const { data: reqRows } = await db
+          .from('messages')
+          .select('id, content, created_at')
+          .eq('conversation_id', active.id)
+          .eq('sender', 'system')
+          .ilike('content', 'Demande de capture d’écran envoyée au visiteur%')
+          .gte('created_at', fiveMinAgo)
+          .is('deleted_at', null)
+          .order('created_at', { ascending: false })
+          .limit(1);
+        const latestReq = reqRows?.[0];
+        if (latestReq) {
+          const [{ data: laterVisitor }, { data: laterDecline }] = await Promise.all([
+            db
+              .from('messages')
+              .select('id')
+              .eq('conversation_id', active.id)
+              .eq('sender', 'visitor')
+              .gt('created_at', latestReq.created_at)
+              .is('deleted_at', null)
+              .limit(1),
+            db
+              .from('messages')
+              .select('id')
+              .eq('conversation_id', active.id)
+              .eq('sender', 'system')
+              .ilike('content', 'Capture d’écran refusée%')
+              .gt('created_at', latestReq.created_at)
+              .is('deleted_at', null)
+              .limit(1)
+          ]);
+          if ((!laterVisitor || laterVisitor.length === 0) && (!laterDecline || laterDecline.length === 0)) {
+            const match = /par\s+(.+?)\.?$/.exec(latestReq.content || '');
+            pendingScreenshot = {
+              id: latestReq.id,
+              agentName: formatAgentPublicName(match?.[1] ?? null),
+              createdAt: latestReq.created_at
+            };
+          }
+        }
+      } catch {}
+    }
+
     return NextResponse.json({
       visitorId: visitor.id,
       visitorName: visitor.display_name,
@@ -266,6 +314,7 @@ export async function POST(req: Request) {
       triggers,
       availability,
       incident,
+      pendingScreenshot,
       conversation: projectVisitorConversation(active),
       messages,
       feedback,

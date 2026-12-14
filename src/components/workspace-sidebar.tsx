@@ -18,6 +18,7 @@ import { LiquidIndicator } from '@/components/liquid';
 import { BotOrb } from '@/components/widget/parts';
 import { Avatar } from '@/components/inbox/parts';
 import { ProfileModal } from '@/components/profile-modal';
+import { PwaInstallButton } from '@/components/pwa-install-banner';
 import { Icon, type IconName } from '@/components/icons';
 import { cn } from '@/lib/utils';
 import {
@@ -154,7 +155,7 @@ export function WorkspaceSidebar({
   return (
     <div
       className={cn(
-        'liquid-nav relative flex h-full w-64 flex-col text-white transition-[width] duration-200 ease-out-soft',
+        'liquid-nav relative flex h-full w-64 flex-col pt-[env(safe-area-inset-top)] text-white transition-[width] duration-200 ease-out-soft md:pt-0',
         // Liseré spéculaire vertical : la tranche éclairée du verre.
         'after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:w-px after:bg-gradient-to-b after:from-aurora-300/30 after:via-white/10 after:to-white/5',
         collapsed && 'md:w-[60px]'
@@ -387,7 +388,7 @@ export function WorkspaceSidebar({
       </nav>
 
       {/* Raccourcis rapides : Palette Cmd+K & Thème Lumen Nocturne + Compte connecté */}
-      <div className="shrink-0 space-y-2 border-t border-white/10 p-2.5">
+      <div className="shrink-0 space-y-2 border-t border-white/10 p-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))]">
         <div className={cn('flex items-center gap-1.5', collapsed && 'md:flex-col')}>
           {onOpenCommandBar && (
             <button
@@ -421,6 +422,8 @@ export function WorkspaceSidebar({
             </button>
           )}
         </div>
+
+        <PwaInstallButton variant="sidebar" collapsed={collapsed} />
 
         {/* Bouton 1-clic En ligne / Hors ligne (impacte routage & hotline) */}
         <button

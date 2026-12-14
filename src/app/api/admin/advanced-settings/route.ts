@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/auth';
 import { origineEtrangere } from '@/lib/csrf';
 import { supabaseAdmin } from '@/lib/supabase/admin';
+import { broadcast } from '@/lib/broadcast';
 import { getBotWithBrand, getDefaultBot, getDefaultOrganization, invalidateMultiBrandCache } from '@/lib/multi-brand';
 import { invalidateSecuritySettingsCache } from '@/lib/rate-limit';
 import { isUuid } from '@/lib/utils';
@@ -165,6 +166,28 @@ export async function PUT(request: Request) {
       .eq('id', bundle.bot.id);
     if (error) return NextResponse.json({ error: 'Échec de sauvegarde.' }, { status: 500 });
     invalidateMultiBrandCache(bundle.bot.id);
+
+    if (section === 'incident') {
+      try {
+        const sinceIso = new Date(Date.now() - 24 * 3600 * 1000).toISOString();
+        const { data: activeConvs } = await db
+          .from('conversations')
+          .select('id')
+          .eq('bot_id', bundle.bot.id)
+          .neq('status', 'resolved')
+          .gte('updated_at', sinceIso)
+          .limit(200);
+        if (activeConvs && activeConvs.length > 0) {
+          const payloadIncident = (cleanData as { enabled?: boolean }).enabled ? cleanData : null;
+          await Promise.allSettled(
+            activeConvs.map((c) => broadcast(`conv:${c.id}`, 'incident:update', { incident: payloadIncident }))
+          );
+        }
+      } catch (err) {
+        console.warn('[advanced-settings] diffusion incident ignorée:', err);
+      }
+    }
+
     return NextResponse.json({ success: true, [section]: cleanData });
   }
 

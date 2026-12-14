@@ -67,6 +67,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [drawerTab, setDrawerTab] = useState<'overview' | 'support' | 'history'>('overview');
   const [team, setTeam] = useState<TeamMember[]>([]);
   const [visitorTyping, setVisitorTyping] = useState(false);
+  const [visitorDraft, setVisitorDraft] = useState('');
+  const visitorTypingTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [realtimeDown, setRealtimeDown] = useState(false);
   const [peersViewing, setPeersViewing] = useState<string[]>([]);
   /** Détection de collision : collègues actuellement en train de rédiger une réponse publique. */
@@ -285,11 +287,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conv?.status, conversationId]);
 
-  // Brouillon « transformer en article »
-  const [articleDraft, setArticleDraft] = useState<{
+  // Brouillon « enregistrer comme modèle de réponse prédéfinie »
+  const [cannedDraft, setCannedDraft] = useState<{
     title: string;
-    category: string;
-    tags: string;
+    shortcode: string;
+    folder: string;
+    visibility: 'personal' | 'shared';
     content: string;
   } | null>(null);
 
@@ -509,14 +512,44 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         if (reloadTimer) clearTimeout(reloadTimer);
         reloadTimer = setTimeout(() => loadRef.current(), 120);
       };
-      ch.on('broadcast', { event: 'message:new' }, reloadFromServer)
+      ch.on('broadcast', { event: 'message:new' }, ({ payload }: { payload?: { sender?: string } }) => {
+        if (payload?.sender === 'visitor') {
+          if (visitorTypingTimerRef.current) {
+            clearTimeout(visitorTypingTimerRef.current);
+            visitorTypingTimerRef.current = null;
+          }
+          setVisitorTyping(false);
+          setVisitorDraft('');
+        }
+        reloadFromServer();
+      })
         .on('broadcast', { event: 'note:new' }, reloadFromServer)
         .on('broadcast', { event: 'message:update' }, reloadFromServer)
         .on('broadcast', { event: 'message:delete' }, reloadFromServer)
         .on('broadcast', { event: 'conversation:update' }, reloadFromServer)
-        .on('broadcast', { event: 'typing' }, ({ payload }: { payload: { from?: string; on?: boolean } }) => {
-          if (payload?.from === 'visitor') setVisitorTyping(!!payload.on);
-        })
+        .on(
+          'broadcast',
+          { event: 'typing' },
+          ({ payload }: { payload: { from?: string; on?: boolean; preview?: string } }) => {
+            if (payload?.from !== 'visitor') return;
+            if (visitorTypingTimerRef.current) {
+              clearTimeout(visitorTypingTimerRef.current);
+              visitorTypingTimerRef.current = null;
+            }
+            if (payload.on) {
+              setVisitorTyping(true);
+              setVisitorDraft(typeof payload.preview === 'string' ? payload.preview.slice(0, 160) : '');
+              visitorTypingTimerRef.current = setTimeout(() => {
+                setVisitorTyping(false);
+                setVisitorDraft('');
+                visitorTypingTimerRef.current = null;
+              }, 4500);
+            } else {
+              setVisitorTyping(false);
+              setVisitorDraft('');
+            }
+          }
+        )
         .on('broadcast', { event: 'cobrowse:accepted' }, () => {
           // Seulement en réponse à NOTRE demande en cours : une acceptation
           // tardive (après le délai) ou forgée n'ouvre pas de session.
@@ -665,6 +698,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       disposed = true;
       channelRef.current = null;
       if (reloadTimer) clearTimeout(reloadTimer);
+      if (visitorTypingTimerRef.current) {
+        clearTimeout(visitorTypingTimerRef.current);
+        visitorTypingTimerRef.current = null;
+      }
       if (ch) supabase.removeChannel(ch);
       if (internalCh) supabase.removeChannel(internalCh);
     };
@@ -1157,8 +1194,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     if (ok === false) composerRef.current?.insertText(copilotText);
   }
 
-  // Transformer en article
-  function openArticleDraft(agentMessage: Message) {
+  // Enregistrer comme modèle de réponse prédéfinie
+  function openCannedDraft(agentMessage: Message) {
     const idx = messages.findIndex((m) => m.id === agentMessage.id);
     let question = '';
     for (let i = idx - 1; i >= 0; i--) {
@@ -1167,39 +1204,49 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         break;
       }
     }
-    setArticleDraft({
-      title: question.slice(0, 120) || 'Nouvel article',
-      category: '',
-      tags: '',
-      content: agentMessage.content
+    const rawTitle = (question || agentMessage.content || 'Nouveau modèle').replace(/\s+/g, ' ').trim();
+    const title = rawTitle.slice(0, 80);
+    const slug = title
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 28);
+    setCannedDraft({
+      title,
+      shortcode: slug || `modele-${Date.now().toString(36).slice(-4)}`,
+      folder: 'Général',
+      visibility: agent.role === 'admin' ? 'shared' : 'personal',
+      content: agentMessage.content_html || agentMessage.content
     });
   }
 
-  async function saveArticleDraft() {
-    if (!articleDraft) return;
+  async function saveCannedDraft() {
+    if (!cannedDraft) return;
     setSending(true);
     setError(null);
     try {
-      const res = await fetch('/api/agent/articles', {
+      const res = await fetch('/api/agent/canned', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          title: articleDraft.title,
-          content: articleDraft.content,
-          category: articleDraft.category,
-          tags: articleDraft.tags.split(',').map((t) => t.trim()).filter(Boolean),
-          ...(conv?.bot_id ? { bot_id: conv.bot_id } : {})
+          title: cannedDraft.title,
+          shortcode: cannedDraft.shortcode,
+          folder: cannedDraft.folder,
+          visibility: cannedDraft.visibility,
+          content: cannedDraft.content
         })
       });
       const j = await res.json().catch(() => ({}));
       if (res.ok) {
-        setArticleDraft(null);
-        setError(j.indexError ? 'Article créé (indexation à refaire plus tard).' : null);
+        setCannedDraft(null);
+        showQuickToolNotice('Modèle de réponse enregistré.');
       } else {
-        setError(j.error ?? 'L’article n’a pas pu être créé.');
+        setError(j.error ?? 'Le modèle n’a pas pu être enregistré.');
       }
     } catch {
-      setError('Erreur réseau : l’article n’a pas pu être créé.');
+      setError('Erreur réseau : le modèle n’a pas pu être enregistré.');
     } finally {
       setSending(false);
     }
@@ -1487,7 +1534,8 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
       {/* ── Section Centrale : Fil de discussion & Composeur ───────────────── */}
       <section className="flex min-w-0 flex-1 flex-col bg-mist">
         {/* En-tête : identité du visiteur, état, actions */}
-        <header className="relative z-30 flex h-14 shrink-0 items-center justify-between gap-2 border-b border-mist-200 bg-white/90 px-3 backdrop-blur-xl md:px-4">
+        <header className="relative z-30 shrink-0 border-b border-mist-300/80 bg-white/90 px-3 pt-[env(safe-area-inset-top)] shadow-[0_2px_10px_-4px_rgba(8,22,36,0.08)] backdrop-blur-md md:px-4 md:pt-0">
+          <div className="flex h-14 items-center justify-between gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden">
             <Link
               href="/inbox"
@@ -1497,7 +1545,11 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               <Icon name="arrow-left" />
             </Link>
 
-            <Avatar name={visitor?.display_name ?? 'Visiteur'} size={32} className="shrink-0" />
+            <Avatar
+              name={visitor?.display_name ?? 'Visiteur'}
+              size={32}
+              className={cn('hidden sm:inline-flex', showDrawer && 'sm:hidden 2xl:inline-flex')}
+            />
 
             <div className="min-w-0 flex-1">
               {/* Le nom seul sur la première ligne : les badges ne l'écrasent plus. */}
@@ -1535,7 +1587,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <span
                     className={cn(
                       'h-5 shrink-0 items-center gap-1 rounded-md border border-aurora-300/60 bg-aurora-100/50 px-1.5 text-2xs font-medium text-aurora-600',
-                      showDrawer ? 'hidden 2xl:inline-flex' : 'inline-flex'
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'hidden sm:inline-flex'
                     )}
                     title={`Consulté en direct par : ${peersViewing.join(', ')}`}
                   >
@@ -1550,7 +1602,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                     title={`Satisfaction donnée par le visiteur : ${csatScore}/5`}
                     className={cn(
                       'h-5 shrink-0 items-center gap-1 rounded-md border border-sun-300/60 bg-sun-50 px-1.5 text-2xs font-medium text-sun-700',
-                      showDrawer ? 'hidden 2xl:inline-flex' : 'inline-flex'
+                      showDrawer ? 'hidden 2xl:inline-flex' : 'hidden sm:inline-flex'
                     )}
                   >
                     <Icon name="star" className="h-3 w-3" />
@@ -1571,7 +1623,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           </div>
 
           {/* Actions en-tête : 3 groupes clairs (Assistance live · Workflow dossier · Contexte) */}
-          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+          <div className={cn('flex shrink-0 items-center', showDrawer ? 'gap-1 2xl:gap-1.5' : 'gap-1 sm:gap-1.5')}>
             {/* Groupe 1 : Assistance en direct (menu unifié + pilule d'état live si session active) */}
             {(call.status !== 'idle' || cobrowseStatus === 'active' || cobrowseStatus === 'requested') && (
               <button
@@ -1639,15 +1691,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
               {assistMenuOpen && (
                 <>
-                  <div className="fixed inset-0 z-40" onClick={() => setAssistMenuOpen(false)} aria-hidden />
+                  <div
+                    className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+                    onClick={() => setAssistMenuOpen(false)}
+                    aria-hidden
+                  />
                   <div
                     role="menu"
                     aria-label="Outils d’assistance et diagnostics"
                     className={cn(
-                      'absolute top-10 z-50 w-72 animate-pop-in rounded-2xl border border-mist-200 bg-white p-2 shadow-pop',
-                      showDrawer ? 'right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'right-0'
+                      'fixed inset-x-3 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-2xl border border-mist-300 bg-white p-2 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:top-10 sm:max-h-none sm:w-72 sm:overflow-visible',
+                      showDrawer ? 'sm:right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'sm:right-0'
                     )}
                   >
+                    <div className="mb-1.5 flex items-center justify-between border-b border-mist-200 px-2.5 pb-2 sm:hidden">
+                      <span className="text-xs font-semibold text-ink">Outils d’assistance</span>
+                      <button
+                        type="button"
+                        onClick={() => setAssistMenuOpen(false)}
+                        aria-label="Fermer le menu"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 hover:bg-mist-100 hover:text-ink"
+                      >
+                        <Icon name="close" className="h-4 w-4" />
+                      </button>
+                    </div>
                     <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
                       Assistance en direct
                     </p>
@@ -1661,7 +1728,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                           if (call.status === 'idle') call.startCall();
                           else call.hangup();
                         }}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50 disabled:opacity-40"
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 disabled:opacity-40 sm:py-2"
                       >
                         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-700">
                           <Icon name="phone" className="h-3.5 w-3.5" />
@@ -1683,7 +1750,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                           if (call.status === 'idle') call.startScreenOnly();
                           else call.hangup();
                         }}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50 disabled:opacity-40"
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 disabled:opacity-40 sm:py-2"
                       >
                         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lagoon-50 text-lagoon-700">
                           <Icon name="monitor" className="h-3.5 w-3.5" />
@@ -1702,7 +1769,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         type="button"
                         role="menuitem"
                         onClick={() => void triggerQuickAssist('screenshot')}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
                       >
                         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-aurora-100/70 text-aurora-600">
                           <Icon name="camera" className="h-3.5 w-3.5" />
@@ -1722,7 +1789,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                           if (cobrowseStatus === 'active' || cobrowseStatus === 'requested') stopCobrowse();
                           else requestCobrowse();
                         }}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50 disabled:opacity-40"
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 disabled:opacity-40 sm:py-2"
                       >
                         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
                           <Icon name="compass" className="h-3.5 w-3.5" />
@@ -1749,7 +1816,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         type="button"
                         role="menuitem"
                         onClick={() => void triggerQuickAssist('speed_test')}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
                       >
                         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
                           <Icon name="gauge" className="h-3.5 w-3.5" />
@@ -1764,7 +1831,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         type="button"
                         role="menuitem"
                         onClick={() => void triggerQuickAssist('media_test')}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
                       >
                         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
                           <Icon name="mic" className="h-3.5 w-3.5" />
@@ -1779,7 +1846,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                         type="button"
                         role="menuitem"
                         onClick={() => void triggerQuickAssist('diagnostic')}
-                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-mist-50"
+                        className="flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors hover:bg-mist-50 sm:py-2"
                       >
                         <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-mist-100 text-ink-700">
                           <Icon name="activity" className="h-3.5 w-3.5" />
@@ -1808,7 +1875,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
               )}
             </div>
 
-            <span className="hidden h-5 w-px bg-mist-200 sm:inline-block" aria-hidden />
+            <span className={cn('h-5 w-px bg-mist-200', showDrawer ? 'hidden 2xl:inline-block' : 'hidden sm:inline-block')} aria-hidden />
 
             {/* Groupe 2 : Gestion du dossier (Prendre · Assigner · Pause · Résoudre) */}
             {canTake && (
@@ -1816,10 +1883,14 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 type="button"
                 onClick={() => doAction('take')}
                 title="Prendre la conversation en charge"
-                className="flex h-8 items-center gap-1.5 rounded-lg bg-ink-900 px-2.5 text-xs font-medium text-white shadow-card transition-colors hover:bg-ink-800 active:translate-y-px"
+                aria-label="Prendre la conversation en charge"
+                className={cn(
+                  'flex h-8 items-center gap-1.5 rounded-lg bg-ink-900 text-xs font-medium text-white shadow-card transition-colors hover:bg-ink-800 active:translate-y-px',
+                  showDrawer ? 'px-2 2xl:px-2.5' : 'px-2 sm:px-2.5'
+                )}
               >
                 <Icon name="user" className="h-3.5 w-3.5" />
-                <span>Prendre</span>
+                <span className="hidden sm:inline">Prendre</span>
               </button>
             )}
 
@@ -1852,16 +1923,31 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
 
                   {assignMenuOpen && (
                     <>
-                      <div className="fixed inset-0 z-40" onClick={() => setAssignMenuOpen(false)} aria-hidden />
+                      <div
+                        className="fixed inset-0 z-40 bg-ink-950/35 backdrop-blur-[2px] sm:bg-ink-950/15 sm:backdrop-blur-none"
+                        onClick={() => setAssignMenuOpen(false)}
+                        aria-hidden
+                      />
                       <div
                         role="menu"
                         aria-label="Choisir un conseiller"
                         className={cn(
-                          'absolute top-10 z-50 w-56 animate-pop-in rounded-2xl border border-mist-200 bg-white p-1.5 shadow-pop',
-                          showDrawer ? 'right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'right-0'
+                          'fixed inset-x-3 top-[calc(env(safe-area-inset-top)+3.75rem)] z-50 max-h-[75dvh] overflow-y-auto animate-pop-in rounded-2xl border border-mist-300 bg-white p-1.5 shadow-panel ring-1 ring-ink/10 sm:absolute sm:inset-x-auto sm:top-10 sm:max-h-none sm:w-56 sm:overflow-visible',
+                          showDrawer ? 'sm:right-0 xl:left-0 xl:right-auto 2xl:left-auto 2xl:right-0' : 'sm:right-0'
                         )}
                       >
-                        <p className="px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400">
+                        <div className="mb-1.5 flex items-center justify-between border-b border-mist-200 px-2.5 pb-2 sm:hidden">
+                          <span className="text-xs font-semibold text-ink">Assigner à un conseiller</span>
+                          <button
+                            type="button"
+                            onClick={() => setAssignMenuOpen(false)}
+                            aria-label="Fermer le menu"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-ink-500 hover:bg-mist-100 hover:text-ink"
+                          >
+                            <Icon name="close" className="h-4 w-4" />
+                          </button>
+                        </div>
+                        <p className="hidden px-2.5 pb-1 pt-0.5 text-[10px] font-bold uppercase tracking-wider text-ink-400 sm:block">
                           Assigner à un conseiller
                         </p>
                         <div className="max-h-60 space-y-0.5 overflow-y-auto">
@@ -1877,7 +1963,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                                   if (!isCurrent) void doAction('assign', t.id);
                                 }}
                                 className={cn(
-                                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors',
+                                  'flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2.5 text-left text-xs transition-colors sm:py-1.5',
                                   isCurrent
                                     ? 'bg-lagoon-50 font-semibold text-lagoon-700'
                                     : 'text-ink-700 hover:bg-mist-50'
@@ -1900,24 +1986,27 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   type="button"
                   onClick={() => doAction('resolve')}
                   title="Marquer la conversation comme résolue"
-                  className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2.5 sm:px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
+                  aria-label="Marquer la conversation comme résolue"
+                  className="flex h-8 items-center gap-1.5 rounded-lg bg-lagoon-600 px-2 sm:px-3 text-xs font-semibold text-white shadow-card transition-colors hover:bg-lagoon-700 active:translate-y-px"
                 >
                   <Icon name="check" className="h-4 w-4 shrink-0" strokeWidth={2.2} />
-                  <span>Résoudre</span>
+                  <span className="hidden sm:inline">Résoudre</span>
                 </button>
               </>
             ) : (
               <button
                 type="button"
                 onClick={() => doAction('reopen')}
-                className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-3 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50"
+                title="Rouvrir la conversation"
+                aria-label="Rouvrir la conversation"
+                className="flex h-8 items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2 sm:px-3 text-xs font-medium text-ink-700 shadow-card transition-colors hover:bg-mist-50"
               >
                 <Icon name="refresh" className="h-3.5 w-3.5" />
-                <span>Rouvrir</span>
+                <span className="hidden sm:inline">Rouvrir</span>
               </button>
             )}
 
-            <span className="h-5 w-px bg-mist-200" aria-hidden />
+            <span className={cn('h-5 w-px bg-mist-200', showDrawer && 'hidden 2xl:inline-block')} aria-hidden />
 
             {/* Groupe 3 : Tiroir contexte */}
             <button
@@ -1935,6 +2024,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
             >
               <Icon name="panel-right" />
             </button>
+          </div>
           </div>
         </header>
 
@@ -2120,7 +2210,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <MessageRow
                   m={m}
                   feedback={feedback?.[m.id]}
-                  onMakeArticle={openArticleDraft}
+                  onSaveCanned={openCannedDraft}
                   onReplyNote={handleReplyToNote}
                   canManage={m.sender === 'agent' && (m.agent_id === agent.id || agent.role === 'admin')}
                   editing={editingId === m.id}
@@ -2152,9 +2242,19 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           )}
 
           {visitorTyping && (
-            <div className="flex items-center gap-2 pl-9 pt-1 text-2xs text-ink-500">
-              <TypingDots accent="#0B7A6E" />
-              <span>Le visiteur écrit…</span>
+            <div className="flex items-end gap-2 pt-2 animate-fade-in">
+              <span className="hidden w-[26px] shrink-0 sm:block" aria-hidden />
+              <div className="max-w-[85%] rounded-2xl rounded-bl-md border border-dashed border-lagoon-300/80 bg-white/90 px-3.5 py-2 shadow-card sm:max-w-[72%]">
+                <div className="flex items-center gap-2 text-2xs font-medium text-lagoon-700">
+                  <TypingDots accent="#0B7A6E" />
+                  <span>En train d’écrire…</span>
+                </div>
+                {visitorDraft && (
+                  <p className="mt-1 whitespace-pre-wrap break-words text-xs italic text-ink-600">
+                    {visitorDraft}
+                  </p>
+                )}
+              </div>
             </div>
           )}
           </div>
@@ -2299,7 +2399,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         <div
           className={cn(
             'shrink-0 border-t px-3 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 transition-colors duration-200',
-            noteMode ? 'border-sun-300/70 bg-sun-50' : 'border-mist-200 bg-white'
+            noteMode ? 'border-sun-300/70 bg-sun-50' : 'border-mist-300/80 bg-mist-100/95'
           )}
         >
           <div className="mx-auto max-w-3xl">
@@ -2330,7 +2430,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   <button
                     type="button"
                     onClick={() => setAutoTranslateLang(detectedForeignLang.code)}
-                    className="rounded-lg bg-lagoon-600 px-3 py-1 text-[11px] font-semibold text-white shadow-card transition hover:bg-lagoon-500"
+                    className="rounded-lg bg-lagoon-600 px-3 py-1 text-[11px] font-semibold text-white shadow-card transition hover:bg-lagoon-700"
                   >
                     Activer la traduction auto
                   </button>
@@ -2363,12 +2463,12 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                   type="button"
                   onClick={() => {
                     const lastAgentMsg = [...messages].reverse().find((m) => m.sender === 'agent' && !m.internal_note);
-                    if (lastAgentMsg) openArticleDraft(lastAgentMsg);
+                    if (lastAgentMsg) openCannedDraft(lastAgentMsg);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-aurora-300/70 bg-aurora-100/50 px-2.5 py-1 font-medium text-aurora-600 transition-colors hover:bg-aurora-100"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-mist-300 bg-white px-2.5 py-1 font-medium text-ink-600 transition-colors hover:bg-mist-50 hover:text-ink"
                 >
-                  <Icon name="sparkles" className="h-3.5 w-3.5" />
-                  Publier cette résolution dans la base RAG
+                  <Icon name="canned" className="h-3.5 w-3.5" />
+                  Enregistrer comme modèle
                 </button>
               )}
               <button type="button" onClick={() => doAction('reopen')} className="font-medium text-lagoon-700 hover:underline">
@@ -2421,10 +2521,10 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
           />
           <aside
             aria-label="Contexte du visiteur"
-            className="fixed inset-y-0 right-0 z-50 flex w-[300px] 2xl:w-[340px] max-w-[92vw] animate-slide-left flex-col overflow-hidden border-l border-mist-200 bg-mist-50 shadow-panel xl:static xl:z-auto xl:shadow-none"
+            className="fixed inset-y-0 right-0 z-50 flex w-[300px] 2xl:w-[340px] max-w-[92vw] animate-slide-left flex-col overflow-hidden border-l border-mist-300/80 bg-mist-100 pb-[env(safe-area-inset-bottom)] pt-[env(safe-area-inset-top)] shadow-panel xl:static xl:z-auto xl:pb-0 xl:pt-0 xl:shadow-none"
           >
             {/* En-tête compact + Carte identité toujours visible */}
-            <div className="shrink-0 border-b border-mist-200 bg-white px-3.5 pb-2.5 pt-3">
+            <div className="shrink-0 border-b border-mist-300/70 bg-mist-50/95 px-3.5 pb-2.5 pt-3">
               <div className="flex items-start justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2.5">
                   <Avatar name={visitor?.display_name ?? 'Visiteur'} size={36} className="shrink-0" />
@@ -2675,20 +2775,6 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       </ol>
                     )}
                   </section>
-
-                  {/* Priorité, SLA & Snooze */}
-                  <SupportDrawerTools
-                    key={`${conv.id}-${visitor?.id ?? ''}-overview`}
-                    section="overview"
-                    conv={conv}
-                    visitor={visitor}
-                    visitorHistory={visitorHistory}
-                    onConversationUpdated={(fresh) => setConv(fresh)}
-                    onVisitorNotesSaved={(notes) => setVisitor((v) => (v ? { ...v, notes } : v))}
-                    onMerged={(targetId) => {
-                      window.location.href = `/inbox/${targetId}`;
-                    }}
-                  />
                 </>
               )}
 
@@ -2727,7 +2813,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                 <section className="space-y-2.5">
                   {visitorHistory.length === 0 ? (
                     <div className="rounded-xl border border-mist-200 bg-white p-6 text-center shadow-card">
-                      <Icon name="clock" className="mx-auto h-5 w-5 text-ink-300" />
+                      <Icon name="clock" className="mx-auto h-5 w-5 text-ink-400" />
                       <p className="mt-2 text-xs font-medium text-ink-600">Premier échange avec ce visiteur</p>
                       <p className="mt-0.5 text-2xs text-ink-400">Ses futures conversations apparaîtront ici.</p>
                     </div>
@@ -2842,80 +2928,113 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
         </>
       )}
 
-      {/* Modale : transformer une réponse en article */}
-      {articleDraft && (
+      {/* Modale : enregistrer une réponse comme modèle prédéfini */}
+      {cannedDraft && (
         <div
           role="dialog"
           aria-modal="true"
-          aria-labelledby="article-modal-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-ink/40 p-4"
+          aria-labelledby="canned-modal-title"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-ink-950/45 p-0 backdrop-blur-[2px] sm:items-center sm:p-4"
           onKeyDown={(e) => {
-            if (e.key === 'Escape') setArticleDraft(null);
+            if (e.key === 'Escape') setCannedDraft(null);
           }}
         >
-          <div className="w-full max-w-lg animate-slide-up rounded-2xl bg-white p-6 shadow-panel">
-            <h3 id="article-modal-title" className="font-display text-base font-bold text-ink">
-              Créer un article de connaissances
+          <div className="w-full max-w-lg animate-slide-up rounded-t-2xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-panel sm:rounded-2xl sm:p-6">
+            <h3 id="canned-modal-title" className="font-display text-base font-bold text-ink">
+              Enregistrer comme modèle de réponse
             </h3>
             <p className="mt-1 text-xs text-ink-500">
-              Cet article sera automatiquement indexé et utilisé par le bot pour répondre instantanément aux questions similaires.
+              Réutilisez cette réponse en un clic dans le composeur via son raccourci <code className="rounded bg-mist-100 px-1 font-mono text-ink">/</code>.
             </p>
 
             <div className="mt-4 space-y-3">
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Titre de l&apos;article</span>
+                <span className="mb-1 block text-xs font-medium text-ink-600">Titre du modèle</span>
                 <input
-                  className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs outline-none focus:border-lagoon-400"
-                  value={articleDraft.title}
-                  onChange={(e) => setArticleDraft({ ...articleDraft, title: e.target.value })}
+                  className="w-full rounded-xl border border-mist-300 px-3.5 py-2 text-xs outline-none focus:border-lagoon-400"
+                  value={cannedDraft.title}
+                  onChange={(e) => setCannedDraft({ ...cannedDraft, title: e.target.value })}
                 />
               </label>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-ink-600">Catégorie</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-600">Raccourci (/)</span>
                   <input
-                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs outline-none focus:border-lagoon-400"
-                    value={articleDraft.category}
-                    onChange={(e) => setArticleDraft({ ...articleDraft, category: e.target.value })}
-                    placeholder="Ex. Facturation"
+                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2 font-mono text-xs outline-none focus:border-lagoon-400"
+                    value={cannedDraft.shortcode}
+                    onChange={(e) =>
+                      setCannedDraft({
+                        ...cannedDraft,
+                        shortcode: e.target.value.toLowerCase().replace(/[^a-z0-9_-]/g, '').slice(0, 40)
+                      })
+                    }
+                    placeholder="ex. bonjour-support"
                   />
                 </label>
                 <label className="block">
-                  <span className="mb-1 block text-xs font-medium text-ink-600">Tags contextuels</span>
+                  <span className="mb-1 block text-xs font-medium text-ink-600">Dossier</span>
                   <input
-                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs outline-none focus:border-lagoon-400"
-                    value={articleDraft.tags}
-                    onChange={(e) => setArticleDraft({ ...articleDraft, tags: e.target.value })}
-                    placeholder="windows, safari"
+                    className="w-full rounded-xl border border-mist-300 px-3.5 py-2 text-xs outline-none focus:border-lagoon-400"
+                    value={cannedDraft.folder}
+                    onChange={(e) => setCannedDraft({ ...cannedDraft, folder: e.target.value })}
+                    placeholder="Général"
                   />
                 </label>
               </div>
 
+              {agent.role === 'admin' && (
+                <div className="flex items-center gap-2 text-xs">
+                  <span className="font-medium text-ink-600">Visibilité :</span>
+                  {(
+                    [
+                      ['shared', 'Partagé avec l’équipe'],
+                      ['personal', 'Personnel']
+                    ] as const
+                  ).map(([vis, lbl]) => (
+                    <button
+                      key={vis}
+                      type="button"
+                      onClick={() => setCannedDraft({ ...cannedDraft, visibility: vis })}
+                      className={cn(
+                        'rounded-lg border px-2.5 py-1 text-2xs font-medium transition-colors',
+                        cannedDraft.visibility === vis
+                          ? 'border-lagoon-600 bg-lagoon-50 text-lagoon-700'
+                          : 'border-mist-300 bg-white text-ink-600 hover:bg-mist-50'
+                      )}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+              )}
+
               <label className="block">
-                <span className="mb-1 block text-xs font-medium text-ink-600">Contenu de la solution</span>
+                <span className="mb-1 block text-xs font-medium text-ink-600">Contenu du modèle</span>
                 <textarea
-                  rows={6}
-                  className="w-full resize-y rounded-xl border border-mist-300 px-3.5 py-2.5 text-xs leading-relaxed outline-none focus:border-lagoon-400 font-sans"
-                  value={articleDraft.content}
-                  onChange={(e) => setArticleDraft({ ...articleDraft, content: e.target.value })}
+                  rows={5}
+                  className="w-full resize-y rounded-xl border border-mist-300 px-3.5 py-2 text-xs leading-relaxed outline-none focus:border-lagoon-400 font-sans"
+                  value={cannedDraft.content}
+                  onChange={(e) => setCannedDraft({ ...cannedDraft, content: e.target.value })}
                 />
               </label>
             </div>
 
             <div className="mt-5 flex items-center justify-end gap-2 border-t border-mist-300/60 pt-4">
               <button
-                onClick={() => setArticleDraft(null)}
+                type="button"
+                onClick={() => setCannedDraft(null)}
                 className="rounded-xl border border-mist-300 px-4 py-2 text-xs font-semibold text-ink-600 hover:bg-mist"
               >
                 Annuler
               </button>
               <button
-                onClick={saveArticleDraft}
-                disabled={sending || !articleDraft.title.trim() || !articleDraft.content.trim()}
-                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-lagoon-500 disabled:opacity-40 shadow-glow-sm"
+                type="button"
+                onClick={saveCannedDraft}
+                disabled={sending || !cannedDraft.title.trim() || !cannedDraft.shortcode.trim() || !cannedDraft.content.trim()}
+                className="rounded-xl bg-lagoon-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-lagoon-700 disabled:opacity-40 shadow-glow-sm"
               >
-                {sending ? 'Indexation en cours…' : 'Enregistrer dans la base de connaissances'}
+                {sending ? 'Enregistrement…' : 'Enregistrer le modèle'}
               </button>
             </div>
           </div>

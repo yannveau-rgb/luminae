@@ -16,6 +16,7 @@
  */
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { BotOrb } from '@/components/widget/parts';
 import { Icon, type IconName } from '@/components/icons';
 import { cn, formatTime } from '@/lib/utils';
@@ -56,14 +57,14 @@ export function htmlEnTexte(html: string): string {
     .trim();
 }
 
-/** Actions secondaires : révélées au survol, toujours visibles au toucher. */
+/** Actions secondaires : révélées au survol sur ordinateur ; masquées au toucher (remplacées par appui long). */
 const HOVER_REVEAL =
-  'opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:opacity-100';
+  'opacity-0 transition-opacity duration-150 group-hover:opacity-100 focus-within:opacity-100 [@media(hover:none)]:hidden';
 
 export function MessageRow({
   m,
   feedback,
-  onMakeArticle,
+  onSaveCanned,
   onReplyNote,
   canManage = false,
   editing = false,
@@ -85,7 +86,7 @@ export function MessageRow({
 }: {
   m: Message;
   feedback?: string;
-  onMakeArticle?: (m: Message) => void;
+  onSaveCanned?: (m: Message) => void;
   onReplyNote?: (m: Message) => void;
   canManage?: boolean;
   editing?: boolean;
@@ -112,6 +113,24 @@ export function MessageRow({
   const [detectedLang, setDetectedLang] = useState<string>('Auto');
   const [translating, setTranslating] = useState(false);
   const [translateError, setTranslateError] = useState(false);
+  const [touchMenuOpen, setTouchMenuOpen] = useState(false);
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current) clearTimeout(longPressTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!touchMenuOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setTouchMenuOpen(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [touchMenuOpen]);
 
   /* ── Événements système ────────────────────────────────────────────────── */
   if (m.sender === 'system') {
@@ -164,7 +183,7 @@ export function MessageRow({
       return (
         <div className="my-3 flex justify-center px-2">
           <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-mist-200 bg-white p-4 shadow-card">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-lagoon-50 text-lagoon-600">
                   <Icon name="gauge" className="h-4 w-4" />
@@ -193,8 +212,8 @@ export function MessageRow({
               </span>
             </div>
 
-            <div className="mt-3 grid grid-cols-3 gap-2.5">
-              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-3 py-2.5 text-center">
+            <div className="mt-3 grid grid-cols-3 gap-1.5 sm:gap-2.5">
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-1.5 py-2 text-center sm:px-3 sm:py-2.5">
                 <p className="text-[11px] font-medium text-ink-500">Download</p>
                 <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
                   {down !== null ? `${down}` : '—'}
@@ -208,7 +227,7 @@ export function MessageRow({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-3 py-2.5 text-center">
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-1.5 py-2 text-center sm:px-3 sm:py-2.5">
                 <p className="text-[11px] font-medium text-ink-500">Upload</p>
                 <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
                   {up !== null ? `${up}` : '—'}
@@ -222,7 +241,7 @@ export function MessageRow({
                 </div>
               </div>
 
-              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-3 py-2.5 text-center">
+              <div className="rounded-xl border border-mist-200/80 bg-mist-50/70 px-1.5 py-2 text-center sm:px-3 sm:py-2.5">
                 <p className="text-[11px] font-medium text-ink-500">Ping</p>
                 <p className="mt-0.5 font-display text-sm font-bold tabular-nums text-ink">
                   {ping !== null ? `${ping}` : '—'}
@@ -258,7 +277,7 @@ export function MessageRow({
       return (
         <div className="my-3 flex justify-center px-2">
           <div className="w-full max-w-lg overflow-hidden rounded-2xl border border-mist-200 bg-white p-4 shadow-card">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-lagoon-50 text-lagoon-600">
                   <Icon name="mic" className="h-4 w-4" />
@@ -361,6 +380,47 @@ export function MessageRow({
   const isBot = m.sender === 'bot';
   const isVisitor = m.sender === 'visitor';
 
+  const hasTouchActions =
+    !editing &&
+    ((isNote && (Boolean(onReplyNote) || canManage)) ||
+      isVisitor ||
+      (isAgent && (canManage || Boolean(onSaveCanned))));
+
+  function cancelLongPress() {
+    if (longPressTimerRef.current) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    touchStartPosRef.current = null;
+  }
+
+  function handleBubbleTouchStart(e: React.TouchEvent) {
+    if (!hasTouchActions || e.touches.length !== 1) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('a, button, video, input, textarea')) return;
+    const t = e.touches[0];
+    touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+    cancelLongPress();
+    touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      touchStartPosRef.current = null;
+      try {
+        navigator.vibrate?.(12);
+      } catch {}
+      setTouchMenuOpen(true);
+    }, 420);
+  }
+
+  function handleBubbleTouchMove(e: React.TouchEvent) {
+    const start = touchStartPosRef.current;
+    if (!start || !longPressTimerRef.current || e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (Math.hypot(t.clientX - start.x, t.clientY - start.y) > 10) {
+      cancelLongPress();
+    }
+  }
+
   async function handleTranslate() {
     if (translatedText) {
       setTranslatedText(null);
@@ -410,11 +470,121 @@ export function MessageRow({
     </>
   );
 
+  const touchSheet =
+    touchMenuOpen && typeof document !== 'undefined'
+      ? createPortal(
+          <div
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setTouchMenuOpen(false);
+            }}
+            className="fixed inset-0 z-[85] flex items-end justify-center bg-ink-950/50 backdrop-blur-[2px] animate-fade-in"
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Actions sur le message"
+              className="w-full max-w-md rounded-t-2xl border-t border-mist-200 bg-white px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-3 shadow-panel animate-slide-up"
+            >
+              <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-mist-300" aria-hidden />
+              <p className="mb-3 line-clamp-2 rounded-xl bg-mist-50 px-3 py-2 text-xs text-ink-600">
+                {htmlEnTexte(m.content_html || m.content || '') || 'Pièce jointe'}
+              </p>
+              <div className="space-y-1">
+                {isNote && onReplyNote && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setTouchMenuOpen(false);
+                      onReplyNote(m);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-ink transition-colors active:bg-mist-100"
+                  >
+                    <Icon name="reply" className="h-4 w-4 text-sun-600" />
+                    <span>Répondre en note interne</span>
+                  </button>
+                )}
+                {isVisitor && (
+                  <button
+                    type="button"
+                    disabled={translating}
+                    onClick={() => {
+                      setTouchMenuOpen(false);
+                      void handleTranslate();
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-ink transition-colors active:bg-mist-100"
+                  >
+                    <Icon name="globe" className="h-4 w-4 text-lagoon-600" />
+                    <span>{translatedText ? 'Masquer la traduction' : 'Traduire en français'}</span>
+                  </button>
+                )}
+                {canManage && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setTouchMenuOpen(false);
+                      onStartEdit?.(m);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-ink transition-colors active:bg-mist-100"
+                  >
+                    <Icon name="edit" className="h-4 w-4 text-lagoon-600" />
+                    <span>Modifier le message</span>
+                  </button>
+                )}
+                {isAgent && onSaveCanned && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setTouchMenuOpen(false);
+                      onSaveCanned(m);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-ink transition-colors active:bg-mist-100"
+                  >
+                    <Icon name="canned" className="h-4 w-4 text-ink-500" />
+                    <span>Enregistrer comme modèle</span>
+                  </button>
+                )}
+                {canManage && (
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => {
+                      setTouchMenuOpen(false);
+                      onDelete?.(m);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-left text-sm font-medium text-coral-600 transition-colors active:bg-coral-50"
+                  >
+                    <Icon name="trash" className="h-4 w-4" />
+                    <span>Supprimer le message</span>
+                  </button>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setTouchMenuOpen(false)}
+                className="mt-3 w-full rounded-xl bg-mist-100 py-2.5 text-xs font-semibold text-ink-700 active:bg-mist-200"
+              >
+                Annuler
+              </button>
+            </div>
+          </div>,
+          document.body
+        )
+      : null;
+
   /* ── Note interne ──────────────────────────────────────────────────────── */
   if (isNote) {
     return (
       <div className="group my-2 flex justify-end">
-        <div className="w-full max-w-[min(88%,640px)] rounded-xl border border-sun-300/70 bg-sun-50 px-3.5 py-2.5 shadow-card">
+        <div
+          onTouchStart={handleBubbleTouchStart}
+          onTouchMove={handleBubbleTouchMove}
+          onTouchEnd={cancelLongPress}
+          onTouchCancel={cancelLongPress}
+          className="w-full max-w-[min(88%,640px)] rounded-xl border border-sun-300/70 bg-sun-50 px-3.5 py-2.5 shadow-card select-none sm:select-text"
+        >
           <div className="mb-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-2xs">
             <span className="inline-flex items-center gap-1 font-semibold text-sun-700">
               <Icon name="lock" className="h-3 w-3" />
@@ -435,7 +605,7 @@ export function MessageRow({
             {body}
           </div>
           {!editing && (onReplyNote || canManage) && (
-            <div className="mt-2 flex flex-wrap items-center justify-end gap-3 text-2xs">
+            <div className="mt-2 hidden flex-wrap items-center justify-end gap-3 text-2xs [@media(hover:hover)]:flex">
               {onReplyNote && (
                 <button
                   type="button"
@@ -456,6 +626,7 @@ export function MessageRow({
             </div>
           )}
         </div>
+        {touchSheet}
       </div>
     );
   }
@@ -479,7 +650,7 @@ export function MessageRow({
           {!groupedWithNext && <BotOrb size={26} glow={false} />}
         </div>
       )}
-      {isVisitor && <span className="w-[26px] shrink-0" aria-hidden />}
+      {isVisitor && <span className="hidden w-[26px] shrink-0 sm:block" aria-hidden />}
 
       <div className={cn('flex min-w-0 max-w-[85%] flex-col sm:max-w-[72%]', isAgent ? 'items-end' : 'items-start')}>
         {isBot && !groupedWithPrev && (
@@ -490,8 +661,13 @@ export function MessageRow({
         )}
 
         <div
+          onTouchStart={handleBubbleTouchStart}
+          onTouchMove={handleBubbleTouchMove}
+          onTouchEnd={cancelLongPress}
+          onTouchCancel={cancelLongPress}
           className={cn(
             'relative max-w-full rounded-2xl px-3.5 py-2.5 text-ui',
+            hasTouchActions && 'select-none sm:select-text',
             isAgent && 'rounded-br-md bg-lagoon-600 text-white shadow-[0_1px_2px_rgba(8,22,36,0.12)]',
             isBot && 'rounded-bl-md border border-aurora-300/60 bg-white text-ink shadow-card',
             isVisitor && 'rounded-bl-md border border-mist-300/70 bg-white text-ink shadow-card'
@@ -606,18 +782,18 @@ export function MessageRow({
           )}
           {translateError && <span className="text-coral-600">Traduction impossible.</span>}
 
-          {isAgent && !editing && (canManage || onMakeArticle) && (
+          {isAgent && !editing && (canManage || onSaveCanned) && (
             <span className={cn('inline-flex items-center gap-3', HOVER_REVEAL)}>
               {canManage && <MessageActions m={m} onStartEdit={onStartEdit} onDelete={onDelete} busy={busy} dark={false} />}
-              {onMakeArticle && (
+              {onSaveCanned && (
                 <button
                   type="button"
-                  onClick={() => onMakeArticle(m)}
-                  className="inline-flex items-center gap-1 font-medium text-lagoon-700 hover:underline"
-                  title="Enregistrer cette réponse dans la base de connaissances"
+                  onClick={() => onSaveCanned(m)}
+                  className="inline-flex items-center gap-1 font-medium text-ink-500 transition-colors hover:text-lagoon-700 hover:underline"
+                  title="Enregistrer comme modèle de réponse prédéfinie"
                 >
-                  <Icon name="knowledge" className="h-3 w-3" />
-                  En faire un article
+                  <Icon name="canned" className="h-3 w-3" />
+                  <span>Modèle</span>
                 </button>
               )}
             </span>
@@ -630,6 +806,7 @@ export function MessageRow({
           <Avatar name={m.agent_name ?? 'Agent'} size={26} />
         </div>
       )}
+      {touchSheet}
     </div>
   );
 }
@@ -682,7 +859,7 @@ function MessageEditBox({
   }
 
   return (
-    <div className="min-w-[260px] space-y-2 rounded-xl bg-white p-2.5 text-ink shadow-card">
+    <div className="w-full min-w-[min(240px,70vw)] space-y-2 rounded-xl bg-white p-2.5 text-ink shadow-card">
       <div className="flex items-center gap-0.5">
         <EditToolButton label="Gras (Ctrl+B)" onClick={() => exec('bold')}>
           <span className="text-xs font-bold">B</span>

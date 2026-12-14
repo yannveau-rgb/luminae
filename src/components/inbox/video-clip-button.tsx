@@ -149,7 +149,7 @@ export function VideoClipButton({
       className={cn(
         'inline-flex items-center gap-1.5 rounded-lg transition-colors disabled:opacity-40',
         recording
-          ? 'bg-coral-600 px-2 py-1 text-2xs font-semibold text-white hover:bg-coral-500'
+          ? 'bg-coral-600 px-2 py-1 text-2xs font-semibold text-white hover:bg-coral-700'
           : compact
             ? 'h-8 w-8 justify-center text-ink-500 hover:bg-mist-100 hover:text-ink'
             : 'h-7 px-2 text-xs text-ink-500 hover:bg-mist-100 hover:text-ink'
