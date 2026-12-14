@@ -5,6 +5,8 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { getBotWithBrand, getDefaultBot, getDefaultOrganization, invalidateMultiBrandCache } from '@/lib/multi-brand';
 import { invalidateSecuritySettingsCache } from '@/lib/rate-limit';
+import { normalizeExternalVisitorCard } from '@/lib/external-card-pure';
+import { validateSafeUrl } from '@/lib/ssrf';
 import { isUuid } from '@/lib/utils';
 import type { Database, Json } from '@/lib/supabase/database.types';
 
@@ -25,7 +27,8 @@ const BRAND_INTEGRATION_SECTIONS = new Set([
   'shopify',
   'stripe',
   'integrations',
-  'inbound_email'
+  'inbound_email',
+  'external_visitor_card'
 ]);
 
 const ORG_SECTIONS = new Set(['security']);
@@ -74,7 +77,8 @@ export async function GET(request: Request) {
       shopify: brandIntegrations.shopify ?? null,
       stripe: brandIntegrations.stripe ?? null,
       integrations: brandIntegrations.integrations ?? null,
-      inbound_email: brandIntegrations.inbound_email ?? null
+      inbound_email: brandIntegrations.inbound_email ?? null,
+      external_visitor_card: brandIntegrations.external_visitor_card ?? null
     });
   }
 
@@ -149,6 +153,26 @@ export async function PUT(request: Request) {
       pause_new_messages: Boolean(raw.pause_new_messages),
       updated_at: new Date().toISOString()
     };
+  }
+  if (section === 'external_visitor_card') {
+    const normalizedCard = normalizeExternalVisitorCard(body.data);
+    if (normalizedCard.enabled) {
+      if (!normalizedCard.url_template) {
+        return NextResponse.json(
+          { error: 'Saisissez une URL HTTPS valide pour activer la carte externe.' },
+          { status: 400 }
+        );
+      }
+      const probeUrl = normalizedCard.url_template.replace(/\{\{[^}]+\}\}/g, 'sample');
+      const ssrf = await validateSafeUrl(probeUrl, { allowHttp: false });
+      if (!ssrf.safe) {
+        return NextResponse.json(
+          { error: `URL de carte externe refusée : ${ssrf.reason}` },
+          { status: 400 }
+        );
+      }
+    }
+    cleanData = normalizedCard;
   }
 
   const db = supabaseAdmin();

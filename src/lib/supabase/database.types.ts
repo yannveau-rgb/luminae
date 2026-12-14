@@ -65,6 +65,11 @@ export type Database = {
           company: string | null;
           subject: string | null;
           notes: string | null;
+          external_id: string | null;
+          custom_data: Json | null;
+          identify_status: string;
+          identify_issues: string[];
+          identify_last_at: string | null;
           first_seen_at: string;
           last_seen_at: string;
         };
@@ -80,6 +85,11 @@ export type Database = {
           company?: string | null;
           subject?: string | null;
           notes?: string | null;
+          external_id?: string | null;
+          custom_data?: Json | null;
+          identify_status?: string;
+          identify_issues?: string[];
+          identify_last_at?: string | null;
           first_seen_at?: string;
           last_seen_at?: string;
         };
@@ -95,6 +105,11 @@ export type Database = {
           company?: string | null;
           subject?: string | null;
           notes?: string | null;
+          external_id?: string | null;
+          custom_data?: Json | null;
+          identify_status?: string;
+          identify_issues?: string[];
+          identify_last_at?: string | null;
           first_seen_at?: string;
           last_seen_at?: string;
         };
@@ -120,6 +135,9 @@ export type Database = {
           browser: string | null;
           device_type: string | null;
           escalated_at: string | null;
+          escalation_reason: string | null;
+          visitor_profile: string | null;
+          custom_context: Json | null;
           resolved_at: string | null;
           summary: string | null;
           unread_count: number;
@@ -145,6 +163,9 @@ export type Database = {
           browser?: string | null;
           device_type?: string | null;
           escalated_at?: string | null;
+          escalation_reason?: string | null;
+          visitor_profile?: string | null;
+          custom_context?: Json | null;
           resolved_at?: string | null;
           summary?: string | null;
           unread_count?: number;
@@ -170,6 +191,9 @@ export type Database = {
           browser?: string | null;
           device_type?: string | null;
           escalated_at?: string | null;
+          escalation_reason?: string | null;
+          visitor_profile?: string | null;
+          custom_context?: Json | null;
           resolved_at?: string | null;
           summary?: string | null;
           unread_count?: number;
@@ -187,6 +211,7 @@ export type Database = {
           content: string;
           content_html: string | null;
           internal_note: boolean;
+          decision_trace: Json | null;
           created_at: string;
           edited_at: string | null;
           deleted_at: string | null;
@@ -200,6 +225,7 @@ export type Database = {
           content: string;
           content_html?: string | null;
           internal_note?: boolean;
+          decision_trace?: Json | null;
           created_at?: string;
           edited_at?: string | null;
           deleted_at?: string | null;
@@ -213,6 +239,7 @@ export type Database = {
           content?: string;
           content_html?: string | null;
           internal_note?: boolean;
+          decision_trace?: Json | null;
           created_at?: string;
           edited_at?: string | null;
           deleted_at?: string | null;
@@ -278,6 +305,7 @@ export type Database = {
         Row: {
           id: string;
           organization_id: string | null;
+          collection_id: string | null;
           scope: string;
           audiences: string[];
           title: string;
@@ -285,6 +313,10 @@ export type Database = {
           category: string;
           tags: string[];
           embedding: number[] | null;
+          publish_status: string;
+          published_at: string | null;
+          published_by: string | null;
+          updated_by: string | null;
           created_by: string | null;
           created_at: string;
           updated_at: string;
@@ -292,6 +324,7 @@ export type Database = {
         Insert: {
           id?: string;
           organization_id?: string | null;
+          collection_id?: string | null;
           scope?: string;
           audiences?: string[];
           title: string;
@@ -299,6 +332,10 @@ export type Database = {
           category?: string;
           tags?: string[];
           embedding?: number[] | null;
+          publish_status?: string;
+          published_at?: string | null;
+          published_by?: string | null;
+          updated_by?: string | null;
           created_by?: string | null;
           created_at?: string;
           updated_at?: string;
@@ -306,6 +343,7 @@ export type Database = {
         Update: {
           id?: string;
           organization_id?: string | null;
+          collection_id?: string | null;
           scope?: string;
           audiences?: string[];
           title?: string;
@@ -313,7 +351,116 @@ export type Database = {
           category?: string;
           tags?: string[];
           embedding?: number[] | null;
+          publish_status?: string;
+          published_at?: string | null;
+          published_by?: string | null;
+          updated_by?: string | null;
           created_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      knowledge_collections: {
+        Row: {
+          id: string;
+          organization_id: string;
+          brand_id: string | null;
+          name: string;
+          description: string;
+          is_public_help_center: boolean;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          brand_id?: string | null;
+          name: string;
+          description?: string;
+          is_public_help_center?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          brand_id?: string | null;
+          name?: string;
+          description?: string;
+          is_public_help_center?: boolean;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
+      bot_collections: {
+        Row: {
+          bot_id: string;
+          collection_id: string;
+          created_at: string;
+        };
+        Insert: {
+          bot_id: string;
+          collection_id: string;
+          created_at?: string;
+        };
+        Update: {
+          bot_id?: string;
+          collection_id?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      bot_rules: {
+        Row: {
+          id: string;
+          organization_id: string;
+          bot_id: string;
+          position: number;
+          name: string;
+          enabled: boolean;
+          conditions: Json;
+          action: Json;
+          instructions: string;
+          publish_status: string;
+          published_at: string | null;
+          published_by: string | null;
+          updated_by: string | null;
+          created_at: string;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          bot_id: string;
+          position?: number;
+          name: string;
+          enabled?: boolean;
+          conditions?: Json;
+          action?: Json;
+          instructions?: string;
+          publish_status?: string;
+          published_at?: string | null;
+          published_by?: string | null;
+          updated_by?: string | null;
+          created_at?: string;
+          updated_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          bot_id?: string;
+          position?: number;
+          name?: string;
+          enabled?: boolean;
+          conditions?: Json;
+          action?: Json;
+          instructions?: string;
+          publish_status?: string;
+          published_at?: string | null;
+          published_by?: string | null;
+          updated_by?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -824,6 +971,10 @@ export type Database = {
           definition: Json;
           execution_count: number;
           last_executed_at: string | null;
+          publish_status: string;
+          published_at: string | null;
+          published_by: string | null;
+          updated_by: string | null;
           created_at: string;
           updated_at: string;
         };
@@ -839,6 +990,10 @@ export type Database = {
           definition?: Json;
           execution_count?: number;
           last_executed_at?: string | null;
+          publish_status?: string;
+          published_at?: string | null;
+          published_by?: string | null;
+          updated_by?: string | null;
           created_at?: string;
           updated_at?: string;
         };
@@ -854,8 +1009,54 @@ export type Database = {
           definition?: Json;
           execution_count?: number;
           last_executed_at?: string | null;
+          publish_status?: string;
+          published_at?: string | null;
+          published_by?: string | null;
+          updated_by?: string | null;
           created_at?: string;
           updated_at?: string;
+        };
+        Relationships: [];
+      };
+      config_revisions: {
+        Row: {
+          id: string;
+          organization_id: string;
+          entity_type: string;
+          entity_id: string;
+          entity_name: string;
+          action: string;
+          actor_id: string | null;
+          actor_name: string;
+          summary: string;
+          snapshot: Json | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          entity_type: string;
+          entity_id: string;
+          entity_name?: string;
+          action: string;
+          actor_id?: string | null;
+          actor_name: string;
+          summary?: string;
+          snapshot?: Json | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          entity_type?: string;
+          entity_id?: string;
+          entity_name?: string;
+          action?: string;
+          actor_id?: string | null;
+          actor_name?: string;
+          summary?: string;
+          snapshot?: Json | null;
+          created_at?: string;
         };
         Relationships: [];
       };
@@ -1030,6 +1231,90 @@ export type Database = {
         };
         Relationships: [];
       };
+      ai_usage_logs: {
+        Row: {
+          id: string;
+          organization_id: string | null;
+          bot_id: string | null;
+          provider: string;
+          model: string;
+          operation: string;
+          prompt_tokens: number;
+          completion_tokens: number;
+          total_tokens: number;
+          estimated_cost_eur: number;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id?: string | null;
+          bot_id?: string | null;
+          provider: string;
+          model: string;
+          operation?: string;
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          estimated_cost_eur?: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string | null;
+          bot_id?: string | null;
+          provider?: string;
+          model?: string;
+          operation?: string;
+          prompt_tokens?: number;
+          completion_tokens?: number;
+          total_tokens?: number;
+          estimated_cost_eur?: number;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      api_keys: {
+        Row: {
+          id: string;
+          organization_id: string;
+          brand_id: string | null;
+          name: string;
+          key_prefix: string;
+          key_hash: string;
+          scopes: string[];
+          last_used_at: string | null;
+          revoked_at: string | null;
+          created_by: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          organization_id: string;
+          brand_id?: string | null;
+          name: string;
+          key_prefix: string;
+          key_hash: string;
+          scopes?: string[];
+          last_used_at?: string | null;
+          revoked_at?: string | null;
+          created_by?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          organization_id?: string;
+          brand_id?: string | null;
+          name?: string;
+          key_prefix?: string;
+          key_hash?: string;
+          scopes?: string[];
+          last_used_at?: string | null;
+          revoked_at?: string | null;
+          created_by?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
     };
     Views: {
       [_ in never]: never;
@@ -1066,6 +1351,7 @@ export type Database = {
           p_bot_id?: string | null;
           allowed_audiences?: string[];
           match_count?: number;
+          p_collection_ids?: string[] | null;
         };
         Returns: {
           id: string;
@@ -1075,6 +1361,7 @@ export type Database = {
           tags: string[];
           audiences: string[];
           scope: string;
+          collection_id: string | null;
           similarity: number;
           lexical_rank: number;
         }[];

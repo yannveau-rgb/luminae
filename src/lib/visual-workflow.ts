@@ -45,7 +45,8 @@ export interface FlowNode {
       | 'resolve_conversation'
       | 'trigger_speed_test'
       | 'trigger_media_test'
-      | 'trigger_technical_diagnostic';
+      | 'trigger_technical_diagnostic'
+      | 'launch_workflow';
     actionPayload?: string;
   };
 }

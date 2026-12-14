@@ -19,6 +19,8 @@ import { SnoozePopover } from './snooze-popover';
 import { SupportDrawerTools } from './support-drawer-tools';
 import { formatTicketRef } from '@/lib/support-helpers';
 import { normalizeProfileKey, PROFILE_META } from '@/lib/profiles';
+import { formatIdentifyIssue } from '@/lib/identify-diagnostics-pure';
+import { buildExternalCardUrl, type ExternalVisitorCardConfig } from '@/lib/external-card-pure';
 import { Composer, type ComposerHandle, type PendingAttachment } from './composer';
 import { playAgentNotificationSound } from '@/lib/browser-notify';
 
@@ -79,6 +81,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showDrawer, setShowDrawer] = useState(true);
+  const [externalCard, setExternalCard] = useState<ExternalVisitorCardConfig | null>(null);
 
   // Édition / suppression d'un message d'agent (répercutée en temps réel chez le visiteur).
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -329,6 +332,7 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
     });
     if (j.brand !== undefined) setBrandInfo(j.brand);
     if (j.bot !== undefined) setBotInfo(j.bot);
+    if (j.external_visitor_card !== undefined) setExternalCard(j.external_visitor_card);
     setVisitor((prev) => {
       if (prev && j.visitor && JSON.stringify(prev) === JSON.stringify(j.visitor)) {
         return prev;
@@ -2545,6 +2549,30 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       <span className="rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-ink-500">
                         {formatTicketRef(conv.ticket_number, conv.id)}
                       </span>
+                      {(visitor as any)?.identify_status === 'incomplete' && (
+                        <span
+                          title={
+                            Array.isArray((visitor as any)?.identify_issues) && (visitor as any).identify_issues.length > 0
+                              ? (visitor as any).identify_issues.map((c: string) => formatIdentifyIssue(c)).join(' · ')
+                              : 'Données identify() incomplètes ou invalides'
+                          }
+                          className="inline-flex items-center gap-1 rounded-md border border-sun-300 bg-sun-50 px-1.5 py-0.5 text-[10px] font-semibold text-sun-700"
+                        >
+                          <Icon name="alert" className="h-3 w-3 shrink-0" />
+                          <span>Identification incomplète</span>
+                        </span>
+                      )}
+                      {(visitor as any)?.identify_status === 'missing' &&
+                        !visitor?.email &&
+                        !(visitor as any)?.external_id &&
+                        (!visitor?.display_name || visitor.display_name === 'Visiteur') && (
+                          <span
+                            title="Aucun appel window.Luminae.identify() reçu pour ce visiteur"
+                            className="inline-flex items-center rounded-md border border-mist-300 bg-mist-100 px-1.5 py-0.5 text-[10px] font-medium text-ink-600"
+                          >
+                            Non identifié
+                          </span>
+                        )}
                     </div>
                   </div>
                 </div>
@@ -2684,6 +2712,43 @@ export function ConversationView({ conversationId, agent }: { conversationId: st
                       </p>
                     </div>
                   </section>
+
+                    {(() => {
+                      if (!externalCard?.enabled) return null;
+                      const cardUrl = buildExternalCardUrl(externalCard.url_template, {
+                        visitorId: visitor?.id ?? conv.visitor_id,
+                        externalId: (visitor as any)?.external_id ?? null,
+                        email: visitor?.email ?? null,
+                        conversationId: conv.id
+                      });
+                      if (!cardUrl) return null;
+                      return (
+                        <section className="rounded-xl border border-mist-200 bg-white p-3 shadow-card">
+                          <div className="mb-2 flex items-center justify-between gap-2">
+                            <h3 className="flex items-center gap-1.5 text-2xs font-semibold uppercase tracking-wide text-ink-500">
+                              <Icon name="integrations" className="h-3.5 w-3.5 text-lagoon-600" />
+                              <span className="truncate">{externalCard.title || 'Fiche métier externe'}</span>
+                            </h3>
+                            <a
+                              href={cardUrl}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="shrink-0 text-[11px] font-medium text-lagoon-700 hover:underline"
+                            >
+                              Ouvrir
+                            </a>
+                          </div>
+                          <iframe
+                            src={cardUrl}
+                            title={externalCard.title || 'Fiche métier externe'}
+                            sandbox="allow-scripts allow-same-origin allow-forms"
+                            referrerPolicy="no-referrer"
+                            style={{ height: `${externalCard.height}px` }}
+                            className="w-full rounded-lg border border-mist-200 bg-mist-50"
+                          />
+                        </section>
+                      );
+                    })()}
 
                   {/* Contexte métier structuré (custom_context transmis par window.Luminae.identify) */}
                   {(conv as any).custom_context &&

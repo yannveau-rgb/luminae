@@ -3,12 +3,14 @@ import { supabaseAdmin } from '@/lib/supabase/admin';
 import { broadcast } from '@/lib/broadcast';
 import { enforce, getRuntimeSecuritySettings, isDisposableEmail, WIDGET_RULES } from '@/lib/rate-limit';
 import {
+  cleanIdentityString,
   interpolateProfileText,
   normalizeProfileKey,
   resolveProfilesMap,
   sanitizeCustomMetadata
 } from '@/lib/profiles';
 import { verifyIdentitySignature } from '@/lib/profile-hmac';
+import { assessIdentifyPayload } from '@/lib/identify-diagnostics-pure';
 import { isUuid } from '@/lib/utils';
 import { authenticateWidgetAction } from '@/lib/widget-context';
 import { getBotWithBrand } from '@/lib/multi-brand';
@@ -67,21 +69,12 @@ export async function POST(req: Request) {
     }
 
     const { ctx } = auth;
-    const stripCtrl = (val: unknown, max: number) => {
-      let s = '';
-      for (const ch of (val ?? '').toString()) {
-        const code = ch.codePointAt(0) ?? 0;
-        if (code >= 32 && code !== 127) s += ch;
-      }
-      return s.trim().slice(0, max);
-    };
-
-    const cleanName = stripCtrl(name, 60);
-    const cleanEmail = stripCtrl(email, 80).toLowerCase();
-    const cleanCompany = stripCtrl(company, 60);
-    const cleanPhone = stripCtrl(phone, 30);
-    const cleanSubject = stripCtrl(subject, 140);
-    const cleanExternalId = stripCtrl(external_id, 80);
+    const cleanName = cleanIdentityString(name, 60, { stripUndefinedTokens: true });
+    const cleanEmail = cleanIdentityString(email, 80).toLowerCase();
+    const cleanCompany = cleanIdentityString(company, 60);
+    const cleanPhone = cleanIdentityString(phone, 30);
+    const cleanSubject = cleanIdentityString(subject, 140);
+    const cleanExternalId = cleanIdentityString(external_id, 80);
     const cleanMetadata = sanitizeCustomMetadata(metadata);
 
     if (cleanEmail) {
@@ -116,7 +109,12 @@ export async function POST(req: Request) {
     const effectiveProfile =
       sigCheck.strictEnforced && !sigCheck.verified ? 'visiteur' : requestedProfile;
 
-    const displayName = (cleanName || ctx.visitor.display_name || 'Visiteur').slice(0, 60);
+    const existingName = cleanIdentityString(ctx.visitor.display_name, 60, { stripUndefinedTokens: true });
+    const displayName = (cleanName || existingName || 'Visiteur').slice(0, 60);
+    const identifyDiag = assessIdentifyPayload(
+      { name, email, external_id, metadata },
+      { name: cleanName || existingName, email: cleanEmail, externalId: cleanExternalId }
+    );
 
     const contact: Record<string, unknown> = {
       ...(cleanEmail ? { email: cleanEmail } : {}),
@@ -130,18 +128,38 @@ export async function POST(req: Request) {
       ...(Object.keys(cleanMetadata).length > 0 ? { custom_data: cleanMetadata } : {})
     };
 
-    const { data: visitor, error } = await db
+    const baseUpdate = {
+      display_name: displayName,
+      last_seen_at: new Date().toISOString(),
+      ...contact,
+      ...profileFields
+    };
+
+    let { data: visitor, error } = await db
       .from('visitors')
       .update({
-        display_name: displayName,
-        last_seen_at: new Date().toISOString(),
-        ...contact,
-        ...profileFields
+        ...baseUpdate,
+        identify_status: identifyDiag.status,
+        identify_issues: identifyDiag.issues,
+        identify_last_at: new Date().toISOString()
       } as any)
       .eq('id', ctx.visitorId)
       .eq('bot_id', ctx.botId)
       .select('id, display_name')
       .single();
+
+    // Rétrocompatibilité si la migration 0031 n'est pas encore appliquée
+    if (error) {
+      const retry = await db
+        .from('visitors')
+        .update(baseUpdate as any)
+        .eq('id', ctx.visitorId)
+        .eq('bot_id', ctx.botId)
+        .select('id, display_name')
+        .single();
+      visitor = retry.data;
+      error = retry.error;
+    }
 
     if (error || !visitor) {
       throw new Error(error?.message ?? 'Visiteur introuvable');
@@ -201,7 +219,9 @@ export async function POST(req: Request) {
       profile: effectiveProfile,
       profileVerified: sigCheck.verified,
       profileWelcome,
-      profileSuggestions
+      profileSuggestions,
+      identifyStatus: identifyDiag.status,
+      identifyIssues: identifyDiag.issues
     });
   } catch (err) {
     console.error('[widget/identify]', err);

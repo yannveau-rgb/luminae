@@ -106,6 +106,14 @@ export const AGENT_RULES = {
   adminOutbound: { action: 'admin_outbound', limit: 20, windowSeconds: 600 }
 } as const satisfies Record<string, RateRule>;
 
+/** Quota appliqué aux routes externes `/api/v1/*` authentifiées par clé API. */
+export const API_V1_RULE: RateRule = {
+  action: 'api_v1',
+  limit: 60,
+  ipLimit: 180,
+  windowSeconds: 60
+};
+
 /** Actions critiques et coûteuses (IA Mistral, effacement irréversible, auth) : fail-closed en cas de panne de base. */
 const FAIL_CLOSED_ACTIONS = new Set([
   'msg',

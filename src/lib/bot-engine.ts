@@ -1,7 +1,8 @@
 import { supabaseAdmin } from './supabase/admin';
 import { isDisposableEmail } from './rate-limit';
 import { broadcast } from './broadcast';
-import { chatCompletion, chatCompletionStream } from './mistral';
+import { CHAT_MODEL, chatCompletion, chatCompletionStream } from './mistral';
+import { stripInternalMessageFields } from './decision-trace-pure';
 import { retrieveContext } from './rag';
 import { wantsHumanAgent } from './human-intent';
 import {
@@ -17,6 +18,7 @@ import {
 } from './ai-prompts';
 import { teamAvailability } from './business-hours';
 import { resolveEscalationReaction } from './hours-behavior';
+import { checkAiBudgetAllowed } from './ai-budget';
 import { notifyAgents } from './notify';
 import { dispatchBrandWebhook, dispatchSlackAlert } from './integrations-dispatch';
 import { getBotWithBrand, getDefaultBot } from './multi-brand';
@@ -29,14 +31,29 @@ import {
   PROFILE_META,
   resolveProfilesMap
 } from './profiles';
-import type { BotSettings, Conversation, Message, VisitorContext } from './types';
+import type { BotSettings, Conversation, DecisionTrace, Message, VisitorContext } from './types';
 
 /**
  * Moteur de réponse du bot.
  * Pipeline : intention humaine → small talk → RAG Hybride cloisonné par bot → Mistral SSE Stream → escalade.
  * Appelé après l'insertion du message visiteur.
  */
-export async function runBotPipeline(conversationId: string, visitorText: string): Promise<void> {
+export interface BotPipelineRuleOverride {
+  collectionIds?: string[] | null;
+  extraInstructions?: string | null;
+  skipLegacyProfileRules?: boolean;
+  ruleId?: string | null;
+  ruleName?: string | null;
+  rulePosition?: number | null;
+  matchedConditions?: string[];
+}
+
+export async function runBotPipeline(
+  conversationId: string,
+  visitorText: string,
+  ruleOverride?: BotPipelineRuleOverride
+): Promise<void> {
+  const startedAt = Date.now();
   const db = supabaseAdmin();
   const { data: conv } = await db.from('conversations').select('*').eq('id', conversationId).maybeSingle();
   if (!conv || conv.status !== 'bot') return;
@@ -44,7 +61,22 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   const bundle = conv.bot_id ? await getBotWithBrand(conv.bot_id) : await getDefaultBot();
   if (!bundle) return;
 
-  const { bot, brand, normalizedSettings: botSettings } = bundle;
+  const { bot, brand, normalizedSettings: rawSettings } = bundle;
+  const extraInstr = ruleOverride?.extraInstructions?.trim();
+  const botSettings = extraInstr
+    ? {
+        ...rawSettings,
+        custom_instructions: [rawSettings.custom_instructions, extraInstr].filter(Boolean).join('\n\n')
+      }
+    : rawSettings;
+  const ruleTraceBase: Partial<DecisionTrace> = ruleOverride?.ruleId
+    ? {
+        rule_id: ruleOverride.ruleId,
+        rule_name: ruleOverride.ruleName ?? null,
+        rule_position: ruleOverride.rulePosition ?? null,
+        matched_conditions: ruleOverride.matchedConditions ?? []
+      }
+    : {};
   const brandId = conv.brand_id || brand.id;
   const botId = conv.bot_id || bot.id;
 
@@ -92,7 +124,7 @@ export async function runBotPipeline(conversationId: string, visitorText: string
   };
 
   // 0a) Routage direct vers un conseiller humain (ex. profil Gestionnaire)
-  if (profileConfig.routing === 'direct_human') {
+  if (!ruleOverride?.skipLegacyProfileRules && profileConfig.routing === 'direct_human') {
     await db
       .from('conversations')
       .update({ priority: profileConfig.directHumanPriority } as any)
@@ -103,22 +135,32 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       deviceContext: deviceCtx
     });
     if (customMsg) {
-      await insertBotMessage(conversationId, customMsg);
+      await insertBotMessage(conversationId, customMsg, {
+        kind: 'escalate',
+        escalation_reason: 'explicit',
+        latency_ms: Date.now() - startedAt
+      });
     }
-    await escalateConversation(conv as Conversation, botSettings, 'explicit');
+    await escalateConversation(conv as Conversation, botSettings, 'explicit', {
+      kind: 'escalate',
+      escalation_reason: 'explicit',
+      latency_ms: Date.now() - startedAt
+    });
     return;
   }
 
   // 0b) Règles rapides contextuelles « SI… ALORS… » (OS, navigateur, appareil, URL, données perso, message)
-  const ruleMatch = evaluateProfileRules(profileConfig, {
-    message: visitorText,
-    os: deviceCtx.os,
-    browser: deviceCtx.browser,
-    device: deviceCtx.device,
-    pageUrl: deviceCtx.pageUrl,
-    language: deviceCtx.language,
-    custom: customContext
-  });
+  const ruleMatch = ruleOverride?.skipLegacyProfileRules
+    ? null
+    : evaluateProfileRules(profileConfig, {
+        message: visitorText,
+        os: deviceCtx.os,
+        browser: deviceCtx.browser,
+        device: deviceCtx.device,
+        pageUrl: deviceCtx.pageUrl,
+        language: deviceCtx.language,
+        custom: customContext
+      });
   if (ruleMatch) {
     const { rule } = ruleMatch;
     if (rule.priority || rule.autoTag) {
@@ -139,9 +181,20 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       deviceContext: deviceCtx
     });
 
+    const ruleTrace: DecisionTrace = {
+      kind: 'rule',
+      rule_id: rule.id,
+      rule_name: rule.name,
+      matched_conditions: [ruleMatch.matchedBy],
+      latency_ms: Date.now() - startedAt
+    };
+
     if (rule.actionType === 'transfer_human') {
-      if (msgText) await insertBotMessage(conversationId, msgText);
-      await escalateConversation(conv as Conversation, botSettings, 'explicit');
+      if (msgText) await insertBotMessage(conversationId, msgText, ruleTrace);
+      await escalateConversation(conv as Conversation, botSettings, 'explicit', {
+        ...ruleTrace,
+        escalation_reason: 'rule_transfer'
+      });
       return;
     }
 
@@ -149,7 +202,8 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       await broadcast(`conv:${conversationId}`, 'assist:media_test', { agent_name: botSettings.bot_name || 'Lumi' });
       await insertBotMessage(
         conversationId,
-        msgText || 'Je viens d’ouvrir le testeur Micro & Caméra pour vous aider à sélectionner le bon périphérique.'
+        msgText || 'Je viens d’ouvrir le testeur Micro & Caméra pour vous aider à sélectionner le bon périphérique.',
+        { ...ruleTrace, kind: 'diagnostic' }
       );
       return;
     }
@@ -158,20 +212,26 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       await broadcast(`conv:${conversationId}`, 'assist:speed_test', { agent_name: botSettings.bot_name || 'Lumi' });
       await insertBotMessage(
         conversationId,
-        msgText || 'Je lance un test rapide de votre débit internet dans cette fenêtre.'
+        msgText || 'Je lance un test rapide de votre débit internet dans cette fenêtre.',
+        { ...ruleTrace, kind: 'diagnostic' }
       );
       return;
     }
 
     if (rule.actionType === 'reply_fixed' && msgText) {
-      await insertBotMessage(conversationId, msgText);
+      await insertBotMessage(conversationId, msgText, ruleTrace);
       return;
     }
   }
 
   // 1) Demande explicite d'humain → escalade immédiate.
   if (wantsHumanAgent(visitorText)) {
-    await escalateConversation(conv as Conversation, botSettings, 'explicit');
+    await escalateConversation(conv as Conversation, botSettings, 'explicit', {
+      kind: 'escalate',
+      escalation_reason: 'explicit',
+      ...ruleTraceBase,
+      latency_ms: Date.now() - startedAt
+    });
     return;
   }
 
@@ -184,7 +244,30 @@ export async function runBotPipeline(conversationId: string, visitorText: string
           ? `Bonjour${visitorRow?.display_name ? ` ${visitorRow.display_name}` : ''} ! Ravi de vous lire 😊 Posez-moi votre question, je fais de mon mieux pour vous aider immédiatement.`
           : `Bonjour${visitorRow?.display_name ? ` ${visitorRow.display_name}` : ''} ! Comment puis-je vous aider ?`
         : `Avec plaisir ! Si vous avez une autre question, je suis là.`;
-    await insertBotMessage(conversationId, reply);
+    await insertBotMessage(conversationId, reply, {
+      kind: 'smalltalk',
+      ...ruleTraceBase,
+      latency_ms: Date.now() - startedAt
+    });
+    return;
+  }
+
+  // 2b) Plafond mensuel de budget IA : évite tout appel RAG/LLM et transfère au conseiller.
+  const budget = await checkAiBudgetAllowed();
+  if (!budget.allowed) {
+    await escalateConversation(
+      conv as Conversation,
+      botSettings,
+      'budget_cap',
+      {
+        kind: 'escalate',
+        escalation_reason: 'budget_cap',
+        ...ruleTraceBase,
+        articles: [],
+        latency_ms: Date.now() - startedAt
+      },
+      budget.fallbackMessage
+    );
     return;
   }
 
@@ -205,7 +288,11 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       visitorText,
       context,
       botSettings,
-      { botId, allowedAudiences: profileConfig.allowedAudiences }
+      {
+        botId,
+        allowedAudiences: profileConfig.allowedAudiences,
+        collectionIds: ruleOverride?.collectionIds ?? null
+      }
     ).catch((err) => {
       console.error('[bot] RAG indisponible', err);
       aiDown = true;
@@ -226,12 +313,24 @@ export async function runBotPipeline(conversationId: string, visitorText: string
         const diagKind = detectDiagnosticOpportunity(visitorText, noteTexts);
         if (diagKind) {
           await triggerBotDiagnostics(conversationId, botSettings.bot_name || 'Lumi', [diagKind]);
-          await insertBotMessage(conversationId, defaultBotDiagnosticPrompt(diagKind));
+          await insertBotMessage(conversationId, defaultBotDiagnosticPrompt(diagKind), {
+            kind: 'diagnostic',
+            ...ruleTraceBase,
+            articles: [],
+            latency_ms: Date.now() - startedAt
+          });
           typingCleared = true;
           return;
         }
       }
-      await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
+      const escReason = aiDown ? 'ai_down' : 'no_match';
+      await escalateConversation(conv as Conversation, botSettings, escReason, {
+        kind: 'escalate',
+        escalation_reason: escReason,
+        ...ruleTraceBase,
+        articles: [],
+        latency_ms: Date.now() - startedAt
+      });
       return;
     }
 
@@ -324,10 +423,26 @@ export async function runBotPipeline(conversationId: string, visitorText: string
       return;
     }
 
+    const articlesTrace = articles.map((a) => ({
+      id: a.id,
+      title: a.title,
+      category: a.category,
+      collection_id: a.collection_id ?? null,
+      score: Number(a.score.toFixed(3))
+    }));
+
     const parsed = extractBotActions(answer);
     if (!answer || answer.includes(NO_ANSWER) || (!parsed.cleanText && parsed.diagnostics.length === 0)) {
       await broadcast(`conv:${conversationId}`, 'message:stream', { streamId, content: '', done: true });
-      await escalateConversation(conv as Conversation, botSettings, aiDown ? 'ai_down' : 'no_match');
+      const escReason = aiDown ? 'ai_down' : 'no_match';
+      await escalateConversation(conv as Conversation, botSettings, escReason, {
+        kind: 'escalate',
+        escalation_reason: escReason,
+        ...ruleTraceBase,
+        articles: articlesTrace,
+        model: CHAT_MODEL,
+        latency_ms: Date.now() - startedAt
+      });
       return;
     }
 
@@ -337,11 +452,24 @@ export async function runBotPipeline(conversationId: string, visitorText: string
 
     const textToSend =
       parsed.cleanText || defaultBotDiagnosticPrompt(parsed.diagnostics[0] ?? 'technical_diagnostic');
-    await insertBotMessage(conversationId, textToSend);
+    await insertBotMessage(conversationId, textToSend, {
+      kind: ruleOverride?.ruleId ? 'rule' : 'rag',
+      ...ruleTraceBase,
+      articles: articlesTrace,
+      model: CHAT_MODEL,
+      latency_ms: Date.now() - startedAt
+    });
     typingCleared = true;
 
     if (parsed.escalate) {
-      await escalateConversation(conv as Conversation, botSettings, 'no_match');
+      await escalateConversation(conv as Conversation, botSettings, 'no_match', {
+        kind: 'escalate',
+        escalation_reason: 'no_match',
+        ...ruleTraceBase,
+        articles: articlesTrace,
+        model: CHAT_MODEL,
+        latency_ms: Date.now() - startedAt
+      });
     }
   } finally {
     if (!typingCleared) {
@@ -563,15 +691,26 @@ export async function runBotAfterDiagnostic(params: {
   }
 }
 
-async function insertBotMessage(conversationId: string, content: string): Promise<void> {
+async function insertBotMessage(
+  conversationId: string,
+  content: string,
+  decisionTrace?: DecisionTrace | null
+): Promise<void> {
   const db = supabaseAdmin();
   const { data: msg } = await db
     .from('messages')
-    .insert({ conversation_id: conversationId, sender: 'bot', content })
+    .insert({
+      conversation_id: conversationId,
+      sender: 'bot',
+      content,
+      decision_trace: (decisionTrace ?? null) as any
+    })
     .select('*')
     .single();
   await broadcast(`conv:${conversationId}`, 'typing', { from: 'bot', on: false });
-  await broadcast(`conv:${conversationId}`, 'message:new', msg);
+  if (msg) {
+    await broadcast(`conv:${conversationId}`, 'message:new', stripInternalMessageFields(msg));
+  }
 }
 
 /**
@@ -631,7 +770,9 @@ export async function pickRoutedAgent(
 export async function escalateConversation(
   conv: Conversation,
   settings: BotSettings,
-  reason: 'explicit' | 'no_match' | 'ai_down'
+  reason: 'explicit' | 'no_match' | 'ai_down' | 'rule_transfer' | 'budget_cap',
+  decisionTrace?: DecisionTrace | null,
+  overrideMessage?: string | null
 ): Promise<void> {
   const db = supabaseAdmin();
   const bundle = conv.bot_id ? await getBotWithBrand(conv.bot_id) : await getDefaultBot();
@@ -641,20 +782,31 @@ export async function escalateConversation(
   const { open, availableAgents, waitPhrase, nextOpening, behavior } = avail;
 
   const routingConfig = (bundle?.bot.routing_config as Record<string, unknown> | null) ?? null;
+  const reactionReason: 'explicit' | 'no_match' | 'ai_down' =
+    reason === 'rule_transfer' ? 'explicit' : reason === 'budget_cap' ? 'ai_down' : reason;
   const reaction = resolveEscalationReaction({
     open,
     availableAgentsCount: availableAgents.length,
-    reason,
+    reason: reactionReason,
     behavior,
     waitPhrase,
     nextOpening,
     fallbackMessage: settings.fallback_message,
     offlineMessage: settings.offline_message
   });
+  const finalMessage = overrideMessage?.trim() ? overrideMessage.trim() : reaction.message;
+
+  const tracePayload: DecisionTrace = decisionTrace ?? {
+    kind: 'escalate',
+    escalation_reason: reaction.state === 'offline' ? 'offline' : reason
+  };
 
   // Mode « bot_only » ou « bot_continue » : on affiche le message adapté sans transférer en file agent.
   if (!reaction.shouldQueue) {
-    await insertBotMessage(conv.id, reaction.message);
+    await insertBotMessage(conv.id, finalMessage, {
+      ...tracePayload,
+      escalation_reason: reason === 'budget_cap' ? 'budget_cap' : 'offline'
+    });
     return;
   }
 
@@ -671,6 +823,7 @@ export async function escalateConversation(
     .update({
       status: nextStatus,
       escalated_at: escalatedAt,
+      escalation_reason: reason,
       ...(routedAgentId ? { assigned_agent_id: routedAgentId } : {})
     })
     .eq('id', conv.id)
@@ -683,13 +836,18 @@ export async function escalateConversation(
 
   const { data: msg } = await db
     .from('messages')
-    .insert({ conversation_id: conv.id, sender: 'bot', content: reaction.message })
+    .insert({
+      conversation_id: conv.id,
+      sender: 'bot',
+      content: finalMessage,
+      decision_trace: tracePayload as any
+    })
     .select('*')
     .single();
 
   await Promise.all([
     broadcast(`conv:${conv.id}`, 'typing', { from: 'bot', on: false }),
-    broadcast(`conv:${conv.id}`, 'message:new', msg),
+    broadcast(`conv:${conv.id}`, 'message:new', msg ? stripInternalMessageFields(msg) : msg),
     broadcast(`conv:${conv.id}`, 'conversation:update', {
       id: conv.id,
       status: nextStatus,

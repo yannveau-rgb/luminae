@@ -18,7 +18,8 @@ export type WorkflowActionType =
   | 'send_webhook'
   | 'trigger_speed_test'
   | 'trigger_media_test'
-  | 'trigger_technical_diagnostic';
+  | 'trigger_technical_diagnostic'
+  | 'launch_workflow';
 
 export interface WorkflowRule {
   id: string;

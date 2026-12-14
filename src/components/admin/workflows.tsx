@@ -19,6 +19,7 @@ import {
   type LinkedBotSummary,
   type ScopeBrandOption
 } from './bot-scope-selector';
+import { RevisionHistoryModal } from './revision-history-modal';
 
 type ScopedRule = WorkflowRule & {
   scope?: 'global' | 'scoped';
@@ -27,6 +28,7 @@ type ScopedRule = WorkflowRule & {
 };
 
 type ScopedVisual = VisualWorkflow & {
+  publish_status?: 'draft' | 'published';
   scope?: 'global' | 'scoped';
   bot_ids?: string[];
   bots?: LinkedBotSummary[];
@@ -84,6 +86,7 @@ function summarizeRule(wf: WorkflowRule): string {
     if (a.type === 'trigger_speed_test') return 'Test de débit internet';
     if (a.type === 'trigger_media_test') return 'Test Micro & Caméra';
     if (a.type === 'trigger_technical_diagnostic') return 'Résumé technique';
+    if (a.type === 'launch_workflow') return a.payload ? `Parcours « ${a.payload} »` : 'Lancer un parcours';
     return 'Action';
   });
 
@@ -141,6 +144,9 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
   const [visualScope, setVisualScope] = useState<'global' | 'scoped'>('scoped');
   const [visualBotIds, setVisualBotIds] = useState<string[]>([]);
   const [visualScopeDrawerOpen, setVisualScopeDrawerOpen] = useState(false);
+  const [historyTarget, setHistoryTarget] = useState<{ entityType: 'workflow'; entityId: string; title: string } | null>(
+    null
+  );
 
   const [initialAiPrompt, setInitialAiPrompt] = useState<string | undefined>(undefined);
   const [aiQuickPrompt, setAiQuickPrompt] = useState('');
@@ -811,6 +817,7 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
                       {act.type === 'trigger_speed_test' && 'Lancer le test de débit internet'}
                       {act.type === 'trigger_media_test' && 'Lancer le test Micro & Caméra'}
                       {act.type === 'trigger_technical_diagnostic' && 'Demander le résumé technique'}
+                      {act.type === 'launch_workflow' && 'Lancer un autre parcours'}
                       {act.type === 'send_webhook' && 'Webhook'}
                     </span>
 
@@ -873,6 +880,16 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
                     />
                   )}
 
+                  {act.type === 'launch_workflow' && (
+                    <input
+                      className={inputCls}
+                      value={act.payload ?? ''}
+                      onChange={(e) => updateAction(idx, e.target.value)}
+                      placeholder="Nom ou ID du parcours cible..."
+                      required
+                    />
+                  )}
+
                   {(act.type === 'trigger_speed_test' ||
                     act.type === 'trigger_media_test' ||
                     act.type === 'trigger_technical_diagnostic') && (
@@ -924,6 +941,10 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
               <Button type="button" size="sm" onClick={() => addAction('send_webhook')}>
                 <Icon name="plus" className="h-3.5 w-3.5" />
                 Webhook
+              </Button>
+              <Button type="button" size="sm" onClick={() => addAction('launch_workflow')}>
+                <Icon name="plus" className="h-3.5 w-3.5" />
+                Enchaîner parcours
               </Button>
             </div>
           </div>
@@ -1248,6 +1269,11 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
                     />
                     <h3 className="truncate text-ui font-semibold text-ink">{v.name}</h3>
                     <Badge tone="info">Visuel · {v.nodes.length} blocs</Badge>
+                    {v.publish_status === 'draft' || !v.enabled ? (
+                      <Badge tone="warning">Brouillon</Badge>
+                    ) : (
+                      <Badge tone="success">Publié</Badge>
+                    )}
                     <ResourceScopeBadges scope={v.scope} bots={v.bots} compact />
                     <span className="text-2xs tabular-nums text-ink-500">
                       · {v.execution_count ?? 0} {(v.execution_count ?? 0) > 1 ? 'déclenchements' : 'déclenchement'}
@@ -1256,6 +1282,12 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
                   {v.description && <p className="truncate text-2xs text-ink-500">{v.description}</p>}
                 </div>
                 <div className="flex shrink-0 flex-wrap items-center gap-1.5 self-end sm:self-center">
+                  <IconButton
+                    label={`Historique de ${v.name}`}
+                    onClick={() => setHistoryTarget({ entityType: 'workflow', entityId: v.id, title: v.name })}
+                  >
+                    <Icon name="clock" className="h-3.5 w-3.5" />
+                  </IconButton>
                   <Button type="button" size="sm" onClick={() => openVisualEditor(v)}>
                     <Icon name="workflow" className="h-3.5 w-3.5" />
                     Ouvrir
@@ -1422,6 +1454,8 @@ export function WorkflowsPanel({ initialBotId }: { initialBotId?: string } = {})
           ))}
         </div>
       )}
+
+      <RevisionHistoryModal target={historyTarget} onClose={() => setHistoryTarget(null)} />
     </div>
   );
 }

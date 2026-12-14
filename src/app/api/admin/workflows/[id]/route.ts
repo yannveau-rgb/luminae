@@ -9,6 +9,7 @@ import {
   type BotScopeSummary
 } from '@/lib/multi-brand';
 import { validateVisualWorkflow } from '@/lib/workflow-schema';
+import { normalizePublishStatus, recordConfigRevision } from '@/lib/revisions';
 import type { VisualWorkflow } from '@/lib/visual-workflow';
 import type { Database, Json } from '@/lib/supabase/database.types';
 import { isUuid } from '@/lib/utils';
@@ -58,7 +59,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
   }
   try {
-    await requireAgent('admin');
+    const admin = await requireAgent('admin');
     const { id } = await params;
     if (!isUuid(id)) return NextResponse.json({ error: 'Identifiant workflow invalide.' }, { status: 400 });
 
@@ -70,7 +71,7 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     if (!current) return NextResponse.json({ error: 'Workflow introuvable.' }, { status: 404 });
 
     const body = await req.json().catch(() => ({}));
-    const patch: Database['public']['Tables']['workflows']['Update'] = {};
+    const patch: Database['public']['Tables']['workflows']['Update'] = { updated_by: admin.id };
 
     if (typeof body.name === 'string' && body.name.trim()) {
       patch.name = body.name.trim().slice(0, 120);
@@ -80,6 +81,28 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     }
     if (typeof body.enabled === 'boolean') {
       patch.enabled = body.enabled;
+    }
+
+    let revAction: 'save_draft' | 'publish' | 'unpublish' | 'update' = 'update';
+    if (body.publish_status === 'draft' || body.publish_status === 'published') {
+      const nextStatus = normalizePublishStatus(body.publish_status, 'published');
+      patch.publish_status = nextStatus;
+      if (nextStatus === 'published') {
+        patch.published_at = new Date().toISOString();
+        patch.published_by = admin.id;
+        revAction = 'publish';
+      } else {
+        revAction = current.publish_status === 'published' ? 'unpublish' : 'save_draft';
+      }
+    } else if (typeof body.enabled === 'boolean') {
+      patch.publish_status = body.enabled ? 'published' : 'draft';
+      if (body.enabled) {
+        patch.published_at = new Date().toISOString();
+        patch.published_by = admin.id;
+        revAction = 'publish';
+      } else {
+        revAction = 'unpublish';
+      }
     }
 
     const nextScope: 'global' | 'scoped' =
@@ -134,6 +157,22 @@ export async function PATCH(req: Request, { params }: { params: Promise<{ id: st
     const bots = finalBotIds.map((bid) => catalogMap.get(bid)).filter((b): b is BotScopeSummary => Boolean(b));
 
     invalidateMultiBrandCache();
+    await recordConfigRevision({
+      entityType: 'workflow',
+      entityId: updated.id,
+      entityName: updated.name,
+      action: revAction,
+      actor: admin,
+      summary:
+        revAction === 'publish'
+          ? 'Parcours publié'
+          : revAction === 'unpublish'
+            ? 'Parcours repassé en brouillon'
+            : revAction === 'save_draft'
+              ? 'Brouillon de parcours enregistré'
+              : 'Parcours modifié',
+      snapshot: { name: updated.name, enabled: updated.enabled, publish_status: updated.publish_status, scope: nextScope }
+    });
     return NextResponse.json({
       workflow: {
         ...updated,
@@ -155,12 +194,25 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
   }
   try {
-    await requireAgent('admin');
+    const admin = await requireAgent('admin');
     const { id } = await params;
     if (!isUuid(id)) return NextResponse.json({ error: 'Identifiant workflow invalide.' }, { status: 400 });
 
-    const { error } = await supabaseAdmin().from('workflows').delete().eq('id', id);
+    const db = supabaseAdmin();
+    const { data: existing } = await db.from('workflows').select('id, name').eq('id', id).maybeSingle();
+    const { error } = await db.from('workflows').delete().eq('id', id);
     if (error) throw new Error(error.message);
+
+    if (existing) {
+      await recordConfigRevision({
+        entityType: 'workflow',
+        entityId: existing.id,
+        entityName: existing.name,
+        action: 'delete',
+        actor: admin,
+        summary: 'Parcours supprimé'
+      });
+    }
 
     invalidateMultiBrandCache();
     return NextResponse.json({ ok: true });

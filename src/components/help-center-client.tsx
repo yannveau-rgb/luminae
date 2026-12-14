@@ -4,6 +4,7 @@ import { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { Icon } from '@/components/icons';
 import { cn } from '@/lib/utils';
+import { parseMarkdownMedia } from '@/lib/markdown-media';
 
 interface PublicArticle {
   id: string;
@@ -165,6 +166,7 @@ export function HelpCenterClient({
           <div className="space-y-3">
             {filtered.map((art) => {
               const isOpen = openId === art.id;
+              const media = parseMarkdownMedia(art.content);
               return (
                 <article
                   key={art.id}
@@ -187,7 +189,7 @@ export function HelpCenterClient({
                         <h2 className="text-sm font-semibold text-ink">{art.title}</h2>
                       </div>
                       {!isOpen && (
-                        <p className="mt-1 line-clamp-1 text-xs text-ink-500">{art.content}</p>
+                        <p className="mt-1 line-clamp-1 text-xs text-ink-500">{media.text || art.content}</p>
                       )}
                     </div>
                     <Icon
@@ -197,10 +199,64 @@ export function HelpCenterClient({
                   </button>
 
                   {isOpen && (
-                    <div className="border-t border-mist-100 bg-mist-50/40 px-5 py-4">
-                      <div className="whitespace-pre-wrap text-sm leading-relaxed text-ink-700">{art.content}</div>
+                    <div className="space-y-3 border-t border-mist-100 bg-mist-50/40 px-5 py-4">
+                      {media.text && (
+                        <div className="whitespace-pre-wrap text-sm leading-relaxed text-ink-700">{media.text}</div>
+                      )}
+                      {media.images.length > 0 && (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          {media.images.map((img, idx) => (
+                            <a
+                              key={`${img.url}-${idx}`}
+                              href={img.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="overflow-hidden rounded-xl border border-mist-200 bg-white shadow-card transition hover:border-lagoon-400"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={img.url}
+                                alt={img.alt || art.title}
+                                className="max-h-72 w-full object-contain"
+                                loading="lazy"
+                              />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      {media.videos.length > 0 && (
+                        <div className="space-y-3">
+                          {media.videos.map((vid, idx) => (
+                            <div key={`${vid.url}-${idx}`} className="overflow-hidden rounded-xl border border-mist-200 bg-white p-2.5 shadow-card">
+                              <p className="mb-1.5 text-xs font-semibold text-ink-700">{vid.title}</p>
+                              <video
+                                src={vid.url}
+                                controls
+                                playsInline
+                                preload="metadata"
+                                className="max-h-80 w-full rounded-lg bg-ink-950"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {media.links.length > 0 && (
+                        <div className="flex flex-wrap gap-2">
+                          {media.links.map((lk, idx) => (
+                            <a
+                              key={`${lk.url}-${idx}`}
+                              href={lk.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-lagoon-200 bg-lagoon-50 px-3 py-1 text-xs font-medium text-lagoon-700 hover:bg-lagoon-100"
+                            >
+                              <span>{lk.label}</span>
+                            </a>
+                          ))}
+                        </div>
+                      )}
                       {Array.isArray(art.tags) && art.tags.length > 0 && (
-                        <div className="mt-4 flex flex-wrap gap-1.5">
+                        <div className="pt-1 flex flex-wrap gap-1.5">
                           {art.tags.map((t) => (
                             <span key={t} className="rounded-full bg-mist-100 px-2 py-0.5 text-2xs text-ink-500">
                               #{t}

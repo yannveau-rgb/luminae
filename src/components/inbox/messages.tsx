@@ -21,6 +21,8 @@ import { BotOrb } from '@/components/widget/parts';
 import { Icon, type IconName } from '@/components/icons';
 import { cn, formatTime } from '@/lib/utils';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { parseMarkdownMedia } from '@/lib/markdown-media';
+import { formatEscalationReason } from '@/lib/decision-trace-pure';
 import { sanitizeHtml } from '@/lib/sanitize';
 import type { Attachment, Message } from '@/lib/types';
 import { Avatar } from './parts';
@@ -114,6 +116,7 @@ export function MessageRow({
   const [translating, setTranslating] = useState(false);
   const [translateError, setTranslateError] = useState(false);
   const [touchMenuOpen, setTouchMenuOpen] = useState(false);
+  const [traceOpen, setTraceOpen] = useState(false);
   const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
 
@@ -449,6 +452,8 @@ export function MessageRow({
     }
   }
 
+  const parsedMedia = !editing && !m.content_html && m.content ? parseMarkdownMedia(m.content) : null;
+
   const body = editing ? (
     <MessageEditBox
       initialHtml={editDraft}
@@ -463,8 +468,25 @@ export function MessageRow({
         // Assaini AUSSI au rendu (liste blanche, même code que le serveur) : un
         // contenu arrivé par un autre chemin que l'API ne peut rien exécuter.
         <div className="rich-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(m.content_html) }} />
-      ) : m.content ? (
-        <p className="whitespace-pre-wrap">{m.content}</p>
+      ) : parsedMedia ? (
+        <>
+          {parsedMedia.text && <p className="whitespace-pre-wrap">{parsedMedia.text}</p>}
+          {parsedMedia.images.length > 0 && (
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              {parsedMedia.images.map((img, idx) => (
+                <a key={idx} href={img.url} target="_blank" rel="noopener noreferrer" className="block">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={img.url}
+                    alt={img.alt || 'Image'}
+                    loading="lazy"
+                    className="max-h-48 max-w-[240px] rounded-xl border border-mist-300 bg-white object-contain"
+                  />
+                </a>
+              ))}
+            </div>
+          )}
+        </>
       ) : null}
       {m.attachments && m.attachments.length > 0 && <AttachmentList attachments={m.attachments} light={isAgent} />}
     </>
@@ -748,6 +770,17 @@ export function MessageRow({
               modifié
             </span>
           )}
+          {isBot && m.decision_trace && (
+            <button
+              type="button"
+              aria-expanded={traceOpen}
+              onClick={() => setTraceOpen((v) => !v)}
+              className="inline-flex items-center gap-1 font-medium text-lagoon-700 hover:underline"
+            >
+              <Icon name="info" className="h-3 w-3" />
+              <span>Pourquoi cette réponse ?</span>
+            </button>
+          )}
           {isBot && feedback === 'up' && (
             <span className="inline-flex items-center gap-0.5 font-medium text-lagoon-700">
               <Icon name="check" className="h-3 w-3" />
@@ -799,6 +832,59 @@ export function MessageRow({
             </span>
           )}
         </div>
+        {isBot && m.decision_trace && traceOpen && (
+          <div className="mt-1.5 rounded-xl border border-mist-200 bg-mist-50 px-3 py-2 text-2xs text-ink-600">
+            <div className="flex flex-wrap items-center gap-1.5 font-medium text-ink">
+              {m.decision_trace.rule_name ? (
+                <>
+                  <span className="rounded bg-lagoon-50 px-1.5 py-0.5 text-[10px] font-bold text-lagoon-700">
+                    {m.decision_trace.rule_position ? `Règle #${Math.max(1, Math.round(m.decision_trace.rule_position / 10))}` : 'Règle'}
+                  </span>
+                  <span>{m.decision_trace.rule_name}</span>
+                </>
+              ) : m.decision_trace.workflow_name ? (
+                <span>Parcours : {m.decision_trace.workflow_name}</span>
+              ) : (
+                <span>
+                  {m.decision_trace.kind === 'smalltalk'
+                    ? 'Réponse conversationnelle directe'
+                    : m.decision_trace.kind === 'diagnostic'
+                      ? 'Déclenchement d’un diagnostic'
+                      : m.decision_trace.kind === 'escalate'
+                        ? 'Transfert à un conseiller'
+                        : 'Réponse via la base de connaissances (règle par défaut)'}
+                </span>
+              )}
+              {typeof m.decision_trace.latency_ms === 'number' && (
+                <span className="ml-auto tabular-nums text-ink-400">{m.decision_trace.latency_ms} ms</span>
+              )}
+            </div>
+
+            {m.decision_trace.matched_conditions && m.decision_trace.matched_conditions.length > 0 && (
+              <p className="mt-1 text-ink-500">
+                Conditions : {m.decision_trace.matched_conditions.join(' · ')}
+              </p>
+            )}
+
+            {m.decision_trace.escalation_reason && (
+              <p className="mt-1 text-sun-700">
+                Motif : {formatEscalationReason(m.decision_trace.escalation_reason)}
+              </p>
+            )}
+
+            {m.decision_trace.articles && m.decision_trace.articles.length > 0 && (
+              <div className="mt-1.5 space-y-0.5 border-t border-mist-200 pt-1.5">
+                <p className="font-semibold text-ink-700">Articles lus :</p>
+                {m.decision_trace.articles.map((art) => (
+                  <p key={art.id} className="flex items-center justify-between gap-2">
+                    <span className="truncate">{art.title}</span>
+                    <span className="shrink-0 font-mono text-ink-500">{Math.round(art.score * 100)} %</span>
+                  </p>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {isAgent && (

@@ -188,6 +188,28 @@ export interface DiagnosticSnapshot {
   network_errors?: Array<{ method?: string; url: string; status: number; at?: string }>;
 }
 
+export interface DecisionTraceArticle {
+  id: string;
+  title: string;
+  category?: string | null;
+  collection_id?: string | null;
+  score: number;
+}
+
+export interface DecisionTrace {
+  kind: 'rule' | 'workflow' | 'rag' | 'smalltalk' | 'escalate' | 'diagnostic';
+  rule_id?: string | null;
+  rule_name?: string | null;
+  rule_position?: number | null;
+  matched_conditions?: string[];
+  workflow_id?: string | null;
+  workflow_name?: string | null;
+  articles?: DecisionTraceArticle[];
+  escalation_reason?: string | null;
+  model?: string | null;
+  latency_ms?: number | null;
+}
+
 export interface Conversation {
   id: string;
   brand_id?: string;
@@ -211,6 +233,7 @@ export interface Conversation {
   browser: string | null;
   device_type: string | null;
   escalated_at: string | null;
+  escalation_reason?: string | null;
   resolved_at: string | null;
   summary: string | null;
   unread_count: number;
@@ -246,6 +269,7 @@ export interface Message {
   deleted_by?: string | null;
   attachments?: Attachment[];
   agent_name?: string | null;
+  decision_trace?: DecisionTrace | null;
 }
 
 export interface Article {

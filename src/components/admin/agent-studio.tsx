@@ -16,17 +16,14 @@ import { Badge, Button, Card, Field, InfoHint, Input, Notice, SaveBar, Section, 
 import { BotOrb } from '@/components/widget/parts';
 import { cn } from '@/lib/utils';
 import { usePageChrome } from './page-chrome';
-import { ProfileStudio } from './profile-studio';
 import { AiProviderPanel } from './ai-provider-panel';
-import { WorkflowsPanel } from './workflows';
-import { AiCoachPanel } from './ai-coach-panel';
 import { AgentTestPanel } from './agent-test';
 import { DRAFT_KEY } from './agent-draft';
 import type { BotSettings } from '@/lib/types';
 
 type AgentSettings = BotSettings & { updated_at?: string };
 
-type StudioMode = 'general' | 'test' | 'profiles' | 'workflows' | 'coach' | 'provider';
+type StudioMode = 'general' | 'collections' | 'provider' | 'test';
 
 // Le widget affiche 4 questions rapides : en accepter davantage en créait
 // d'invisibles pour le visiteur.
@@ -130,7 +127,11 @@ export function AgentStudio({
   }>>([]);
   const [selectedBotId, setSelectedBotId] = useState<string | null>(urlBotId);
   const [studioMode, setStudioMode] = useState<StudioMode>(initialMode);
-  const [profilesDirty, setProfilesDirty] = useState(false);
+  const [botCollections, setBotCollections] = useState<
+    Array<{ id: string; name: string; brand_name: string | null; is_public_help_center: boolean; bot_ids: string[]; article_count: number }>
+  >([]);
+  const [collectionsBusyId, setCollectionsBusyId] = useState<string | null>(null);
+  const [legacyContextOpen, setLegacyContextOpen] = useState(false);
   const inWorkspace = usePageChrome();
   const [saved, setSaved] = useState<AgentSettings | null>(null);
   const [draft, setDraft] = useState<AgentSettings | null>(null);
@@ -231,6 +232,16 @@ export function AgentStudio({
     window.addEventListener('beforeunload', onBeforeUnload);
     return () => window.removeEventListener('beforeunload', onBeforeUnload);
   }, [dirty]);
+
+  useEffect(() => {
+    if (studioMode !== 'collections') return;
+    fetch('/api/admin/collections', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (Array.isArray(j?.collections)) setBotCollections(j.collections);
+      })
+      .catch(() => {});
+  }, [studioMode, selectedBotId]);
 
   function set<K extends keyof AgentSettings>(key: K, value: AgentSettings[K]) {
     setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
@@ -358,14 +369,26 @@ export function AgentStudio({
 
   function switchStudioMode(next: StudioMode) {
     if (next === studioMode) return;
-    if (studioMode === 'profiles' && profilesDirty) {
-      const ok = window.confirm(
-        'Vous avez des modifications non enregistrées dans Profils & Règles. Quitter cet onglet sans enregistrer ?'
-      );
-      if (!ok) return;
-      setProfilesDirty(false);
-    }
     setStudioMode(next);
+  }
+
+  async function toggleBotCollection(col: { id: string; bot_ids: string[] }) {
+    if (!selectedBotId) return;
+    setCollectionsBusyId(col.id);
+    const has = col.bot_ids.includes(selectedBotId);
+    const nextBotIds = has ? col.bot_ids.filter((id) => id !== selectedBotId) : [...col.bot_ids, selectedBotId];
+    try {
+      const res = await fetch(`/api/admin/collections/${col.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bot_ids: nextBotIds })
+      });
+      if (res.ok) {
+        setBotCollections((prev) => prev.map((c) => (c.id === col.id ? { ...c, bot_ids: nextBotIds } : c)));
+      }
+    } finally {
+      setCollectionsBusyId(null);
+    }
   }
 
   const activeBotMeta = botsList.find((b) => b.id === selectedBotId) ?? null;
@@ -418,13 +441,15 @@ export function AgentStudio({
           onChange={switchStudioMode}
           tabs={[
             { key: 'general', label: dirty ? 'Identité & Ton •' : 'Identité & Ton' },
-            { key: 'test', label: 'Tester' },
-            { key: 'profiles', label: profilesDirty ? 'Profils & Règles •' : 'Profils & Règles' },
-            { key: 'workflows', label: 'Automatisations' },
-            { key: 'coach', label: 'Coach IA' },
-            { key: 'provider', label: 'Moteur IA' }
+            { key: 'collections', label: 'Collections' },
+            { key: 'provider', label: 'Moteur IA' },
+            { key: 'test', label: 'Tester' }
           ]}
         />
+        <Button size="sm" variant="ghost" onClick={() => onNavigate('workflows')}>
+          <Icon name="workflow" className="h-3.5 w-3.5" />
+          Règles &amp; Parcours →
+        </Button>
       </div>
     </div>
   );
@@ -442,20 +467,54 @@ export function AgentStudio({
     );
   }
 
-  if (studioMode === 'profiles') {
+  if (studioMode === 'collections') {
     return (
-      <div>
+      <div className="space-y-4">
         {modeSwitcher}
-        <ProfileStudio botId={selectedBotId} onDirtyChange={setProfilesDirty} />
-      </div>
-    );
-  }
-
-  if (studioMode === 'coach') {
-    return (
-      <div>
-        {modeSwitcher}
-        <AiCoachPanel botId={selectedBotId} brandId={activeBotMeta?.brand_id ?? null} />
+        <Card className="p-5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-semibold text-ink">Collections lues par cet assistant</h2>
+              <p className="text-xs text-ink-500">
+                Cochez les collections auxquelles cet assistant est abonné. Les articles se gèrent dans Connaissances.
+              </p>
+            </div>
+            <Button size="sm" onClick={() => onNavigate('kb')}>
+              Ouvrir Connaissances →
+            </Button>
+          </div>
+          <div className="divide-y divide-mist-200 rounded-xl border border-mist-200">
+            {botCollections.length === 0 ? (
+              <p className="p-4 text-xs text-ink-500">Aucune collection configurée pour l’instant.</p>
+            ) : (
+              botCollections.map((col) => {
+                const checked = Boolean(selectedBotId && col.bot_ids.includes(selectedBotId));
+                return (
+                  <label
+                    key={col.id}
+                    className="flex cursor-pointer items-center justify-between gap-3 px-4 py-3 hover:bg-mist-50"
+                  >
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-ink">
+                        {col.name}{' '}
+                        <span className="font-normal text-ink-500">
+                          · {col.brand_name ?? 'Partagée'} · {col.article_count} article{col.article_count > 1 ? 's' : ''}
+                        </span>
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      disabled={!selectedBotId || collectionsBusyId === col.id}
+                      onChange={() => toggleBotCollection(col)}
+                      className="h-4 w-4 accent-lagoon-600"
+                    />
+                  </label>
+                );
+              })
+            )}
+          </div>
+        </Card>
       </div>
     );
   }
@@ -465,15 +524,6 @@ export function AgentStudio({
       <div>
         {modeSwitcher}
         <AiProviderPanel botId={selectedBotId} />
-      </div>
-    );
-  }
-
-  if (studioMode === 'workflows') {
-    return (
-      <div>
-        {modeSwitcher}
-        <WorkflowsPanel />
       </div>
     );
   }
@@ -742,60 +792,62 @@ export function AgentStudio({
             </div>
           </Section>
 
-          {/* 4 — Contexte & Règles */}
+          {/* 4 — Consignes générales (un champ unique ; les consignes par profil se règlent dans Parcours) */}
           <Section
-            title="Contexte et consignes"
-            description="Ce que Lumi doit savoir sur votre activité et ses limites."
+            title="Consignes générales"
+            description="Ce que l'assistant doit savoir sur votre activité et ses limites. Les consignes propres à un profil se placent dans Parcours → Règles."
             icon={<Icon name="shield" className="h-4 w-4" />}
             actions={
-              <InfoHint text="Lumi s’appuie uniquement sur vos articles d’aide. Hors périmètre, il passe la main à un conseiller sans inventer." />
+              <InfoHint text="Lumi s’appuie uniquement sur ses collections. Hors périmètre, il passe la main à un conseiller sans inventer." />
             }
           >
             <div className="space-y-4">
               <Field
-                label="Présentation de l’entreprise"
-                htmlFor="company_description"
-                hint="Activité, engagements, délais… transmis à l’assistant à chaque réponse."
-              >
-                <Textarea
-                  id="company_description"
-                  rows={2}
-                  maxLength={1000}
-                  value={draft.company_description ?? ''}
-                  onChange={(e) => set('company_description', e.target.value)}
-                  placeholder="Ex. Livraison sous 48 h, retours gratuits sous 30 jours."
-                />
-              </Field>
-
-              <Field
-                label="Instructions système"
+                label="Consignes générales de l’assistant"
                 htmlFor="custom_instructions"
-                hint="Rôle, périmètre, ce que l’assistant peut promettre, refuser ou transférer."
+                hint="Activité, rôle, périmètre et limites globales. Pour une consigne propre à un profil ou une étape, utilisez une règle dans Parcours."
               >
                 <Textarea
                   id="custom_instructions"
-                  rows={3}
-                  maxLength={1500}
+                  rows={4}
+                  maxLength={2500}
                   value={draft.custom_instructions ?? ''}
                   onChange={(e) => set('custom_instructions', e.target.value)}
-                  placeholder="Ex. Ne jamais promettre de remboursement sans validation d’un conseiller."
+                  placeholder="Ex. Livraison sous 48 h. Ne jamais promettre de remboursement sans validation d’un conseiller."
                 />
               </Field>
 
-              <Field
-                label="Consignes de fonctionnement"
-                htmlFor="operating_guidelines"
-                hint="Procédures internes propres à ce bot (horaires SAV, escalade prioritaire, ton spécifique)."
-              >
-                <Textarea
-                  id="operating_guidelines"
-                  rows={3}
-                  maxLength={2000}
-                  value={draft.operating_guidelines ?? ''}
-                  onChange={(e) => set('operating_guidelines', e.target.value)}
-                  placeholder="Ex. Pour toute panne matérielle, demander le numéro de série avant de transférer."
-                />
-              </Field>
+              <div>
+                <button
+                  type="button"
+                  onClick={() => setLegacyContextOpen((v) => !v)}
+                  className="text-2xs font-medium text-ink-500 hover:text-ink hover:underline"
+                >
+                  {legacyContextOpen ? 'Masquer les champs complémentaires hérités ▲' : 'Afficher les champs complémentaires hérités (présentation / directives) ▼'}
+                </button>
+                {legacyContextOpen && (
+                  <div className="mt-3 space-y-3 rounded-lg border border-mist-200 bg-mist-50/70 p-3">
+                    <Field label="Présentation de l’entreprise" htmlFor="company_description">
+                      <Textarea
+                        id="company_description"
+                        rows={2}
+                        maxLength={1000}
+                        value={draft.company_description ?? ''}
+                        onChange={(e) => set('company_description', e.target.value)}
+                      />
+                    </Field>
+                    <Field label="Consignes de fonctionnement" htmlFor="operating_guidelines">
+                      <Textarea
+                        id="operating_guidelines"
+                        rows={2}
+                        maxLength={2000}
+                        value={draft.operating_guidelines ?? ''}
+                        onChange={(e) => set('operating_guidelines', e.target.value)}
+                      />
+                    </Field>
+                  </div>
+                )}
+              </div>
             </div>
           </Section>
 
@@ -831,15 +883,21 @@ export function AgentStudio({
                       onChange={(e) => set('fallback_message', e.target.value)}
                     />
                   </Field>
-                  <Field label="Message hors horaires" htmlFor="offline_message" hint="Affiché lorsque l’équipe est fermée.">
-                    <Textarea
-                      id="offline_message"
-                      rows={2}
-                      maxLength={500}
-                      value={draft.offline_message}
-                      onChange={(e) => set('offline_message', e.target.value)}
-                    />
-                  </Field>
+                  <div className="flex flex-col justify-between rounded-lg border border-mist-200 bg-mist-50/70 p-3 text-xs text-ink-600">
+                    <div>
+                      <p className="font-semibold text-ink">Réactions et messages hors horaires</p>
+                      <p className="mt-0.5 text-2xs text-ink-500">
+                        Configurés à un seul endroit pour éviter les doublons entre le Studio et l’équipe.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('workflows')}
+                      className="mt-2 self-start text-2xs font-semibold text-lagoon-700 hover:underline"
+                    >
+                      Régler dans Parcours → Horaires &amp; Repli →
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid gap-4 sm:grid-cols-2">

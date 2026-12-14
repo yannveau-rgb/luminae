@@ -15,6 +15,7 @@ import {
   isValidProviderUrl,
   type AiProviderConfig
 } from './ai-provider';
+import { estimateTokensFromText, recordAiUsage } from './ai-budget';
 import { validateSafeUrl } from './ssrf';
 
 const MISTRAL_API_BASE = 'https://api.mistral.ai/v1';
@@ -177,7 +178,20 @@ export async function chatCompletion(
     const parts = Array.isArray(data?.content)
       ? data.content.filter((c: any) => c?.type === 'text' && typeof c?.text === 'string').map((c: any) => c.text)
       : [];
-    return parts.join('').trim();
+    const replyText = parts.join('').trim();
+    const promptTokens =
+      Number(data?.usage?.input_tokens) ||
+      messages.reduce((sum, m) => sum + estimateTokensFromText(m.content), 0);
+    const completionTokens = Number(data?.usage?.output_tokens) || estimateTokensFromText(replyText);
+    void recordAiUsage({
+      botId: opts.botId ?? null,
+      provider: creds.provider,
+      model: creds.model,
+      operation: 'chat',
+      promptTokens,
+      completionTokens
+    });
+    return replyText;
   }
 
   // Mistral, OpenAI, Gemini (endpoint OpenAI-compatible) et API personnalisée
@@ -203,7 +217,20 @@ export async function chatCompletion(
     throw new Error(`${creds.label} API ${res.status} : ${text.slice(0, 300)}`);
   }
   const data = await res.json();
-  return data?.choices?.[0]?.message?.content?.trim() ?? '';
+  const replyText = data?.choices?.[0]?.message?.content?.trim() ?? '';
+  const promptTokens =
+    Number(data?.usage?.prompt_tokens) ||
+    messages.reduce((sum, m) => sum + estimateTokensFromText(m.content), 0);
+  const completionTokens = Number(data?.usage?.completion_tokens) || estimateTokensFromText(replyText);
+  void recordAiUsage({
+    botId: opts.botId ?? null,
+    provider: creds.provider,
+    model: creds.model,
+    operation: 'chat',
+    promptTokens,
+    completionTokens
+  });
+  return replyText;
 }
 
 /**
@@ -319,7 +346,18 @@ export async function chatCompletionStream(
     } catch {}
   }
 
-  return fullText.trim();
+  const trimmed = fullText.trim();
+  const promptTokens = messages.reduce((sum, m) => sum + estimateTokensFromText(m.content), 0);
+  const completionTokens = estimateTokensFromText(trimmed);
+  void recordAiUsage({
+    botId: opts.botId ?? null,
+    provider: creds.provider,
+    model: creds.model,
+    operation: 'stream',
+    promptTokens,
+    completionTokens
+  });
+  return trimmed;
 }
 
 /**
@@ -378,6 +416,14 @@ export async function embedText(text: string): Promise<number[]> {
   const data = await res.json();
   const vec = data?.data?.[0]?.embedding;
   if (!Array.isArray(vec)) throw new Error('Réponse embeddings Mistral invalide');
+  const promptTokens = Number(data?.usage?.prompt_tokens) || estimateTokensFromText(text.slice(0, 8000));
+  void recordAiUsage({
+    provider: 'mistral',
+    model: EMBED_MODEL,
+    operation: 'embed',
+    promptTokens,
+    completionTokens: 0
+  });
   return vec;
 }
 
@@ -408,6 +454,16 @@ export async function embedTexts(texts: string[]): Promise<number[][]> {
   }
   const data = await res.json();
   if (!Array.isArray(data?.data)) throw new Error('Réponse embeddings Mistral invalide');
+  const promptTokens =
+    Number(data?.usage?.prompt_tokens) ||
+    texts.reduce((sum, t) => sum + estimateTokensFromText(t.slice(0, 8000)), 0);
+  void recordAiUsage({
+    provider: 'mistral',
+    model: EMBED_MODEL,
+    operation: 'embed',
+    promptTokens,
+    completionTokens: 0
+  });
   return data.data.map((d: any) => d.embedding as number[]);
 }
 

@@ -4,6 +4,7 @@ import { origineEtrangere } from '@/lib/csrf';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { supabaseAdmin } from '@/lib/supabase/admin';
 import { embedText } from '@/lib/mistral';
+import { normalizePublishStatus, recordConfigRevision } from '@/lib/revisions';
 import {
   getDefaultBot,
   getDefaultOrganization,
@@ -24,17 +25,27 @@ export async function GET(req: Request) {
     const full = searchParams.get('full') === '1';
     const brandId = searchParams.get('brandId');
     const botId = searchParams.get('botId');
+    const collectionIdFilter = searchParams.get('collectionId');
     const scopeFilter = searchParams.get('scope');
     const exclusive = searchParams.get('exclusive') === '1';
 
     const base = full ? 'id, title, content, category, tags' : 'id, title, category, tags';
-    const [{ data: articles, error: artErr }, { data: indexed }, { data: links }, catalogMap] = await Promise.all([
+    const [
+      { data: articles, error: artErr },
+      { data: indexed },
+      { data: links },
+      { data: colRows },
+      { data: botColLinks },
+      catalogMap
+    ] = await Promise.all([
       db
         .from('articles')
-        .select(`${base}, scope, audiences, created_at, updated_at`)
+        .select(`${base}, scope, collection_id, publish_status, published_at, audiences, created_at, updated_at`)
         .order('updated_at', { ascending: false }),
       db.from('articles').select('id').not('embedding', 'is', null),
       db.from('article_bots').select('article_id, bot_id'),
+      db.from('knowledge_collections').select('id, name, brand_id, is_public_help_center'),
+      db.from('bot_collections').select('bot_id, collection_id'),
       loadBotsCatalogMap()
     ]);
 
@@ -48,14 +59,34 @@ export async function GET(req: Request) {
       botsByArticle.set(l.article_id, arr);
     }
 
+    const colNameMap = new Map<string, { name: string; is_public_help_center: boolean }>();
+    for (const c of colRows ?? []) {
+      colNameMap.set(c.id, { name: c.name, is_public_help_center: Boolean(c.is_public_help_center) });
+    }
+    const botsByCollection = new Map<string, string[]>();
+    for (const bc of botColLinks ?? []) {
+      const arr = botsByCollection.get(bc.collection_id) ?? [];
+      arr.push(bc.bot_id);
+      botsByCollection.set(bc.collection_id, arr);
+    }
+
     let items = (articles ?? []).map((a: any) => {
+      const collectionId: string | null = a.collection_id ?? null;
+      const colInfo = collectionId ? colNameMap.get(collectionId) : undefined;
       const scope: 'global' | 'scoped' = a.scope === 'global' ? 'global' : 'scoped';
-      const rawBotIds = scope === 'global' ? [] : (botsByArticle.get(a.id) ?? []);
+      const rawBotIds = collectionId
+        ? (botsByCollection.get(collectionId) ?? [])
+        : scope === 'global'
+          ? []
+          : (botsByArticle.get(a.id) ?? []);
       const bots: BotScopeSummary[] = rawBotIds
         .map((id) => catalogMap.get(id))
         .filter((b): b is BotScopeSummary => Boolean(b));
       return {
         ...a,
+        collection_id: collectionId,
+        collection_name: colInfo?.name ?? null,
+        collection_public: colInfo?.is_public_help_center ?? null,
         scope,
         bot_ids: rawBotIds,
         bots,
@@ -64,16 +95,23 @@ export async function GET(req: Request) {
       };
     });
 
+    if (collectionIdFilter === 'none') {
+      items = items.filter((a) => !a.collection_id);
+    } else if (collectionIdFilter && isUuid(collectionIdFilter)) {
+      items = items.filter((a) => a.collection_id === collectionIdFilter);
+    }
     if (scopeFilter === 'global' || scopeFilter === 'scoped') {
       items = items.filter((a) => a.scope === scopeFilter);
     }
     if (botId && isUuid(botId)) {
       items = items.filter((a) =>
-        exclusive ? a.scope === 'scoped' && a.bot_ids.includes(botId) : a.scope === 'global' || a.bot_ids.includes(botId)
+        exclusive
+          ? a.bot_ids.includes(botId) && (a.collection_id ? true : a.scope === 'scoped')
+          : (!a.collection_id && a.scope === 'global') || a.bot_ids.includes(botId)
       );
     } else if (brandId && isUuid(brandId)) {
       items = items.filter(
-        (a) => a.scope === 'global' || a.bots.some((b: BotScopeSummary) => b.brand_id === brandId)
+        (a) => (!a.collection_id && a.scope === 'global') || a.bots.some((b: BotScopeSummary) => b.brand_id === brandId)
       );
     }
 
@@ -94,17 +132,52 @@ export async function POST(req: Request) {
     const limited = await enforce(AGENT_RULES.adminAi, req, admin.id);
     if (limited) return limited;
     const body = await req.json().catch(() => ({}));
-    const { title, content, category, tags, audiences, scope: rawScope, bot_ids: rawBotIds } = body as {
+    const {
+      title,
+      content,
+      category,
+      tags,
+      audiences,
+      collection_id: rawCollectionId,
+      publish_status: rawPublishStatus,
+      scope: rawScope,
+      bot_ids: rawBotIds
+    } = body as {
       title?: string;
       content?: string;
       category?: string;
       tags?: unknown;
       audiences?: unknown;
+      collection_id?: unknown;
+      publish_status?: unknown;
       scope?: unknown;
       bot_ids?: unknown;
     };
+    const publishStatus = normalizePublishStatus(rawPublishStatus, 'published');
 
-    const scope: 'global' | 'scoped' = rawScope === 'global' ? 'global' : 'scoped';
+    const db = supabaseAdmin();
+    let collectionId: string | null | undefined = undefined;
+    let collectionName: string | null = null;
+    if (rawCollectionId !== undefined) {
+      if (rawCollectionId === null || rawCollectionId === '') {
+        collectionId = null;
+      } else if (typeof rawCollectionId === 'string' && isUuid(rawCollectionId.trim())) {
+        const { data: colRow } = await db
+          .from('knowledge_collections')
+          .select('id, name')
+          .eq('id', rawCollectionId.trim())
+          .maybeSingle();
+        if (!colRow) {
+          return NextResponse.json({ error: 'Collection introuvable.' }, { status: 404 });
+        }
+        collectionId = colRow.id;
+        collectionName = colRow.name;
+      } else {
+        return NextResponse.json({ error: 'Identifiant de collection invalide.' }, { status: 400 });
+      }
+    }
+
+    const scope: 'global' | 'scoped' = collectionId ? 'scoped' : rawScope === 'global' ? 'global' : 'scoped';
     const audienceList = Array.isArray(audiences)
       ? audiences
           .filter((x): x is string => typeof x === 'string')
@@ -135,11 +208,17 @@ export async function POST(req: Request) {
     }
 
     const org = await getDefaultOrganization();
-    const res = await supabaseAdmin()
+    const nowIso = new Date().toISOString();
+    const res = await db
       .from('articles')
       .insert({
         organization_id: org?.id ?? null,
+        collection_id: collectionId ?? null,
         scope,
+        publish_status: publishStatus,
+        published_at: publishStatus === 'published' ? nowIso : null,
+        published_by: publishStatus === 'published' ? admin.id : null,
+        updated_by: admin.id,
         title: t,
         content: c,
         category: (category ?? '').toString().trim().slice(0, 60),
@@ -148,28 +227,47 @@ export async function POST(req: Request) {
         embedding,
         created_by: admin.id
       })
-      .select('id, title, category, tags, scope, audiences, created_at, updated_at')
+      .select('id, title, category, tags, scope, collection_id, publish_status, published_at, audiences, created_at, updated_at')
       .single();
 
     if (res.error || !res.data) throw new Error(res.error?.message ?? 'Insertion échouée');
 
-    let targetBotIds = rawBotIds;
-    if (scope === 'scoped' && !Array.isArray(rawBotIds)) {
-      const def = await getDefaultBot();
-      targetBotIds = def ? [def.bot.id] : [];
-    }
+    await recordConfigRevision({
+      entityType: 'article',
+      entityId: res.data.id,
+      entityName: t,
+      action: publishStatus === 'draft' ? 'save_draft' : 'publish',
+      actor: admin,
+      summary: publishStatus === 'draft' ? 'Article enregistré en brouillon' : 'Article créé et publié',
+      snapshot: { title: t, category: res.data.category, collection_id: collectionId ?? null, publish_status: publishStatus }
+    });
 
-    const syncedBotIds = await syncResourceBotLinks('article_bots', 'article_id', res.data.id, scope, targetBotIds);
+    let finalBotIds: string[] = [];
+    if (collectionId) {
+      const { data: colBots } = await db
+        .from('bot_collections')
+        .select('bot_id')
+        .eq('collection_id', collectionId);
+      finalBotIds = (colBots ?? []).map((b) => b.bot_id);
+    } else {
+      let targetBotIds = rawBotIds;
+      if (scope === 'scoped' && !Array.isArray(rawBotIds)) {
+        const def = await getDefaultBot();
+        targetBotIds = def ? [def.bot.id] : [];
+      }
+      finalBotIds = await syncResourceBotLinks('article_bots', 'article_id', res.data.id, scope, targetBotIds);
+    }
     const catalogMap = await loadBotsCatalogMap();
-    const bots = syncedBotIds
+    const bots = finalBotIds
       .map((id) => catalogMap.get(id))
       .filter((b): b is BotScopeSummary => Boolean(b));
 
     return NextResponse.json({
       article: {
         ...res.data,
+        collection_name: collectionName,
         scope,
-        bot_ids: syncedBotIds,
+        bot_ids: finalBotIds,
         bots,
         indexed: !!embedding
       },

@@ -2,6 +2,7 @@ import { embedText } from './mistral';
 import { supabaseAdmin } from './supabase/admin';
 import { contextTags } from './device';
 import { computeHybridScore, lexicalOverlapScore } from './rag-hybrid';
+import { isEntityVisibleInRuntime } from './revisions-pure';
 import type { BotSettings, VisitorContext } from './types';
 
 /** Article retrouvé, avec score combiné (similarité + bonus lexical RRF + bonus tags contexte). */
@@ -11,6 +12,7 @@ export interface RetrievedArticle {
   content: string;
   category: string;
   tags: string[];
+  collection_id?: string | null;
   similarity: number;
   boost: number;
   score: number;
@@ -21,6 +23,7 @@ const TAG_BONUS = 0.08;
 export interface RetrieveContextOptions {
   botId?: string | null;
   allowedAudiences?: string[];
+  collectionIds?: string[] | null;
 }
 
 /**
@@ -62,14 +65,32 @@ export async function retrieveContext(
 
   let rows: any[] | null = null;
 
+  const overrideCollectionIds =
+    Array.isArray(opts.collectionIds) && opts.collectionIds.length > 0 ? opts.collectionIds : null;
+
   if (embedding) {
-    const scopedRes = await db.rpc('match_articles_for_bot', {
+    let scopedRes = await db.rpc('match_articles_for_bot', {
       query_embedding: embedding,
       query_text: question,
       p_bot_id: botId,
       allowed_audiences: allowedAudiences,
-      match_count: candidateLimit
+      match_count: candidateLimit,
+      p_collection_ids: overrideCollectionIds
     });
+
+    if (
+      scopedRes.error &&
+      !overrideCollectionIds &&
+      /p_collection_ids|match_articles_for_bot/i.test(scopedRes.error.message ?? '')
+    ) {
+      scopedRes = await db.rpc('match_articles_for_bot', {
+        query_embedding: embedding,
+        query_text: question,
+        p_bot_id: botId,
+        allowed_audiences: allowedAudiences,
+        match_count: candidateLimit
+      });
+    }
 
     if (!scopedRes.error && Array.isArray(scopedRes.data)) {
       rows = scopedRes.data;
@@ -78,37 +99,57 @@ export async function retrieveContext(
       return [];
     }
   } else {
-    // Mode lexical pur (0 appel Mistral) : uniquement les articles globaux ou liés au bot
-    const [{ data: globalArticles }, { data: linkedRows }] = await Promise.all([
-      db
-        .from('articles')
-        .select('id, title, content, category, tags, audiences')
-        .eq('scope', 'global')
-        .limit(200),
-      db
-        .from('article_bots')
-        .select('article_id')
-        .eq('bot_id', botId)
-    ]);
-
-    const linkedIds = (linkedRows ?? []).map((r) => r.article_id);
-    let scopedArticles: any[] = [];
-    if (linkedIds.length > 0) {
-      const { data: linkedData } = await db
-        .from('articles')
-        .select('id, title, content, category, tags, audiences')
-        .in('id', linkedIds)
-        .limit(200);
-      scopedArticles = linkedData ?? [];
-    }
-
+    // Mode lexical pur (0 appel Mistral) : collections abonnées du bot (ou ciblées) + repli hérité
     const byId = new Map<string, any>();
-    for (const a of [...(globalArticles ?? []), ...scopedArticles]) {
-      byId.set(a.id, a);
+
+    if (overrideCollectionIds) {
+      const { data: colArticles } = await db
+        .from('articles')
+        .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+        .in('collection_id', overrideCollectionIds)
+        .limit(200);
+      for (const a of colArticles ?? []) byId.set(a.id, a);
+    } else {
+      const [{ data: botCols, error: botColsErr }, { data: globalLegacy }, { data: linkedRows }] = await Promise.all([
+        db.from('bot_collections').select('collection_id').eq('bot_id', botId),
+        db
+          .from('articles')
+          .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+          .eq('scope', 'global')
+          .is('collection_id', null)
+          .limit(200),
+        db.from('article_bots').select('article_id').eq('bot_id', botId)
+      ]);
+
+      const subscribedColIds = !botColsErr ? (botCols ?? []).map((r) => r.collection_id) : [];
+      const linkedIds = (linkedRows ?? []).map((r) => r.article_id);
+
+      const [colRes, legacyScopedRes] = await Promise.all([
+        subscribedColIds.length > 0
+          ? db
+              .from('articles')
+              .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+              .in('collection_id', subscribedColIds)
+              .limit(200)
+          : Promise.resolve({ data: [] as any[] }),
+        linkedIds.length > 0
+          ? db
+              .from('articles')
+              .select('id, title, content, category, tags, audiences, collection_id, publish_status')
+              .in('id', linkedIds)
+              .is('collection_id', null)
+              .limit(200)
+          : Promise.resolve({ data: [] as any[] })
+      ]);
+
+      for (const a of [...(colRes.data ?? []), ...(globalLegacy ?? []), ...(legacyScopedRes.data ?? [])]) {
+        byId.set(a.id, a);
+      }
     }
 
     const allowedSet = new Set(allowedAudiences);
     const filtered = Array.from(byId.values()).filter((r) => {
+      if (!isEntityVisibleInRuntime(r.publish_status, false)) return false;
       if (!Array.isArray(r.audiences) || r.audiences.length === 0) return true;
       return r.audiences.some((a: string) => allowedSet.has(a));
     });
@@ -148,6 +189,7 @@ export async function retrieveContext(
       content: row.content,
       category: row.category,
       tags,
+      collection_id: row.collection_id ?? null,
       similarity: Number(row.similarity ?? 0),
       boost,
       score

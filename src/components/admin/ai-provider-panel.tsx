@@ -11,6 +11,11 @@ import { Icon, type IconName } from '@/components/icons';
 import { Badge, Button, Card, Field, Input, Notice, SkeletonCard, Switch } from '@/components/ui';
 import { cn } from '@/lib/utils';
 import { AI_PROVIDER_IDS, AI_PROVIDER_PRESETS, type AiProviderId } from '@/lib/ai-provider';
+import {
+  DEFAULT_AI_BUDGET_CONFIG,
+  type AiBudgetConfig,
+  type AiBudgetStatus
+} from '@/lib/ai-budget-pure';
 
 const PROVIDER_ICON: Record<AiProviderId, IconName> = {
   mistral: 'sparkles',
@@ -42,6 +47,16 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
   const [testResult, setTestResult] = useState<{ ok: boolean; text: string } | null>(null);
 
+  const [budgetConfig, setBudgetConfig] = useState<AiBudgetConfig>({ ...DEFAULT_AI_BUDGET_CONFIG });
+  const [budgetUsage, setBudgetUsage] = useState<{
+    usedTokens: number;
+    estimatedCostEur: number;
+    callsCount: number;
+    status: AiBudgetStatus;
+    limitTokens: number;
+    percent: number;
+  } | null>(null);
+
   const preset = AI_PROVIDER_PRESETS[provider];
   // La clé enregistrée n'appartient qu'au fournisseur enregistré.
   const keyForProvider = hasSavedKey && provider === savedProvider;
@@ -66,6 +81,17 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
         setHasSavedKey(Boolean(j.has_api_key));
         setMaskedKey(j.api_key_masked || '');
         setServerHasMistralKey(Boolean(j.server_has_mistral_key));
+        if (j.budget && typeof j.budget === 'object') {
+          if (j.budget.config) setBudgetConfig(j.budget.config);
+          setBudgetUsage({
+            usedTokens: Number(j.budget.usedTokens ?? 0),
+            estimatedCostEur: Number(j.budget.estimatedCostEur ?? 0),
+            callsCount: Number(j.budget.callsCount ?? 0),
+            status: (j.budget.status as AiBudgetStatus) || 'ok',
+            limitTokens: Number(j.budget.limitTokens ?? 0),
+            percent: Number(j.budget.percent ?? 0)
+          });
+        }
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -137,7 +163,8 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
           disable_mistral: disableMistral,
           api_key: clearKey ? '' : apiKeyInput.trim(),
           keep_existing_key: !clearKey && !apiKeyInput.trim() && keyForProvider,
-          clear_api_key: clearKey
+          clear_api_key: clearKey,
+          budget: budgetConfig
         })
       });
       const j = await res.json().catch(() => ({}));
@@ -149,6 +176,17 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
         setMaskedKey(j.api_key_masked || '');
         setSavedProvider(AI_PROVIDER_IDS.includes(j.provider) ? j.provider : provider);
         setApiKeyInput('');
+        if (j.budget && typeof j.budget === 'object') {
+          if (j.budget.config) setBudgetConfig(j.budget.config);
+          setBudgetUsage({
+            usedTokens: Number(j.budget.usedTokens ?? 0),
+            estimatedCostEur: Number(j.budget.estimatedCostEur ?? 0),
+            callsCount: Number(j.budget.callsCount ?? 0),
+            status: (j.budget.status as AiBudgetStatus) || 'ok',
+            limitTokens: Number(j.budget.limitTokens ?? 0),
+            percent: Number(j.budget.percent ?? 0)
+          });
+        }
         setNotice({
           kind: 'ok',
           text: useOrgDefault
@@ -373,6 +411,128 @@ export function AiProviderPanel({ botId }: { botId?: string | null } = {}) {
           )}
         </Card>
       )}
+
+      <Card className="space-y-4 p-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-sm font-semibold text-ink">Plafond mensuel &amp; consommation IA</h3>
+            <p className="mt-0.5 text-xs text-ink-500">
+              Suivi mensuel de l’organisation et passage automatique en transfert conseiller si la limite est atteinte.
+            </p>
+          </div>
+          {budgetUsage && budgetConfig.enabled && budgetConfig.monthly_token_limit > 0 && (
+            <Badge
+              tone={
+                budgetUsage.status === 'exceeded'
+                  ? 'danger'
+                  : budgetUsage.status === 'warning'
+                    ? 'warning'
+                    : 'success'
+              }
+            >
+              {budgetUsage.status === 'exceeded'
+                ? 'Plafond atteint'
+                : budgetUsage.status === 'warning'
+                  ? `Alerte (${budgetUsage.percent} %)`
+                  : `${budgetUsage.percent} % utilisé`}
+            </Badge>
+          )}
+        </div>
+
+        {budgetUsage && (
+          <div className="space-y-2 rounded-xl border border-mist-200 bg-mist-50/70 p-3.5">
+            <div className="flex flex-wrap items-baseline justify-between gap-2 text-xs">
+              <span className="font-semibold text-ink">
+                {budgetUsage.usedTokens.toLocaleString('fr-FR')} tokens ce mois-ci
+                {budgetConfig.enabled && budgetConfig.monthly_token_limit > 0 && (
+                  <span className="font-normal text-ink-500">
+                    {' '}
+                    / {budgetConfig.monthly_token_limit.toLocaleString('fr-FR')}
+                  </span>
+                )}
+              </span>
+              <span className="text-ink-600">
+                {budgetUsage.callsCount.toLocaleString('fr-FR')} appel{budgetUsage.callsCount > 1 ? 's' : ''} ·{' '}
+                {budgetUsage.estimatedCostEur.toLocaleString('fr-FR', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 4
+                })}{' '}
+                € estimés
+              </span>
+            </div>
+            {budgetConfig.enabled && budgetConfig.monthly_token_limit > 0 && (
+              <div className="h-2 w-full overflow-hidden rounded-full bg-mist-200">
+                <div
+                  className={cn(
+                    'h-full rounded-full transition-all',
+                    budgetUsage.status === 'exceeded'
+                      ? 'bg-coral-500'
+                      : budgetUsage.status === 'warning'
+                        ? 'bg-sun-500'
+                        : 'bg-lagoon-600'
+                  )}
+                  style={{ width: `${Math.min(100, Math.max(2, budgetUsage.percent))}%` }}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="rounded-lg border border-mist-200 bg-white px-3 py-2.5">
+          <Switch
+            checked={budgetConfig.enabled}
+            onChange={(checked) => setBudgetConfig((prev) => ({ ...prev, enabled: checked }))}
+            label="Activer un plafond mensuel de tokens"
+            description="Les règles exactes et salutations restent actives ; les questions RAG basculent directement vers un conseiller au dépassement."
+          />
+        </div>
+
+        {budgetConfig.enabled && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Limite mensuelle (tokens)" htmlFor="ai-budget-limit" hint="Ex. 500 000 ≈ 300 à 600 conversations IA">
+              <Input
+                id="ai-budget-limit"
+                type="number"
+                min={1000}
+                step={10000}
+                value={budgetConfig.monthly_token_limit}
+                onChange={(e) =>
+                  setBudgetConfig((prev) => ({
+                    ...prev,
+                    monthly_token_limit: Math.max(0, Number(e.target.value) || 0)
+                  }))
+                }
+              />
+            </Field>
+            <Field label="Seuil d’alerte (%)" htmlFor="ai-budget-alert" hint="Entre 50 % et 99 %">
+              <Input
+                id="ai-budget-alert"
+                type="number"
+                min={50}
+                max={99}
+                value={budgetConfig.alert_threshold_pct}
+                onChange={(e) =>
+                  setBudgetConfig((prev) => ({
+                    ...prev,
+                    alert_threshold_pct: Math.max(50, Math.min(99, Number(e.target.value) || 80))
+                  }))
+                }
+              />
+            </Field>
+            <div className="sm:col-span-2">
+              <Field label="Message envoyé au visiteur en cas de dépassement" htmlFor="ai-budget-fallback">
+                <Input
+                  id="ai-budget-fallback"
+                  type="text"
+                  value={budgetConfig.fallback_message}
+                  onChange={(e) => setBudgetConfig((prev) => ({ ...prev, fallback_message: e.target.value }))}
+                  maxLength={500}
+                />
+              </Field>
+            </div>
+          </div>
+        )}
+      </Card>
 
       {testResult && <Notice kind={testResult.ok ? 'ok' : 'error'}>{testResult.text}</Notice>}
       {notice && <Notice kind={notice.kind}>{notice.text}</Notice>}

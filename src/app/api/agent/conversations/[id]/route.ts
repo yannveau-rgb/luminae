@@ -18,6 +18,7 @@ import {
   SUPPORT_TAG_PRESETS
 } from '@/lib/support-helpers';
 import { isUuid } from '@/lib/utils';
+import { normalizeExternalVisitorCard } from '@/lib/external-card-pure';
 import type { Database } from '@/lib/supabase/database.types';
 import type { Attachment, Conversation, Message, VisitorContext } from '@/lib/types';
 
@@ -87,6 +88,14 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     // affichée (nom, dates) au lieu de disparaître.
     const visitorId = conv.visitor_id;
     async function loadVisitor() {
+      const withIdentify = await db
+        .from('visitors')
+        .select(
+          'id, display_name, first_seen_at, last_seen_at, email, phone, company, subject, notes, external_id, identify_status, identify_issues'
+        )
+        .eq('id', visitorId)
+        .maybeSingle();
+      if (!withIdentify.error) return withIdentify;
       const withNotes = await db
         .from('visitors')
         .select('id, display_name, first_seen_at, last_seen_at, email, phone, company, subject, notes')
@@ -199,6 +208,11 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
     );
     const cleanConv = { ...conv, diagnostic: cleanDiag };
 
+    const brandIntegrations = (botBundle?.brand.integrations_config ?? {}) as Record<string, unknown>;
+    const externalCard = brandIntegrations.external_visitor_card
+      ? normalizeExternalVisitorCard(brandIntegrations.external_visitor_card)
+      : null;
+
     return NextResponse.json({
       conversation: cleanConv,
       brand: botBundle ? { id: botBundle.brand.id, name: botBundle.brand.name, primary_color: botBundle.brand.primary_color } : null,
@@ -208,7 +222,8 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
       messages,
       feedback,
       assigned_agent: assignee,
-      visitor_history: visitorHistory
+      visitor_history: visitorHistory,
+      external_visitor_card: externalCard
     });
   } catch (err) {
     if (err instanceof AuthError) {

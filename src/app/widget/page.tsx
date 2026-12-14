@@ -20,6 +20,7 @@ import {
   TypingDots
 } from '@/components/widget/parts';
 import { parseNavigationDetails, safeHref } from '@/lib/safe-url';
+import { parseMarkdownMedia } from '@/lib/markdown-media';
 import { sanitizeHtml } from '@/lib/sanitize';
 import { playVisitorMessageSound } from '@/lib/browser-notify';
 import { formatAgentPublicName, maskSensitiveText, sanitizeElementsSummary } from '@/lib/cobrowse';
@@ -2146,19 +2147,10 @@ export default function WidgetPage() {
               );
             }
 
-            const markdownLinks =
-              !m.content_html && m.content
-                ? Array.from(m.content.matchAll(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[+\d\s.-]{6,25})\)/g))
-                    .map((match) => ({
-                      label: match[1],
-                      url: match[2].startsWith('tel:') ? match[2].replace(/\s+/g, '') : (safeHref(match[2]) ?? '')
-                    }))
-                    .filter((lnk) => Boolean(lnk.url))
-                : [];
-            const displayText =
-              markdownLinks.length > 0 && m.content
-                ? m.content.replace(/\[([^\]]{2,50})\]\((https?:\/\/[^\s)]+|tel:[+\d\s.-]{6,25})\)/g, '$1')
-                : m.content;
+            const parsedMedia = !m.content_html && m.content ? parseMarkdownMedia(m.content) : null;
+            const markdownImages = parsedMedia?.images ?? [];
+            const markdownLinks = parsedMedia?.links ?? [];
+            const displayText = parsedMedia ? parsedMedia.text : m.content;
 
             // Détecte les choix de nœuds `buttons` de workflow (« • Libellé ») pour les rendre cliquables.
             const rawLines = !m.content_html && m.sender === 'bot' && displayText ? displayText.split('\n') : [];
@@ -2181,6 +2173,22 @@ export default function WidgetPage() {
                   <div className="rich-content" dangerouslySetInnerHTML={{ __html: sanitizeHtml(m.content_html) }} />
                 ) : (
                   visibleBodyText
+                )}
+
+                {markdownImages.length > 0 && (
+                  <div className="mt-2 flex flex-wrap gap-1.5">
+                    {markdownImages.map((img, idx) => (
+                      <a key={idx} href={img.url} target="_blank" rel="noopener noreferrer" className="block">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={img.url}
+                          alt={img.alt || 'Image'}
+                          loading="lazy"
+                          className="max-h-48 max-w-full rounded-xl border border-mist-300 bg-white object-contain"
+                        />
+                      </a>
+                    ))}
+                  </div>
                 )}
 
                 {hasClickableChoices && (

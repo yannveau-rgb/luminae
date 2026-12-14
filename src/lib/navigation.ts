@@ -108,22 +108,22 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: 'globe'
       },
       {
-        key: 'bot',
-        label: 'Studio Lumi',
-        description: 'Configuration complète par assistant : identité, consignes, profils, test et moteur IA.',
-        icon: 'agent'
-      },
-      {
         key: 'kb',
-        label: 'Base de connaissances',
-        description: 'Articles dynamiques (dédiés, partagés ou globaux) utilisés par l’IA et /aide.',
+        label: 'Connaissances',
+        description: 'Que sait le bot ? Articles, collections, grille Collections × Bots, import et Coach IA.',
         icon: 'knowledge'
       },
       {
         key: 'workflows',
-        label: 'Workflows',
-        description: 'Scénarios visuels et règles automatiques dédiés, partagés ou globaux.',
+        label: 'Parcours',
+        description: 'Que fait-il, et quand ? Liste unique de règles « Quand → Alors », scénarios, proactifs et horaires.',
         icon: 'workflow'
+      },
+      {
+        key: 'bot',
+        label: 'Assistant',
+        description: 'Qui est-il ? Identité, ton, consignes générales, moteur IA, collections abonnées et banc de test.',
+        icon: 'agent'
       }
     ]
   },

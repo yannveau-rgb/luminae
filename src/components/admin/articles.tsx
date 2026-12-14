@@ -19,6 +19,10 @@ import {
   type LinkedBotSummary,
   type ScopeBrandOption
 } from './bot-scope-selector';
+import { CollectionsMatrix, type CollectionRow } from './collections-matrix';
+import { AiCoachPanel } from './ai-coach-panel';
+import { RevisionHistoryModal } from './revision-history-modal';
+import { parseMarkdownMedia } from '@/lib/markdown-media';
 
 interface ArticleRow {
   id: string;
@@ -26,6 +30,11 @@ interface ArticleRow {
   category: string;
   tags: string[];
   audiences?: string[];
+  collection_id?: string | null;
+  collection_name?: string | null;
+  collection_public?: boolean | null;
+  publish_status?: 'draft' | 'published';
+  published_at?: string | null;
   scope?: 'global' | 'scoped';
   bot_ids?: string[];
   bots?: LinkedBotSummary[];
@@ -40,6 +49,7 @@ interface FormState {
   category: string;
   tags: string;
   audiences: string[];
+  collectionId: string | null;
   scope: 'global' | 'scoped';
   botIds: string[];
   content: string;
@@ -69,6 +79,7 @@ const EMPTY: FormState = {
   category: '',
   tags: '',
   audiences: ['all'],
+  collectionId: null,
   scope: 'scoped',
   botIds: [],
   content: ''
@@ -80,9 +91,12 @@ const MAX_CONTENT = 12000;
 
 export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) {
   const [articles, setArticles] = useState<ArticleRow[]>([]);
+  const [collections, setCollections] = useState<CollectionRow[]>([]);
   const [brands, setBrands] = useState<ScopeBrandOption[]>([]);
+  const [viewMode, setViewMode] = useState<'articles' | 'matrix' | 'coach'>('articles');
   const [filterBrandId, setFilterBrandId] = useState<string>('all');
   const [filterBotId, setFilterBotId] = useState<string>(initialBotId ?? 'all');
+  const [filterCollectionId, setFilterCollectionId] = useState<string>('all');
   const [filterScope, setFilterScope] = useState<'all' | 'global' | 'scoped'>('all');
   const [urlScope, setUrlScope] = useState<'global' | 'scoped'>('scoped');
   const [urlBotIds, setUrlBotIds] = useState<string[]>(initialBotId ? [initialBotId] : []);
@@ -115,7 +129,12 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
   // Erreur propre à la génération d'un brouillon : ne doit pas masquer la liste des lacunes.
   const [gapDraftError, setGapDraftError] = useState<string | null>(null);
   const [generatingGapId, setGeneratingGapId] = useState<string | null>(null);
+  const [historyTarget, setHistoryTarget] = useState<{ entityType: 'article'; entityId: string; title: string } | null>(
+    null
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const mediaInputRef = useRef<HTMLInputElement>(null);
+  const [mediaUploading, setMediaUploading] = useState(false);
 
   const unindexedCount = articles.filter((a) => !a.indexed).length;
   const uncategorizedCount = articles.filter((a) => !(a.category ?? '').trim()).length;
@@ -140,13 +159,17 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
 
   const filteredArticles = articles.filter((a) => {
     const scope = a.scope === 'global' ? 'global' : 'scoped';
+    if (filterCollectionId === 'none' && a.collection_id) return false;
+    if (filterCollectionId !== 'all' && filterCollectionId !== 'none' && a.collection_id !== filterCollectionId) {
+      return false;
+    }
     if (filterScope !== 'all' && scope !== filterScope) return false;
     if (filterBotId !== 'all') {
       const botIds = a.bot_ids ?? [];
-      if (scope !== 'global' && !botIds.includes(filterBotId)) return false;
+      if ((a.collection_id || scope !== 'global') && !botIds.includes(filterBotId)) return false;
     } else if (filterBrandId !== 'all') {
       const bots = a.bots ?? [];
-      if (scope !== 'global' && !bots.some((b) => b.brand_id === filterBrandId)) return false;
+      if ((a.collection_id || scope !== 'global') && !bots.some((b) => b.brand_id === filterBrandId)) return false;
     }
 
     const cat = (a.category ?? '').trim();
@@ -282,21 +305,45 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
     return allBots.length === 1 ? [allBots[0].id] : [];
   }
 
+  function defaultCollectionId(): string | null {
+    if (filterCollectionId !== 'all' && filterCollectionId !== 'none') return filterCollectionId;
+    if (filterBotId !== 'all') {
+      const match = collections.find((c) => c.bot_ids.includes(filterBotId));
+      if (match) return match.id;
+    }
+    if (filterBrandId !== 'all') {
+      const match = collections.find((c) => c.brand_id === filterBrandId);
+      if (match) return match.id;
+    }
+    return collections[0]?.id ?? null;
+  }
+
   function openNewArticle(prefillTheme?: string) {
     const activeTheme =
       prefillTheme ??
       (selectedCat !== 'all' && selectedCat !== 'unindexed' && selectedCat !== 'uncategorized' ? selectedCat : '');
-    setForm({ ...EMPTY, category: activeTheme, scope: 'scoped', botIds: defaultTargetBotIds() });
+    setForm({
+      ...EMPTY,
+      category: activeTheme,
+      collectionId: defaultCollectionId(),
+      scope: 'scoped',
+      botIds: defaultTargetBotIds()
+    });
     setPreviewTab('edit');
     setNotice(null);
   }
 
   const load = useCallback(async () => {
     try {
-      const [res, brandsRes] = await Promise.all([
+      const [res, brandsRes, colsRes] = await Promise.all([
         fetch('/api/admin/articles', { cache: 'no-store' }),
-        fetch('/api/admin/brands', { cache: 'no-store' })
+        fetch('/api/admin/brands', { cache: 'no-store' }),
+        fetch('/api/admin/collections', { cache: 'no-store' })
       ]);
+      if (colsRes.ok) {
+        const cj = await colsRes.json().catch(() => ({}));
+        setCollections(cj.collections ?? []);
+      }
       if (brandsRes.ok) {
         const bj = await brandsRes.json().catch(() => ({}));
         const loadedBrands: ScopeBrandOption[] = (bj.brands ?? []).map((b: any) => ({
@@ -377,6 +424,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
           category: data.draft.category || gap.suggestedCategory,
           tags: data.draft.tags || 'faq, support',
           audiences: ['all'],
+          collectionId: defaultCollectionId(),
           scope: 'scoped',
           botIds: defaultTargetBotIds(),
           content: data.draft.content || ''
@@ -413,6 +461,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
           category: a.category ?? '',
           tags: (a.tags ?? []).join(', '),
           audiences: Array.isArray(a.audiences) && a.audiences.length > 0 ? a.audiences : ['all'],
+          collectionId: a.collection_id ?? null,
           scope: a.scope === 'global' ? 'global' : 'scoped',
           botIds: Array.isArray(a.bot_ids) ? a.bot_ids : [],
           content: a.content
@@ -429,8 +478,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
     }
   }
 
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
+  async function saveWithStatus(publishStatus: 'draft' | 'published') {
     if (!form) return;
     // Le champ limite la frappe, mais l'IA (FAQ, Structurer) peut dépasser : le serveur
     // tronquerait alors en silence la fin de l'article.
@@ -441,7 +489,14 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
       });
       return;
     }
-    if (form.scope === 'scoped' && form.botIds.length === 0) {
+    if (collections.length > 0 && !form.collectionId) {
+      setNotice({
+        kind: 'error',
+        text: 'Sélectionnez une collection pour cet article avant d’enregistrer.'
+      });
+      return;
+    }
+    if (collections.length === 0 && form.scope === 'scoped' && form.botIds.length === 0) {
       setNotice({
         kind: 'error',
         text: 'Sélectionnez au moins un assistant associé (ou passez en partage global) avant d’enregistrer.'
@@ -455,8 +510,14 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
       category: form.category,
       tags: form.tags.split(',').map((t) => t.trim()).filter(Boolean),
       audiences: form.audiences.length > 0 ? form.audiences : ['all'],
-      scope: form.scope,
-      bot_ids: form.scope === 'global' ? [] : form.botIds,
+      publish_status: publishStatus,
+      ...(form.collectionId
+        ? { collection_id: form.collectionId }
+        : {
+            collection_id: null,
+            scope: form.scope,
+            bot_ids: form.scope === 'global' ? [] : form.botIds
+          }),
       content: form.content
     };
     try {
@@ -468,12 +529,14 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
       const j = await res.json().catch(() => ({}));
       if (res.ok) {
         setForm(null);
-        if (j.indexError) {
-          setNotice({ kind: 'warn', text: 'Article enregistré mais non indexé (IA indisponible). Utilisez « Réindexer » plus tard.' });
+        if (publishStatus === 'draft') {
+          setNotice({ kind: 'ok', text: 'Brouillon d’article enregistré (invisible pour le bot et /aide).' });
+        } else if (j.indexError) {
+          setNotice({ kind: 'warn', text: 'Article publié mais non indexé (IA indisponible). Utilisez « Réindexer » plus tard.' });
         } else if (j.article && j.article.indexed === false) {
-          setNotice({ kind: 'warn', text: 'Article enregistré mais non indexé. Utilisez « Réindexer » pour le rendre disponible au bot.' });
+          setNotice({ kind: 'warn', text: 'Article publié mais non indexé. Utilisez « Réindexer » pour le rendre disponible au bot.' });
         } else {
-          setNotice({ kind: 'ok', text: 'Article enregistré et indexé avec succès.' });
+          setNotice({ kind: 'ok', text: 'Article publié et indexé avec succès.' });
         }
         load();
       } else {
@@ -485,6 +548,11 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
     } finally {
       setBusy(false);
     }
+  }
+
+  function save(e: React.FormEvent) {
+    e.preventDefault();
+    void saveWithStatus('published');
   }
 
   async function runAiAssist(mode: 'improve' | 'generate_faq' | 'extract_tags') {
@@ -553,6 +621,44 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
       textarea.focus();
       textarea.setSelectionRange(start + prefix.length, start + prefix.length + selection.length);
     }, 50);
+  }
+
+  async function uploadArticleMedia(file: File | undefined) {
+    if (!file || !form) return;
+    setMediaUploading(true);
+    setNotice(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res = await fetch('/api/admin/articles/media', { method: 'POST', body: fd });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok || !j?.media?.url) {
+        setNotice({ kind: 'error', text: j?.error || 'Impossible de téléverser ce média.' });
+        return;
+      }
+      const label = (file.name || 'média').replace(/\.[^.]+$/, '').replace(/[\[\]]/g, '').slice(0, 60) || 'média';
+      const snippet =
+        j.media.kind === 'video'
+          ? `\n![video:${label}](${j.media.url})\n`
+          : `\n![${label}](${j.media.url})\n`;
+      const textarea = document.getElementById('article-content-area') as HTMLTextAreaElement | null;
+      if (textarea) {
+        const start = textarea.selectionStart ?? form.content.length;
+        const end = textarea.selectionEnd ?? form.content.length;
+        const nextContent = form.content.slice(0, start) + snippet + form.content.slice(end);
+        setForm({ ...form, content: nextContent });
+      } else {
+        setForm({ ...form, content: `${form.content}${snippet}` });
+      }
+      setNotice({
+        kind: 'ok',
+        text: j.media.kind === 'video' ? 'Vidéo insérée dans l’article.' : 'Image insérée dans l’article.'
+      });
+    } catch {
+      setNotice({ kind: 'error', text: 'Erreur réseau lors du téléversement du média.' });
+    } finally {
+      setMediaUploading(false);
+    }
   }
 
   async function exportKnowledgeBase() {
@@ -823,11 +929,18 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
               Le contenu alimente le bot et le Copilot conseiller : rédigez des réponses claires, précises et structurées.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <Button type="button" onClick={() => setForm(null)}>
               Annuler
             </Button>
-            <SaveButton busy={busy} label={form.id ? 'Mettre à jour' : 'Enregistrer & Indexer'} />
+            <Button
+              type="button"
+              disabled={busy || !form.title.trim() || !form.content.trim()}
+              onClick={() => void saveWithStatus('draft')}
+            >
+              Enregistrer en brouillon
+            </Button>
+            <SaveButton busy={busy} label={form.id ? 'Publier les modifications' : 'Publier & Indexer'} />
           </div>
         </div>
 
@@ -887,15 +1000,65 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
             </Field>
           </div>
 
-          {/* Portée & bots associés (mutualisation dynamique) */}
-          <BotScopeSelector
-            scope={form.scope}
-            botIds={form.botIds}
-            brands={brands}
-            disabled={busy}
-            resourceLabel="cet article"
-            onChange={({ scope, botIds }) => setForm({ ...form, scope, botIds })}
-          />
+          {/* Collection & visibilité (remplace le réglage bot par bot sur chaque article) */}
+          {collections.length > 0 ? (
+            <div className="rounded-lg border border-mist-200 bg-mist-50/70 p-3.5 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-ink-700">Collection documentaire *</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setForm(null);
+                    setViewMode('matrix');
+                  }}
+                  className="text-2xs font-semibold text-lagoon-700 hover:underline"
+                >
+                  Gérer les abonnements (grille Collections × Bots) →
+                </button>
+              </div>
+              <select
+                aria-label="Collection de cet article"
+                value={form.collectionId ?? ''}
+                onChange={(e) => setForm({ ...form, collectionId: e.target.value || null })}
+                className={inputCls}
+                required
+              >
+                <option value="">— Choisir une collection —</option>
+                {collections.map((col) => (
+                  <option key={col.id} value={col.id}>
+                    {col.name} · {col.brand_name ?? 'Partagée'} ({col.is_public_help_center ? 'Publique /aide' : 'Privée'})
+                  </option>
+                ))}
+              </select>
+              {(() => {
+                const selectedCol = collections.find((c) => c.id === form.collectionId);
+                if (!selectedCol) return null;
+                return (
+                  <div className="flex flex-wrap items-center gap-1.5 text-2xs text-ink-600">
+                    <span>Assistants abonnés :</span>
+                    {selectedCol.bots.length === 0 ? (
+                      <span className="text-sun-700 font-medium">Aucun assistant abonné (article inactif dans le bot)</span>
+                    ) : (
+                      selectedCol.bots.map((bt) => (
+                        <Badge key={bt.id} tone="success">
+                          {bt.brand_name} · {bt.display_name || bt.name}
+                        </Badge>
+                      ))
+                    )}
+                  </div>
+                );
+              })()}
+            </div>
+          ) : (
+            <BotScopeSelector
+              scope={form.scope}
+              botIds={form.botIds}
+              brands={brands}
+              disabled={busy}
+              resourceLabel="cet article"
+              onChange={({ scope, botIds }) => setForm({ ...form, scope, botIds })}
+            />
+          )}
 
           {/* Audiences autorisées (Cloisonnement RAG par profil) */}
           <div className="rounded-lg border border-mist-200 bg-mist-50/70 p-3">
@@ -1076,6 +1239,27 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                     <Icon name="alert" className="h-3.5 w-3.5" />
                     Alerte
                   </button>
+                  <input
+                    ref={mediaInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/gif,image/webp,video/mp4,video/webm"
+                    className="hidden"
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      e.target.value = '';
+                      void uploadArticleMedia(f);
+                    }}
+                  />
+                  <button
+                    type="button"
+                    disabled={mediaUploading}
+                    onClick={() => mediaInputRef.current?.click()}
+                    className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-lagoon-700 transition-colors hover:bg-lagoon-50 disabled:opacity-50"
+                    title="Téléverser une image (PNG, JPG, GIF, WebP) ou une vidéo (MP4, WebM)"
+                  >
+                    <Icon name="upload" className="h-3.5 w-3.5" />
+                    {mediaUploading ? 'Envoi…' : 'Image / Vidéo'}
+                  </button>
                 </div>
 
                 <textarea
@@ -1098,11 +1282,70 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                 </p>
               </div>
             ) : (
-              <div className="min-h-[320px] space-y-2.5 rounded-lg border border-mist-300 bg-white p-5 text-xs leading-relaxed text-ink">
-                <h3 className="mb-3 text-sm font-semibold text-ink">{form.title || 'Titre de l’article'}</h3>
-                <div className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink-800">
-                  {form.content || 'Aucun contenu rédigé.'}
-                </div>
+              <div className="min-h-[320px] space-y-3 rounded-lg border border-mist-300 bg-white p-5 text-xs leading-relaxed text-ink">
+                <h3 className="text-sm font-semibold text-ink">{form.title || 'Titre de l’article'}</h3>
+                {(() => {
+                  const parsed = parseMarkdownMedia(form.content);
+                  if (!form.content.trim()) {
+                    return <p className="text-ink-500">Aucun contenu rédigé.</p>;
+                  }
+                  return (
+                    <>
+                      {parsed.text && (
+                        <div className="whitespace-pre-wrap font-sans text-xs leading-relaxed text-ink-800">
+                          {parsed.text}
+                        </div>
+                      )}
+                      {parsed.images.length > 0 && (
+                        <div className="grid gap-3 pt-1 sm:grid-cols-2">
+                          {parsed.images.map((img, i) => (
+                            <a
+                              key={`${img.url}-${i}`}
+                              href={img.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="overflow-hidden rounded-xl border border-mist-200 bg-mist-50 transition hover:border-lagoon-400"
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={img.url} alt={img.alt || 'Illustration'} className="max-h-60 w-full object-contain" />
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                      {parsed.videos.length > 0 && (
+                        <div className="space-y-3 pt-1">
+                          {parsed.videos.map((vid, i) => (
+                            <div key={`${vid.url}-${i}`} className="overflow-hidden rounded-xl border border-mist-200 bg-mist-50 p-2">
+                              <p className="mb-1.5 text-[11px] font-semibold text-ink-700">{vid.title}</p>
+                              <video
+                                src={vid.url}
+                                controls
+                                playsInline
+                                preload="metadata"
+                                className="max-h-72 w-full rounded-lg bg-ink-950"
+                              />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      {parsed.links.length > 0 && (
+                        <div className="flex flex-wrap gap-2 pt-1">
+                          {parsed.links.map((lk, i) => (
+                            <a
+                              key={`${lk.url}-${i}`}
+                              href={lk.url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-lagoon-200 bg-lagoon-50 px-2.5 py-1 text-[11px] font-medium text-lagoon-700 hover:bg-lagoon-100"
+                            >
+                              <span>{lk.label}</span>
+                            </a>
+                          ))}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -1287,6 +1530,12 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
             <Badge tone={a.indexed ? 'success' : 'danger'} dot>
               {a.indexed ? 'Indexé' : 'À réindexer'}
             </Badge>
+            {a.publish_status === 'draft' && <Badge tone="warning">Brouillon</Badge>}
+            {a.collection_name ? (
+              <Badge tone="info">{a.collection_name}</Badge>
+            ) : (
+              <Badge tone="warning">Sans collection</Badge>
+            )}
             <ResourceScopeBadges scope={a.scope} bots={a.bots} compact />
             {a.tags && a.tags.length > 0 && (
               <span className="font-mono text-2xs text-ink-500">#{a.tags.slice(0, 3).join(' #')}</span>
@@ -1312,6 +1561,12 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
             ))}
           </select>
 
+          <IconButton
+            label={`Historique de ${a.title}`}
+            onClick={() => setHistoryTarget({ entityType: 'article', entityId: a.id, title: a.title })}
+          >
+            <Icon name="clock" className="h-3.5 w-3.5" />
+          </IconButton>
           <Button size="sm" onClick={() => startEdit(a.id)} disabled={busy}>
             <Icon name="edit" className="h-3.5 w-3.5" />
             Modifier
@@ -1361,6 +1616,39 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg bg-mist-200/70 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode('articles')}
+              className={cn(
+                'rounded-md px-2.5 py-1 font-medium transition-colors',
+                viewMode === 'articles' ? 'bg-white text-ink shadow-card' : 'text-ink-600 hover:text-ink'
+              )}
+            >
+              Articles ({articles.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('matrix')}
+              className={cn(
+                'rounded-md px-2.5 py-1 font-medium transition-colors',
+                viewMode === 'matrix' ? 'bg-white text-ink shadow-card' : 'text-ink-600 hover:text-ink'
+              )}
+            >
+              Collections × Bots ({collections.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode('coach')}
+              className={cn(
+                'rounded-md px-2.5 py-1 font-medium transition-colors',
+                viewMode === 'coach' ? 'bg-white text-ink shadow-card' : 'text-ink-600 hover:text-ink'
+              )}
+            >
+              Coach IA
+            </button>
+          </div>
+
           {unindexedCount > 0 && (
             <Button size="sm" onClick={reindex} disabled={busy}>
               <Icon name="refresh" className="h-3.5 w-3.5" />
@@ -1478,7 +1766,23 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
         </div>
       </div>
 
-      {/* Disposition 2 colonnes : Colonne Thèmes à gauche + Articles à droite */}
+      {viewMode === 'coach' ? (
+        <AiCoachPanel
+          botId={filterBotId !== 'all' ? filterBotId : null}
+          brandId={filterBrandId !== 'all' ? filterBrandId : null}
+        />
+      ) : viewMode === 'matrix' ? (
+        <CollectionsMatrix
+          collections={collections}
+          brands={brands}
+          onUpdated={load}
+          onViewArticles={(colId) => {
+            setFilterCollectionId(colId);
+            setViewMode('articles');
+          }}
+        />
+      ) : (
+      /* Disposition 2 colonnes : Colonne Thèmes à gauche + Articles à droite */
       <div className="flex flex-col gap-4 lg:flex-row lg:items-start">
         {/* ── COLONNE THÈMES ─────────────────────────────────────────────── */}
         <aside className="w-full shrink-0 rounded-xl border border-mist-200 bg-white p-3 shadow-card lg:sticky lg:top-4 lg:w-64">
@@ -1687,6 +1991,21 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
               </select>
 
               <select
+                aria-label="Filtrer par collection"
+                value={filterCollectionId}
+                onChange={(e) => setFilterCollectionId(e.target.value)}
+                className="h-8 rounded-lg border border-mist-300 bg-mist-50 px-2.5 text-xs font-medium text-ink outline-none focus:border-lagoon-500"
+              >
+                <option value="all">Toutes les collections ({collections.length})</option>
+                {collections.map((c) => (
+                  <option key={c.id} value={c.id}>
+                    {c.name} ({c.article_count})
+                  </option>
+                ))}
+                <option value="none">Sans collection</option>
+              </select>
+
+              <select
                 aria-label="Filtrer par type de partage"
                 value={filterScope}
                 onChange={(e) => setFilterScope(e.target.value as 'all' | 'global' | 'scoped')}
@@ -1697,12 +2016,13 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
                 <option value="scoped">Spécifiques à des bots</option>
               </select>
 
-              {(filterBrandId !== 'all' || filterBotId !== 'all' || filterScope !== 'all') && (
+              {(filterBrandId !== 'all' || filterBotId !== 'all' || filterCollectionId !== 'all' || filterScope !== 'all') && (
                 <button
                   type="button"
                   onClick={() => {
                     setFilterBrandId('all');
                     setFilterBotId('all');
+                    setFilterCollectionId('all');
                     setFilterScope('all');
                   }}
                   className="ml-auto text-2xs font-medium text-lagoon-700 hover:underline"
@@ -1872,6 +2192,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
           )}
         </div>
       </div>
+      )}
 
       {/* ── MODALE D'IMPORTATION IA DEPUIS UNE URL ─────────────────────────── */}
       {urlModalOpen && (
@@ -2064,6 +2385,7 @@ export function ArticlesPanel({ initialBotId }: { initialBotId?: string } = {}) 
           </div>
         </div>
       )}
+      <RevisionHistoryModal target={historyTarget} onClose={() => setHistoryTarget(null)} />
     </div>
   );
 }

@@ -4,6 +4,8 @@
  * Rendu unique des écrans d'administration (hubs unifiés, zéro doublon).
  */
 
+import { useEffect } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { PageChromeContext } from './page-chrome';
 import { PageHeader } from '@/components/ui';
@@ -12,7 +14,7 @@ import { OverviewPanel } from './overview';
 import { BrandsPanel } from './brands';
 import { AgentStudio } from './agent-studio';
 import { ArticlesPanel } from './articles';
-import { WorkflowsPanel } from './workflows';
+import { ParcoursHub } from './parcours-hub';
 import { TeamHub } from './team-hub';
 import { WidgetHub } from './widget-hub';
 import { IntegrationsPanel } from './integrations';
@@ -70,7 +72,7 @@ function Panel({
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlBotId = searchParams?.get('botId') ?? undefined;
-  switch (tab) {
+  switch (tab as AdminTabKey | 'guide') {
     case 'overview':
     case 'health':
       return <OverviewPanel onNavigate={(t) => onNavigate(t as AdminTabKey)} />;
@@ -86,7 +88,7 @@ function Panel({
     case 'agent-test':
       return <AgentStudio onNavigate={(t) => onNavigate(t as AdminTabKey)} initialMode="test" />;
     case 'workflows':
-      return <WorkflowsPanel initialBotId={urlBotId} />;
+      return <ParcoursHub initialBotId={urlBotId} />;
     case 'kb':
       return <ArticlesPanel initialBotId={urlBotId} />;
     case 'canned':
@@ -115,7 +117,24 @@ function Panel({
       return <StatsPanel />;
     case 'security':
       return <SecurityPanel />;
+    case 'guide':
+      return <GuideRedirect />;
     default:
       return null;
   }
+}
+
+function GuideRedirect() {
+  const router = useRouter();
+  useEffect(() => {
+    router.replace('/guide');
+  }, [router]);
+  return (
+    <div className="rounded-xl border border-mist-200 bg-white p-6 text-sm text-ink-600 shadow-card">
+      <p className="mb-3">Redirection vers le guide et les nouveautés…</p>
+      <Link href="/guide" className="font-semibold text-lagoon-700 hover:underline">
+        Ouvrir le guide et les nouveautés →
+      </Link>
+    </div>
+  );
 }

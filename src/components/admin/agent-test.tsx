@@ -8,7 +8,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '@/components/icons';
-import { Badge, Button, Card, Notice, Spinner, Textarea } from '@/components/ui';
+import { Badge, Button, Card, IconButton, Notice, Select, Spinner, Textarea, inputCls } from '@/components/ui';
+import { formatEscalationReason } from '@/lib/decision-trace-pure';
+import type { DecisionTrace } from '@/lib/types';
 import { cn } from '@/lib/utils';
 
 interface Source {
@@ -25,10 +27,11 @@ interface TestResponse {
   used: 'saved' | 'draft';
   model: string;
   settingsUpdatedAt: string | null;
-  decision: 'answered' | 'escalate' | 'smalltalk';
-  reason?: 'explicit' | 'no_match' | 'ai_down';
+  decision: 'answered' | 'escalate' | 'smalltalk' | 'rule' | 'workflow';
+  reason?: string;
   answer: string | null;
   visitorMessage?: string;
+  decisionTrace?: DecisionTrace;
   sources: Source[];
   latencyMs: number;
   availability?: { open: boolean; availableAgents: number } | null;
@@ -50,14 +53,12 @@ interface HistoryTurn {
 const DECISION_LABEL: Record<TestResponse['decision'], { label: string; tone: 'success' | 'warning' | 'info' }> = {
   answered: { label: 'Réponse générée', tone: 'success' },
   escalate: { label: 'Transfert au conseiller', tone: 'warning' },
-  smalltalk: { label: 'Réponse conversationnelle', tone: 'info' }
+  smalltalk: { label: 'Réponse conversationnelle', tone: 'info' },
+  rule: { label: 'Règle appliquée', tone: 'info' },
+  workflow: { label: 'Parcours lancé', tone: 'info' }
 };
 
-const REASON_LABEL: Record<NonNullable<TestResponse['reason']>, string> = {
-  explicit: 'Le visiteur a demandé explicitement un humain.',
-  no_match: 'Aucun article suffisamment pertinent : le moteur transfère au lieu d’inventer.',
-  ai_down: 'Le moteur de recherche ou le modèle est indisponible : transfert de sécurité.'
-};
+const KNOWN_PROFILES = ['visiteur', 'candidat', 'intervenant', 'gestionnaire'] as const;
 
 /**
  * `draft` : réglages non enregistrés du Studio, transmis en direct (null quand
@@ -79,6 +80,14 @@ export function AgentTestPanel({
   const [error, setError] = useState<string | null>(null);
   const [failure, setFailure] = useState<{ sources: Source[] } | null>(null);
   const [openSources, setOpenSources] = useState<string | null>(null);
+  const [simOpen, setSimOpen] = useState(true);
+  const [simProfile, setSimProfile] = useState('visiteur');
+  const [simName, setSimName] = useState('');
+  const [simHours, setSimHours] = useState<'auto' | 'open' | 'offline'>('auto');
+  const [simBrowser, setSimBrowser] = useState('Chrome 131');
+  const [simOs, setSimOs] = useState('Windows 11');
+  const [simUrl, setSimUrl] = useState('/examen');
+  const [simMeta, setSimMeta] = useState<Array<{ key: string; value: string }>>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -101,6 +110,13 @@ export function AgentTestPanel({
     setBusy(true);
     setError(null);
     setFailure(null);
+    const customContextObj: Record<string, string> = {};
+    for (const pair of simMeta) {
+      const k = pair.key.trim();
+      const v = pair.value.trim();
+      if (k && v) customContextObj[k] = v;
+    }
+
     try {
       const res = await fetch('/api/admin/agent-test', {
         method: 'POST',
@@ -109,6 +125,15 @@ export function AgentTestPanel({
           ...(botId ? { botId } : {}),
           question: q,
           history,
+          profileKey: simProfile.trim() || 'visiteur',
+          ...(simName.trim() ? { visitorName: simName.trim() } : {}),
+          ...(simHours !== 'auto' ? { isOffline: simHours === 'offline' } : {}),
+          customContext: customContextObj,
+          deviceContext: {
+            browser: simBrowser.trim() || 'Chrome 131',
+            os: simOs.trim() || 'Windows 11',
+            pageUrl: simUrl.trim() || '/examen'
+          },
           ...(useDraft && draft ? { draft } : {})
         })
       });
@@ -175,6 +200,164 @@ export function AgentTestPanel({
           </Button>
         </div>
       </div>
+
+      {/* Simulateur de contexte visiteur (profil, données, navigateur, horaires, nouvelle session) */}
+      <Card className="overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+          <button
+            type="button"
+            onClick={() => setSimOpen((v) => !v)}
+            aria-expanded={simOpen}
+            className="inline-flex items-center gap-2 text-xs font-semibold text-ink hover:text-lagoon-700"
+          >
+            <Icon name="chevron-right" className={cn('h-3.5 w-3.5 transition-transform', simOpen && 'rotate-90')} />
+            <span>Simulation du visiteur</span>
+            <Badge tone="neutral">{simProfile || 'visiteur'}</Badge>
+            {simMeta.some((m) => m.key && m.value) && (
+              <Badge tone="info">
+                {simMeta.filter((m) => m.key && m.value).map((m) => `${m.key}=${m.value}`).join(', ')}
+              </Badge>
+            )}
+          </button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            onClick={() => {
+              setTurns([]);
+              setError(null);
+              setFailure(null);
+            }}
+          >
+            <Icon name="refresh" className="h-3.5 w-3.5" />
+            Nouvelle session
+          </Button>
+        </div>
+
+        {simOpen && (
+          <div className="space-y-3 border-t border-mist-200 bg-mist-50/70 px-4 py-3">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <div>
+                <label className="mb-1 block text-2xs font-semibold text-ink-700">Profil</label>
+                <div className="mb-1.5 flex flex-wrap gap-1">
+                  {KNOWN_PROFILES.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      onClick={() => setSimProfile(p)}
+                      className={cn(
+                        'rounded-full border px-2 py-0.5 text-[10.5px] font-semibold capitalize transition',
+                        simProfile.toLowerCase() === p
+                          ? 'border-lagoon-600 bg-lagoon-600 text-white'
+                          : 'border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
+                      )}
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  className={cn(inputCls, 'h-8 text-xs')}
+                  value={simProfile}
+                  onChange={(e) => setSimProfile(e.target.value)}
+                  placeholder="Profil libre (ex. gestionnaire)"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-2xs font-semibold text-ink-700">Prénom</label>
+                <input
+                  className={cn(inputCls, 'h-8 text-xs')}
+                  value={simName}
+                  onChange={(e) => setSimName(e.target.value)}
+                  placeholder="ex. Camille"
+                />
+                <label className="mb-1 mt-2 block text-2xs font-semibold text-ink-700">Horaires simulés</label>
+                <Select
+                  value={simHours}
+                  onChange={(e) => setSimHours(e.target.value as 'auto' | 'open' | 'offline')}
+                  className="h-8 py-1 text-xs"
+                >
+                  <option value="auto">Réels (selon équipe)</option>
+                  <option value="open">Équipe ouverte</option>
+                  <option value="offline">Hors horaires</option>
+                </Select>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-2xs font-semibold text-ink-700">Navigateur</label>
+                <input
+                  className={cn(inputCls, 'h-8 text-xs')}
+                  value={simBrowser}
+                  onChange={(e) => setSimBrowser(e.target.value)}
+                  placeholder="Chrome 131, Safari…"
+                />
+                <label className="mb-1 mt-2 block text-2xs font-semibold text-ink-700">Système (OS)</label>
+                <input
+                  className={cn(inputCls, 'h-8 text-xs')}
+                  value={simOs}
+                  onChange={(e) => setSimOs(e.target.value)}
+                  placeholder="Windows 11, macOS…"
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-2xs font-semibold text-ink-700">URL de page</label>
+                <input
+                  className={cn(inputCls, 'h-8 text-xs')}
+                  value={simUrl}
+                  onChange={(e) => setSimUrl(e.target.value)}
+                  placeholder="/examen"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-2xs font-semibold text-ink-700">Données personnalisées (ex. plateforme = Lille)</span>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => setSimMeta((prev) => [...prev, { key: 'plateforme', value: 'Lille' }])}
+                >
+                  <Icon name="plus" className="h-3 w-3" />
+                  Ajouter une donnée
+                </Button>
+              </div>
+              {simMeta.map((pair, i) => (
+                <div key={i} className="grid gap-2 sm:grid-cols-[1fr_1fr_auto]">
+                  <input
+                    className={cn(inputCls, 'h-8 text-xs')}
+                    value={pair.key}
+                    onChange={(e) => {
+                      const next = [...simMeta];
+                      next[i] = { ...pair, key: e.target.value };
+                      setSimMeta(next);
+                    }}
+                    placeholder="Clé (ex. plateforme)"
+                  />
+                  <input
+                    className={cn(inputCls, 'h-8 text-xs')}
+                    value={pair.value}
+                    onChange={(e) => {
+                      const next = [...simMeta];
+                      next[i] = { ...pair, value: e.target.value };
+                      setSimMeta(next);
+                    }}
+                    placeholder="Valeur (ex. Lille)"
+                  />
+                  <IconButton
+                    label="Retirer"
+                    onClick={() => setSimMeta((prev) => prev.filter((_, idx) => idx !== i))}
+                  >
+                    <Icon name="trash" className="h-3.5 w-3.5" />
+                  </IconButton>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+      </Card>
 
       {error && (
         <Notice kind="error" title="Le test n’a pas abouti">
@@ -271,9 +454,48 @@ export function AgentTestPanel({
                       </div>
                     </div>
 
+                    {r.decisionTrace && (
+                      <div className="mt-1.5 rounded-xl border border-mist-200 bg-white px-3 py-2 text-2xs text-ink-600">
+                        <div className="flex flex-wrap items-center gap-1.5 font-medium text-ink">
+                          <Icon name="info" className="h-3 w-3 text-lagoon-600" />
+                          <span>Pourquoi cette réponse ?</span>
+                          {r.decisionTrace.rule_name && (
+                            <Badge tone="success">
+                              {r.decisionTrace.rule_position
+                                ? `#${Math.max(1, Math.round(r.decisionTrace.rule_position / 10))} · `
+                                : ''}
+                              {r.decisionTrace.rule_name}
+                            </Badge>
+                          )}
+                          {r.decisionTrace.workflow_name && (
+                            <Badge tone="info">Parcours : {r.decisionTrace.workflow_name}</Badge>
+                          )}
+                          {!r.decisionTrace.rule_name && !r.decisionTrace.workflow_name && (
+                            <Badge tone="neutral">
+                              {r.decisionTrace.kind === 'smalltalk'
+                                ? 'Conversationnel'
+                                : r.decisionTrace.kind === 'escalate'
+                                  ? 'Transfert'
+                                  : 'Règle par défaut (collections du bot)'}
+                            </Badge>
+                          )}
+                        </div>
+                        {r.decisionTrace.matched_conditions && r.decisionTrace.matched_conditions.length > 0 && (
+                          <p className="mt-1 text-ink-500">
+                            Conditions : {r.decisionTrace.matched_conditions.join(' · ')}
+                          </p>
+                        )}
+                        {r.decisionTrace.escalation_reason && (
+                          <p className="mt-1 text-sun-700">
+                            Motif d’escalade : {formatEscalationReason(r.decisionTrace.escalation_reason)}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
                     {r.decision === 'escalate' && r.reason && (
                       <p className="mt-1.5 text-2xs leading-relaxed text-ink-500">
-                        {REASON_LABEL[r.reason]}
+                        {formatEscalationReason(r.reason)}
                         {r.availability && (
                           <>
                             {' '}

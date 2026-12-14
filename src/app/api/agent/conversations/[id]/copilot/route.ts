@@ -89,7 +89,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       device_type: conv.device_type ?? ''
     };
 
-    const profilesMap = resolveProfilesMap(botBundle.bot.profiles_config);
+    const profilesMap = resolveProfilesMap({ profiles: botBundle.bot.profiles_config });
     const profileKey = normalizeProfileKey((conv as { visitor_profile?: string | null }).visitor_profile);
     const allowedAudiences = profilesMap[profileKey]?.allowedAudiences ?? ['all', profileKey];
 

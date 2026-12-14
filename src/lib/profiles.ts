@@ -394,8 +394,8 @@ export function interpolateProfileText(
     .replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (_, key: string) => map[key.toLowerCase()] ?? '')
     .replace(/\(\s*sur\s*\)/gi, '')
     .replace(/\(\s*\)/g, '')
-    .replace(/\s{2,}/g, ' ')
-    .replace(/\s+([?!.,])/g, '$1')
+    .replace(/[ \t]{2,}/g, ' ')
+    .replace(/[ \t]+([?!.,])/g, '$1')
     .trim();
 }
 
@@ -667,6 +667,31 @@ export function lintProfileConfig(profile: ProfileConfig, matchingArticlesCount:
   return issues;
 }
 
+const PLACEHOLDER_IDENTITY_RE = /^(?:(?:undefined|null|nan|\[object\s+object\])[\s,;:_-]*)+$/i;
+
+/**
+ * Nettoie une chaîne issue de `window.Luminae.identify()` : retire les caractères de contrôle,
+ * puis rejette les placeholders JS (`"undefined"`, `"null"`, `"undefined undefined"`, `"NaN"`, `"[object Object]"`).
+ */
+export function cleanIdentityString(
+  val: unknown,
+  max: number,
+  opts?: { stripUndefinedTokens?: boolean }
+): string {
+  let s = '';
+  for (const ch of (val ?? '').toString()) {
+    const code = ch.codePointAt(0) ?? 0;
+    if (code >= 32 && code !== 127) s += ch;
+  }
+  s = s.trim();
+  if (!s || PLACEHOLDER_IDENTITY_RE.test(s)) return '';
+  if (opts?.stripUndefinedTokens) {
+    s = s.replace(/\bundefined\b/gi, '').replace(/\s{2,}/g, ' ').trim();
+    if (!s || PLACEHOLDER_IDENTITY_RE.test(s)) return '';
+  }
+  return s.slice(0, max);
+}
+
 /** Nettoie les métadonnées personnalisées reçues du site hôte (max 12 clés plates, valeurs bornées). */
 export function sanitizeCustomMetadata(raw: unknown): Record<string, string | number | boolean> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
@@ -677,7 +702,9 @@ export function sanitizeCustomMetadata(raw: unknown): Record<string, string | nu
     const cleanKey = k.trim().replace(/[^a-zA-Z0-9_]/g, '').slice(0, 40);
     if (!cleanKey) continue;
     if (typeof v === 'string') {
-      out[cleanKey] = v.trim().slice(0, 140);
+      const cleaned = cleanIdentityString(v, 140);
+      if (!cleaned) continue;
+      out[cleanKey] = cleaned;
       count++;
     } else if (typeof v === 'number' && Number.isFinite(v)) {
       out[cleanKey] = v;

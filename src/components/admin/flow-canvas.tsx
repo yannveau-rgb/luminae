@@ -739,7 +739,9 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
             ? 'Lancement du test Micro & Caméra + analyse IA au retour'
             : node.data.actionType === 'trigger_technical_diagnostic'
               ? 'Demande de résumé technique + analyse IA au retour'
-              : `${node.title} (${node.data.actionPayload || ''})`;
+              : node.data.actionType === 'launch_workflow'
+                ? `Enchaînement vers le parcours « ${node.data.actionPayload || 'non défini'} »`
+                : `${node.title} (${node.data.actionPayload || ''})`;
       setSimHistory((prev) => [
         ...prev,
         {
@@ -1226,7 +1228,9 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                               ? 'Test Micro & Caméra'
                               : node.data.actionType === 'trigger_technical_diagnostic'
                                 ? 'Résumé technique'
-                                : node.data.actionPayload || 'Action'}
+                                : node.data.actionType === 'launch_workflow'
+                                  ? `Parcours : ${node.data.actionPayload || '…'}`
+                                  : node.data.actionPayload || 'Action'}
                         </span>
                       </div>
                     )}
@@ -1738,6 +1742,7 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                     <option value="trigger_speed_test">Lancer le test de débit internet</option>
                     <option value="trigger_media_test">Lancer le test Micro &amp; Caméra</option>
                     <option value="trigger_technical_diagnostic">Demander le résumé technique</option>
+                    <option value="launch_workflow">Lancer un autre parcours</option>
                     <option value="send_webhook">Webhook</option>
                     <option value="resolve_conversation">Clôturer</option>
                   </select>
@@ -1749,7 +1754,9 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                     selectedNode.data.actionType === 'trigger_media_test' ||
                     selectedNode.data.actionType === 'trigger_technical_diagnostic'
                       ? 'Message d’accompagnement (optionnel)'
-                      : 'Valeur'}
+                      : selectedNode.data.actionType === 'launch_workflow'
+                        ? 'Nom exact ou identifiant du parcours cible'
+                        : 'Valeur'}
                   </label>
                   <input
                     type="text"
@@ -1760,10 +1767,17 @@ export function FlowCanvas({ workflow: initialWf, initialAiPrompt, onSave, onClo
                       selectedNode.data.actionType === 'trigger_media_test' ||
                       selectedNode.data.actionType === 'trigger_technical_diagnostic'
                         ? 'Ex. Je lance un test rapide pour analyser votre situation…'
-                        : 'Nom du tag, texte...'
+                        : selectedNode.data.actionType === 'launch_workflow'
+                          ? 'Nom ou ID du parcours cible'
+                          : 'Nom du tag, texte...'
                     }
                     className="w-full rounded-lg border border-white/15 bg-ink-800 px-2.5 py-1.5 text-xs text-white"
                   />
+                  {selectedNode.data.actionType === 'launch_workflow' && (
+                    <p className="mt-1.5 text-[11px] leading-snug text-aurora-300">
+                      Exécute un autre scénario actif de cet assistant (profondeur max 3, protection anti-boucle).
+                    </p>
+                  )}
                   {(selectedNode.data.actionType === 'trigger_speed_test' ||
                     selectedNode.data.actionType === 'trigger_media_test' ||
                     selectedNode.data.actionType === 'trigger_technical_diagnostic') && (

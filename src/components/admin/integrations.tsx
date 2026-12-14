@@ -11,6 +11,15 @@ import { Card, Field, FormNotice, SaveButton, SectionHeader, SkeletonCard, input
 import { Switch } from '@/components/ui';
 import { Icon } from '@/components/icons';
 import { WebhooksPanel } from './webhooks';
+import {
+  API_KEY_SCOPES,
+  API_KEY_SCOPE_LABELS,
+  type ApiKeyScope
+} from '@/lib/api-keys-pure';
+import {
+  DEFAULT_EXTERNAL_VISITOR_CARD,
+  type ExternalVisitorCardConfig
+} from '@/lib/external-card-pure';
 
 export interface TelephonySettings {
   enabled: boolean;
@@ -80,14 +89,31 @@ const DEFAULT_INBOUND_EMAIL: InboundEmailSettings = {
   webhook_secret: ''
 };
 
-export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: 'telephony' | 'email' | 'slack' | 'webhooks' } = {}) {
+export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: 'telephony' | 'email' | 'slack' | 'webhooks' | 'api' } = {}) {
   const [loading, setLoading] = useState(true);
   const [brands, setBrands] = useState<IntegrationBrand[]>([]);
   const [brandId, setBrandId] = useState<string>('');
-  const [activeSubTab, setActiveSubTab] = useState<'telephony' | 'email' | 'slack' | 'webhooks'>(initialTab);
+  const [activeSubTab, setActiveSubTab] = useState<'telephony' | 'email' | 'slack' | 'webhooks' | 'api'>(initialTab);
   const [telephony, setTelephony] = useState<TelephonySettings>(DEFAULT_TELEPHONY);
   const [inboundEmail, setInboundEmail] = useState<InboundEmailSettings>(DEFAULT_INBOUND_EMAIL);
   const [slack, setSlack] = useState<SlackIntegrationSettings>(DEFAULT_SLACK);
+  const [externalCard, setExternalCard] = useState<ExternalVisitorCardConfig>(DEFAULT_EXTERNAL_VISITOR_CARD);
+
+  const [apiKeys, setApiKeys] = useState<Array<{
+    id: string;
+    name: string;
+    key_prefix: string;
+    brand_id: string | null;
+    scopes: string[];
+    last_used_at: string | null;
+    revoked_at: string | null;
+    created_at: string;
+  }>>([]);
+  const [newKeyName, setNewKeyName] = useState('');
+  const [newKeyScopes, setNewKeyScopes] = useState<ApiKeyScope[]>(['conversations:read', 'notes:write', 'visitors:write']);
+  const [newKeyBrandScoped, setNewKeyBrandScoped] = useState(false);
+  const [createdRawKey, setCreatedRawKey] = useState<string | null>(null);
+  const [keyBusy, setKeyBusy] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [simulatingCall, setSimulatingCall] = useState(false);
@@ -119,10 +145,25 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
         setTelephony(j.telephony ? { ...DEFAULT_TELEPHONY, ...j.telephony } : DEFAULT_TELEPHONY);
         setInboundEmail(j.inbound_email ? { ...DEFAULT_INBOUND_EMAIL, ...j.inbound_email } : DEFAULT_INBOUND_EMAIL);
         setSlack(j.slack ? { ...DEFAULT_SLACK, ...j.slack } : DEFAULT_SLACK);
+        setExternalCard(
+          j.external_visitor_card
+            ? { ...DEFAULT_EXTERNAL_VISITOR_CARD, ...j.external_visitor_card }
+            : DEFAULT_EXTERNAL_VISITOR_CARD
+        );
       })
       .catch(() => {})
       .finally(() => setLoading(false));
   }, [brandId]);
+
+  useEffect(() => {
+    if (activeSubTab !== 'api') return;
+    fetch('/api/admin/api-keys', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((j) => {
+        if (Array.isArray(j?.keys)) setApiKeys(j.keys);
+      })
+      .catch(() => {});
+  }, [activeSubTab]);
 
   const activeBrand = brands.find((b) => b.id === brandId) ?? null;
   const brandQuery = activeBrand?.slug ? `?brand=${encodeURIComponent(activeBrand.slug)}` : '';
@@ -292,6 +333,76 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
     }
   }
 
+  async function submitExternalCard(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setNotice(null);
+    const res = await fetch('/api/admin/advanced-settings', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        section: 'external_visitor_card',
+        data: externalCard,
+        ...(brandId ? { brandId } : {})
+      })
+    });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok) {
+      if (j.external_visitor_card) setExternalCard(j.external_visitor_card);
+      setNotice({ kind: 'ok', text: 'Carte externe de la fiche visiteur enregistrée.' });
+    } else {
+      setNotice({ kind: 'error', text: j.error || 'Impossible d’enregistrer la carte externe.' });
+    }
+    setBusy(false);
+  }
+
+  async function createApiKey(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newKeyName.trim()) return;
+    setKeyBusy(true);
+    setNotice(null);
+    setCreatedRawKey(null);
+    try {
+      const res = await fetch('/api/admin/api-keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          name: newKeyName.trim(),
+          scopes: newKeyScopes,
+          ...(newKeyBrandScoped && brandId ? { brand_id: brandId } : {})
+        })
+      });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok && j.key) {
+        setApiKeys((prev) => [j.key, ...prev]);
+        setCreatedRawKey(j.raw_key ?? null);
+        setNewKeyName('');
+        setNotice({ kind: 'ok', text: 'Clé API créée. Copiez-la maintenant : elle ne sera plus affichée.' });
+      } else {
+        setNotice({ kind: 'error', text: j.error || 'Création de clé impossible.' });
+      }
+    } finally {
+      setKeyBusy(false);
+    }
+  }
+
+  async function revokeApiKey(id: string) {
+    setKeyBusy(true);
+    setNotice(null);
+    try {
+      const res = await fetch(`/api/admin/api-keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const j = await res.json().catch(() => ({}));
+      if (res.ok) {
+        setApiKeys((prev) => prev.map((k) => (k.id === id ? { ...k, revoked_at: j.revoked_at || new Date().toISOString() } : k)));
+        setNotice({ kind: 'ok', text: 'Clé API révoquée.' });
+      } else {
+        setNotice({ kind: 'error', text: j.error || 'Révocation impossible.' });
+      }
+    } finally {
+      setKeyBusy(false);
+    }
+  }
+
   if (loading) {
     return (
       <div className="animate-fade-in space-y-5">
@@ -404,7 +515,25 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
           }`}
         >
           <Icon name="webhooks" className="h-3.5 w-3.5" />
-          <span>Zapier, Make & API</span>
+          <span>Zapier, Make & Webhooks</span>
+        </button>
+
+        <button
+          type="button"
+          role="tab"
+          aria-selected={activeSubTab === 'api'}
+          onClick={() => setActiveSubTab('api')}
+          className={`inline-flex items-center gap-2 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            activeSubTab === 'api'
+              ? 'bg-lagoon-600 text-white'
+              : 'border border-mist-300 bg-white text-ink-600 hover:bg-mist-100'
+          }`}
+        >
+          <Icon name="integrations" className="h-3.5 w-3.5" />
+          <span>API REST &amp; Fiche visiteur</span>
+          {externalCard.enabled && (
+            <span className="rounded-full bg-white/20 px-1.5 text-2xs">Actif</span>
+          )}
         </button>
       </div>
 
@@ -818,6 +947,212 @@ export function IntegrationsPanel({ initialTab = 'telephony' }: { initialTab?: '
 
       {/* ── 3. Onglet Zapier, Make & Webhooks ────────────────────────────────── */}
       {activeSubTab === 'webhooks' && <WebhooksPanel brandId={brandId || undefined} />}
+
+      {/* ── 4. Onglet API REST & Carte externe fiche visiteur ──────────────────── */}
+      {activeSubTab === 'api' && (
+        <div className="space-y-6">
+          <Card className="space-y-4 p-5">
+            <div>
+              <h3 className="text-sm font-semibold text-ink">Clés API REST externes (<code className="font-mono text-xs">/api/v1/*</code>)</h3>
+              <p className="mt-0.5 text-xs text-ink-500">
+                Authentifiez vos outils internes (CRM, ERP, scripts) via <code className="rounded bg-mist-100 px-1 font-mono text-[11px]">Authorization: Bearer lum_sk_...</code> pour lire les conversations, écrire des notes internes ou mettre à jour un visiteur.
+              </p>
+            </div>
+
+            {createdRawKey && (
+              <div className="rounded-xl border border-lagoon-300 bg-lagoon-50 p-3.5">
+                <p className="text-xs font-semibold text-lagoon-700">
+                  Nouvelle clé générée (copiez-la maintenant, elle ne pourra plus être affichée) :
+                </p>
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <code className="flex-1 break-all rounded-lg border border-lagoon-200 bg-white px-2.5 py-1.5 font-mono text-xs text-ink">
+                    {createdRawKey}
+                  </code>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void navigator.clipboard?.writeText(createdRawKey);
+                      setNotice({ kind: 'ok', text: 'Clé copiée dans le presse-papiers.' });
+                    }}
+                    className="rounded-lg bg-lagoon-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-lagoon-700"
+                  >
+                    Copier
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={createApiKey} className="space-y-3 rounded-xl border border-mist-200 bg-mist-50/70 p-4">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Field label="Nom de la clé">
+                  <input
+                    className={inputCls}
+                    value={newKeyName}
+                    onChange={(e) => setNewKeyName(e.target.value)}
+                    placeholder="Ex. Back-office CRM, Script facturation…"
+                    maxLength={80}
+                    required
+                  />
+                </Field>
+                <div className="flex items-end pb-1.5">
+                  <label className="flex cursor-pointer items-center gap-2 text-xs text-ink-700">
+                    <input
+                      type="checkbox"
+                      checked={newKeyBrandScoped}
+                      onChange={(e) => setNewKeyBrandScoped(e.target.checked)}
+                      className="rounded border-mist-300 text-lagoon-600"
+                    />
+                    <span>Restreindre à la marque sélectionnée</span>
+                  </label>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-3">
+                {API_KEY_SCOPES.map((sc) => {
+                  const checked = newKeyScopes.includes(sc);
+                  return (
+                    <label key={sc} className="flex cursor-pointer items-center gap-1.5 text-xs text-ink-700">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        onChange={(e) => {
+                          if (e.target.checked) {
+                            setNewKeyScopes((prev) => Array.from(new Set([...prev, sc])));
+                          } else {
+                            setNewKeyScopes((prev) => {
+                              const next = prev.filter((x) => x !== sc);
+                              return next.length > 0 ? next : prev;
+                            });
+                          }
+                        }}
+                        className="rounded border-mist-300 text-lagoon-600"
+                      />
+                      <span>{API_KEY_SCOPE_LABELS[sc]}</span>
+                    </label>
+                  );
+                })}
+              </div>
+
+              <div className="flex justify-end">
+                <button
+                  type="submit"
+                  disabled={keyBusy || !newKeyName.trim()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl bg-lagoon-600 px-3.5 text-xs font-semibold text-white hover:bg-lagoon-700 disabled:opacity-50"
+                >
+                  <Icon name="plus" className="h-3.5 w-3.5" />
+                  <span>Générer une clé API</span>
+                </button>
+              </div>
+            </form>
+
+            {apiKeys.length > 0 && (
+              <div className="divide-y divide-mist-200 rounded-xl border border-mist-200 bg-white">
+                {apiKeys.map((k) => (
+                  <div key={k.id} className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-xs">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-semibold text-ink">{k.name}</span>
+                        <code className="rounded bg-mist-100 px-1.5 py-0.5 font-mono text-[11px] text-ink-600">
+                          {k.key_prefix}…
+                        </code>
+                        {k.revoked_at && (
+                          <span className="rounded-md border border-coral-300 bg-coral-50 px-1.5 py-0.5 text-[10px] font-semibold text-coral-600">
+                            Révoquée
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[11px] text-ink-500">
+                        Droits : {(k.scopes ?? []).join(', ')} ·{' '}
+                        {k.last_used_at
+                          ? `Dernier appel : ${new Date(k.last_used_at).toLocaleString('fr-FR')}`
+                          : 'Jamais utilisée'}
+                      </p>
+                    </div>
+                    {!k.revoked_at && (
+                      <button
+                        type="button"
+                        disabled={keyBusy}
+                        onClick={() => revokeApiKey(k.id)}
+                        className="rounded-lg border border-coral-300 bg-white px-2.5 py-1 text-[11px] font-semibold text-coral-600 hover:bg-coral-50 disabled:opacity-50"
+                      >
+                        Révoquer
+                      </button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="rounded-xl border border-mist-200 bg-mist-50 p-3 text-[11px] text-ink-600">
+              <p className="font-semibold text-ink">Endpoints disponibles :</p>
+              <ul className="mt-1 space-y-0.5 font-mono text-[11px]">
+                <li>GET /api/v1/conversations?status=waiting&amp;external_id=...</li>
+                <li>GET /api/v1/conversations/:id</li>
+                <li>POST /api/v1/conversations/:id/notes &#123; &quot;content&quot;: &quot;...&quot; &#125;</li>
+                <li>PATCH /api/v1/visitors/:id &#123; &quot;email&quot;, &quot;external_id&quot;, &quot;custom_data&quot; &#125;</li>
+              </ul>
+            </div>
+          </Card>
+
+          <form onSubmit={submitExternalCard} className="space-y-4">
+            <Card className="space-y-4 p-5">
+              <Switch
+                checked={externalCard.enabled}
+                onChange={(v) => setExternalCard((prev) => ({ ...prev, enabled: v }))}
+                label="Carte métier externe dans la fiche visiteur (iframe)"
+                description="Affiche une page HTTPS de votre back-office directement dans le panneau latéral du conseiller."
+              />
+
+              {externalCard.enabled && (
+                <div className="grid gap-3 border-t border-mist-200 pt-4 sm:grid-cols-2">
+                  <Field label="Titre de la carte">
+                    <input
+                      className={inputCls}
+                      value={externalCard.title}
+                      onChange={(e) => setExternalCard((prev) => ({ ...prev, title: e.target.value }))}
+                      placeholder="Fiche client CRM"
+                      maxLength={80}
+                    />
+                  </Field>
+                  <Field label="Hauteur d’affichage (px)" hint="Entre 160 et 600 px">
+                    <input
+                      type="number"
+                      min={160}
+                      max={600}
+                      className={inputCls}
+                      value={externalCard.height}
+                      onChange={(e) =>
+                        setExternalCard((prev) => ({
+                          ...prev,
+                          height: Math.max(160, Math.min(600, Number(e.target.value) || 280))
+                        }))
+                      }
+                    />
+                  </Field>
+                  <div className="sm:col-span-2">
+                    <Field
+                      label="URL HTTPS modèle"
+                      hint="Variables disponibles : {{visitor_id}}, {{external_id}}, {{email}}, {{conversation_id}}"
+                    >
+                      <input
+                        type="url"
+                        className={inputCls}
+                        value={externalCard.url_template}
+                        onChange={(e) => setExternalCard((prev) => ({ ...prev, url_template: e.target.value }))}
+                        placeholder="https://backoffice.votre-site.fr/support/carte?email={{email}}&uid={{external_id}}"
+                        required
+                      />
+                    </Field>
+                  </div>
+                </div>
+              )}
+            </Card>
+            <div className="flex justify-end">
+              <SaveButton busy={busy} />
+            </div>
+          </form>
+        </div>
+      )}
     </div>
   );
 }

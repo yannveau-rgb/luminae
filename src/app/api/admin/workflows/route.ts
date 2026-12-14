@@ -11,6 +11,7 @@ import {
   type BotScopeSummary
 } from '@/lib/multi-brand';
 import { validateVisualWorkflow } from '@/lib/workflow-schema';
+import { normalizePublishStatus, recordConfigRevision } from '@/lib/revisions';
 import type { VisualWorkflow } from '@/lib/visual-workflow';
 import type { Json } from '@/lib/supabase/database.types';
 import { isUuid } from '@/lib/utils';
@@ -96,12 +97,13 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Origine non autorisée.' }, { status: 403 });
   }
   try {
-    await requireAgent('admin');
+    const admin = await requireAgent('admin');
     const body = await req.json().catch(() => ({}));
     const kind: 'linear' | 'visual' = body?.kind === 'visual' ? 'visual' : 'linear';
     const name = typeof body?.name === 'string' ? body.name.trim().slice(0, 120) : '';
     const description = typeof body?.description === 'string' ? body.description.trim().slice(0, 400) : '';
     const enabled = Boolean(body?.enabled);
+    const publishStatus = normalizePublishStatus(body?.publish_status, enabled ? 'published' : 'draft');
     const scope: 'global' | 'scoped' = body?.scope === 'global' ? 'global' : 'scoped';
     const definition = body?.definition && typeof body.definition === 'object' ? body.definition : {};
 
@@ -139,6 +141,7 @@ export async function POST(req: Request) {
     }
 
     const db = supabaseAdmin();
+    const nowIso = new Date().toISOString();
     const { data: created, error } = await db
       .from('workflows')
       .insert({
@@ -147,6 +150,10 @@ export async function POST(req: Request) {
         name,
         description,
         enabled,
+        publish_status: publishStatus,
+        published_at: publishStatus === 'published' ? nowIso : null,
+        published_by: publishStatus === 'published' ? admin.id : null,
+        updated_by: admin.id,
         scope,
         definition: definition as Json
       })
@@ -154,6 +161,16 @@ export async function POST(req: Request) {
       .single();
 
     if (error || !created) throw new Error(error?.message ?? 'Création échouée');
+
+    await recordConfigRevision({
+      entityType: 'workflow',
+      entityId: created.id,
+      entityName: created.name,
+      action: publishStatus === 'draft' ? 'save_draft' : 'publish',
+      actor: admin,
+      summary: publishStatus === 'draft' ? 'Parcours créé en brouillon' : 'Parcours créé et publié',
+      snapshot: { name: created.name, kind, enabled, publish_status: publishStatus, scope }
+    });
 
     let targetBotIds = body?.bot_ids;
     if (scope === 'scoped' && !Array.isArray(targetBotIds)) {

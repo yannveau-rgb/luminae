@@ -12,6 +12,11 @@ import {
   normalizeAiProviderConfig
 } from '@/lib/ai-provider';
 import { getDefaultOrganization, invalidateMultiBrandCache } from '@/lib/multi-brand';
+import {
+  getMonthlyAiUsageSummary,
+  normalizeAiBudgetConfig,
+  saveAiBudgetConfig
+} from '@/lib/ai-budget';
 import { AGENT_RULES, enforce } from '@/lib/rate-limit';
 import { validateSafeUrl } from '@/lib/ssrf';
 import { isUuid } from '@/lib/utils';
@@ -40,7 +45,10 @@ export async function GET(req: Request) {
       hasOverride = Boolean(botRow?.ai_provider_override && typeof botRow.ai_provider_override === 'object');
     }
 
-    const cfg = await getActiveAiProviderConfig(botId);
+    const [cfg, budget] = await Promise.all([
+      getActiveAiProviderConfig(botId),
+      getMonthlyAiUsageSummary()
+    ]);
     return NextResponse.json({
       provider: cfg.provider,
       model: cfg.model,
@@ -49,7 +57,8 @@ export async function GET(req: Request) {
       has_api_key: Boolean(cfg.api_key),
       api_key_masked: maskApiKey(cfg.api_key),
       server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY),
-      has_override: hasOverride
+      has_override: hasOverride,
+      budget
     });
   } catch (err) {
     if (err instanceof AuthError) {
@@ -83,7 +92,10 @@ export async function PUT(req: Request) {
       if (error) return NextResponse.json({ error: error.message }, { status: 500 });
       invalidateAiProviderCache(botId);
       invalidateMultiBrandCache(botId);
-      const orgCfg = await getActiveAiProviderConfig();
+      if (body.budget && typeof body.budget === 'object') {
+        await saveAiBudgetConfig(normalizeAiBudgetConfig(body.budget));
+      }
+      const [orgCfg, budget] = await Promise.all([getActiveAiProviderConfig(), getMonthlyAiUsageSummary()]);
       return NextResponse.json({
         ok: true,
         has_override: false,
@@ -93,7 +105,8 @@ export async function PUT(req: Request) {
         disable_mistral: orgCfg.disable_mistral,
         has_api_key: Boolean(orgCfg.api_key),
         api_key_masked: maskApiKey(orgCfg.api_key),
-        server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY)
+        server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY),
+        budget
       });
     }
 
@@ -164,6 +177,11 @@ export async function PUT(req: Request) {
       invalidateMultiBrandCache();
     }
 
+    if (body.budget && typeof body.budget === 'object') {
+      await saveAiBudgetConfig(normalizeAiBudgetConfig(body.budget));
+    }
+    const budget = await getMonthlyAiUsageSummary();
+
     return NextResponse.json({
       ok: true,
       has_override: Boolean(botId),
@@ -173,7 +191,8 @@ export async function PUT(req: Request) {
       disable_mistral: next.disable_mistral,
       has_api_key: Boolean(next.api_key),
       api_key_masked: maskApiKey(next.api_key),
-      server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY)
+      server_has_mistral_key: Boolean(process.env.MISTRAL_API_KEY),
+      budget
     });
   } catch (err) {
     if (err instanceof AuthError) {

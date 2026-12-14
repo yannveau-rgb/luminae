@@ -1,5 +1,6 @@
 import { supabaseAdmin } from './supabase/admin';
 import { getDefaultBrand, getSiteByPublicKey } from './multi-brand';
+import { isEntityVisibleInRuntime } from './revisions-pure';
 
 export interface HelpCenterArticle {
   id: string;
@@ -98,23 +99,99 @@ export async function loadPublicHelpCenter(opts: {
     }
   }
 
-  const [{ data: publicArticles, error: artErr }, { data: botLinks }] = await Promise.all([
-    db
-      .from('articles')
-      .select('id, title, content, category, tags, scope, updated_at')
-      .overlaps('audiences', ['all', 'visiteur'])
-      .order('updated_at', { ascending: false })
-      .limit(300),
-    targetBotIds.length > 0
-      ? db.from('article_bots').select('article_id').in('bot_id', targetBotIds)
-      : Promise.resolve({ data: [] as Array<{ article_id: string }> })
-  ]);
+  const [{ data: botLinks, error: linksErr }, { data: botCols, error: botColsErr }, { data: publicCols, error: pubColsErr }] =
+    await Promise.all([
+      targetBotIds.length > 0
+        ? db.from('article_bots').select('article_id').in('bot_id', targetBotIds)
+        : Promise.resolve({ data: [] as Array<{ article_id: string }>, error: null }),
+      targetBotIds.length > 0
+        ? db.from('bot_collections').select('collection_id').in('bot_id', targetBotIds)
+        : Promise.resolve({ data: [] as Array<{ collection_id: string }>, error: null }),
+      db.from('knowledge_collections').select('id').eq('is_public_help_center', true)
+    ]);
 
-  if (artErr) throw new Error(artErr.message);
+  if (linksErr) throw new Error(linksErr.message);
 
-  const allowedScopedIds = new Set((botLinks ?? []).map((l) => l.article_id));
-  const all: HelpCenterArticle[] = (publicArticles ?? [])
-    .filter((a: any) => a.scope === 'global' || allowedScopedIds.has(a.id))
+  const linkedIds = Array.from(new Set((botLinks ?? []).map((l) => l.article_id).filter(Boolean)));
+  const collectionsReady = !botColsErr && !pubColsErr;
+
+  const publicSet = new Set((publicCols ?? []).map((c) => c.id));
+  const publicCollectionIds = collectionsReady
+    ? Array.from(new Set((botCols ?? []).map((c) => c.collection_id).filter((cid) => publicSet.has(cid))))
+    : [];
+
+  let colArticles: any[] = [];
+  let globalLegacy: any[] = [];
+  let scopedLegacy: any[] = [];
+
+  if (collectionsReady) {
+    const [colRes, gRes, sRes] = await Promise.all([
+      publicCollectionIds.length > 0
+        ? db
+            .from('articles')
+            .select('id, title, content, category, tags, scope, collection_id, publish_status, updated_at')
+            .in('collection_id', publicCollectionIds)
+            .overlaps('audiences', ['all', 'visiteur'])
+            .order('updated_at', { ascending: false })
+            .limit(300)
+        : Promise.resolve({ data: [] as any[], error: null }),
+      db
+        .from('articles')
+        .select('id, title, content, category, tags, scope, collection_id, publish_status, updated_at')
+        .is('collection_id', null)
+        .eq('scope', 'global')
+        .overlaps('audiences', ['all', 'visiteur'])
+        .order('updated_at', { ascending: false })
+        .limit(300),
+      linkedIds.length > 0
+        ? db
+            .from('articles')
+            .select('id, title, content, category, tags, scope, collection_id, publish_status, updated_at')
+            .is('collection_id', null)
+            .in('id', linkedIds)
+            .overlaps('audiences', ['all', 'visiteur'])
+            .order('updated_at', { ascending: false })
+            .limit(300)
+        : Promise.resolve({ data: [] as any[], error: null })
+    ]);
+    if (colRes.error) throw new Error(colRes.error.message);
+    if (gRes.error) throw new Error(gRes.error.message);
+    if (sRes.error) throw new Error(sRes.error.message);
+    colArticles = colRes.data ?? [];
+    globalLegacy = gRes.data ?? [];
+    scopedLegacy = sRes.data ?? [];
+  } else {
+    const [globalRes, scopedRes] = await Promise.all([
+      db
+        .from('articles')
+        .select('id, title, content, category, tags, scope, publish_status, updated_at')
+        .eq('scope', 'global')
+        .overlaps('audiences', ['all', 'visiteur'])
+        .order('updated_at', { ascending: false })
+        .limit(300),
+      linkedIds.length > 0
+        ? db
+            .from('articles')
+            .select('id, title, content, category, tags, scope, publish_status, updated_at')
+            .in('id', linkedIds)
+            .overlaps('audiences', ['all', 'visiteur'])
+            .order('updated_at', { ascending: false })
+            .limit(300)
+        : Promise.resolve({ data: [] as any[], error: null })
+    ]);
+    if (globalRes.error) throw new Error(globalRes.error.message);
+    if (scopedRes.error) throw new Error(scopedRes.error.message);
+    globalLegacy = globalRes.data ?? [];
+    scopedLegacy = scopedRes.data ?? [];
+  }
+
+  const byId = new Map<string, any>();
+  for (const a of [...colArticles, ...globalLegacy, ...scopedLegacy]) {
+    if (a?.id && isEntityVisibleInRuntime(a.publish_status, false)) byId.set(a.id, a);
+  }
+
+  const all: HelpCenterArticle[] = Array.from(byId.values())
+    .sort((a, b) => new Date(b.updated_at).getTime() - new Date(a.updated_at).getTime())
     .map((a: any) => ({
       id: a.id,
       title: a.title,
